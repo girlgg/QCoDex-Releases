@@ -653,8 +653,14 @@ namespace qcodex::render {
             operation_output = std::move(result);
             return true;
         };
+        // 已复用资源也完成了一次准备。按实际已登记的资源数推进，覆盖各条提前继续的路径。
+        const auto &progress = self.plan.progress;
+        const auto base_count = progress ? progress->completed.load(std::memory_order_relaxed) : 0;
         for (const auto &definition : self.plan.resources) {
             QCODEX_MEASURE_SCOPE(Render::PrepareResource);
+            if (progress) {
+                progress->completed.store(base_count + self.resources.size(), std::memory_order_relaxed);
+            }
             if ((cancel).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
                 return false;
@@ -1036,6 +1042,9 @@ namespace qcodex::render {
             if (!key.empty()) {
                 self.reusable.emplace(key, std::move(owner));
             }
+        }
+        if (progress) {
+            progress->completed.store(base_count + self.resources.size(), std::memory_order_relaxed);
         }
         // Keep only static BLAS whose exact input allocations remain in this scene.
         // A technique switch can then reuse them without retaining an old scene or
@@ -1568,6 +1577,9 @@ namespace qcodex::render {
             }
             self.named_passes.try_emplace(definition.name, self.prepared.size());
             self.prepared.push_back(std::move(value));
+            if (progress) {
+                progress->completed.fetch_add(1, std::memory_order_relaxed);
+            }
         }
         if ((cancel).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();

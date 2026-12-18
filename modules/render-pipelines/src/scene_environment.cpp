@@ -168,7 +168,7 @@ namespace qcodex::pipeline {
     }
     std::optional<float> SceneGeometry::surface_lightmap_scale(std::uint32_t state) const {
         const auto exponent = light_state_exponents[state < light_state_exponents.size() ? state : 0];
-        return exponent ? std::optional{std::ldexp(1.f, *exponent)} : std::nullopt;
+        return exponent ? std::optional{std::ldexp(1.f, *exponent)} : baked_light_scale;
     }
     const render::SkyAtlas *SceneGeometry::sky_for_atlas(std::optional<std::uint32_t> atlas) const {
         if (!atlas) {

@@ -514,6 +514,11 @@ namespace qcodex::render {
         const vulkan::ImageDescription reflection_black{
             {1, 1}, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
         if (frame.map_reflection_lighting) {
+            if (frame.map_reflection_lighting->specular_visibility) {
+                auto visibility = *frame.map_reflection_lighting->specular_visibility;
+                visibility.id = prefix + "/map-specular-visibility";
+                plan.resources.push_back(std::move(visibility));
+            }
             auto octahedra = frame.map_reflection_lighting->octahedra;
             octahedra.id = octahedra_id;
             plan.resources.push_back(std::move(octahedra));

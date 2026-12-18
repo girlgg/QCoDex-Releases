@@ -35,7 +35,7 @@ namespace qcodex::preview {
         diagnostics::Failure &operation_failure,
         std::stop_token cancel,
         std::optional<pipeline::ScenePlan> prepared) {
-        auto &[context, geometry, images, frame, frame_slots, staging, previous] = request;
+        auto &[context, geometry, images, frame, frame_slots, staging, previous, progress] = request;
         if (!context || !geometry || !geometry->pipeline || !images || !frame_slots) {
             operation_failure =
                 diagnostics::Failure{"invalid_render_input", "A material scene needs geometry, images and frame slots"};
@@ -74,6 +74,7 @@ namespace qcodex::preview {
         raw_outputs = std::move(plan.raw_outputs);
         source_buffers = std::move(plan.source_buffers);
         auto view = std::move(plan.execution);
+        view.passes.progress = std::move(progress);
         render::Renderer::OpenRequest render_request{std::move(context),
             std::move(plan.render_scene),
             std::move(view),
@@ -92,7 +93,7 @@ namespace qcodex::preview {
     }
     jobs::Work<std::shared_ptr<PreparedScene>> PreparedScene::prepare_async(
         OpenRequest request, jobs::Executor &executor, std::stop_token stop) {
-        auto &[context, geometry, images, frame, frame_slots, staging, previous] = request;
+        auto &[context, geometry, images, frame, frame_slots, staging, previous, progress] = request;
         if (!context || !geometry || !geometry->pipeline || !images || !frame_slots) {
             co_return diagnostics::Failure{
                 "invalid_render_input", "Background scene needs device, geometry, images and slots"};

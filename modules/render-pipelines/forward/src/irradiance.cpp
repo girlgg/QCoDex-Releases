@@ -188,8 +188,8 @@ namespace qcodex::pipeline {
             const auto baked_modes = static_cast<unsigned>(frame.map_environment[3]);
             const bool has_direct_sky =
                 frame.map_environment_gain[2] > 0.f && map_sky_irradiance->parameters.direct_world != 0;
-            const bool has_receiver_irradiance =
-                linear_sampling ? (baked_modes & 1u) != 0 || has_direct_sky : baked_modes != 0;
+            // FF24 表面三图和烘焙体都能提供限幅所需的原始照度，像素再核对实际接收面。
+            const bool has_receiver_irradiance = baked_modes != 0 || (linear_sampling && has_direct_sky);
             auto selected = reflection_frame(probes, visibility_view_value, has_receiver_irradiance);
             observations.map_reflection_selected = selected.front().indices[3];
             if (linear_sampling) {

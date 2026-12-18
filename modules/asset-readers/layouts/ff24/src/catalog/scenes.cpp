@@ -64,6 +64,59 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             operation_output = at.value_or(0);
             return true;
         }
+        /** @brief 每个已解析的传输分区仅取一次介质表，保留地图空间的有向盒。 */
+        bool read_zone_media(const Memory &owner,
+            std::size_t header,
+            std::vector<asset::SceneMediumBox> &boxes,
+            diagnostics::Failure &failure) {
+            const auto &field = *owner.configuration_record("GraphicsZone").child("array_a0");
+            std::optional<std::size_t> table;
+            if (!owner.resolve(header + field.offset, field.element->layout.size, table, failure)) {
+                return false;
+            }
+            if (!table) {
+                return true;
+            }
+            const auto &rows = *field.element->child("rows");
+            if (rows.stride != 152) {
+                failure = {"invalid_content", "Unexpected FF24 medium record size"};
+                return false;
+            }
+            ByteSpan bytes;
+            std::uint32_t count;
+            std::size_t base;
+            if (!owner.bytes(*table, field.element->layout.size, bytes, failure) ||
+                !u32(bytes, rows.count_offset, count, failure) ||
+                !array(owner, *table + rows.offset, count, rows.stride, base, failure)) {
+                return false;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!owner.bytes(base + i * rows.stride, rows.stride, bytes, failure)) {
+                    return false;
+                }
+                asset::SceneMediumBox box;
+                // +0x18 起连续 60 字节与 GPU OBB 同序。渐隐距离由上传端转为倒数。
+                for (unsigned j = 0; j < 3; ++j) {
+                    if (!f32(bytes, 24 + j * 4, box.center[j], failure) ||
+                        !f32(bytes, 72 + j * 4, box.half_extent[j], failure)) {
+                        return false;
+                    }
+                    for (unsigned k = 0; k < 3; ++k) {
+                        if (!f32(bytes, 36 + j * 12 + k * 4, box.axes[j][k], failure)) {
+                            return false;
+                        }
+                    }
+                }
+                if (!f32(bytes, 96, box.extinction, failure) || !f32(bytes, 100, box.fade_distance, failure) ||
+                    !f32(bytes, 112, box.anisotropy, failure)) {
+                    return false;
+                }
+                if (box.valid()) {
+                    boxes.push_back(box);
+                }
+            }
+            return true;
+        }
         /** @brief 冻结与地图 World 同属一个来源租约的内联和变体回退探针。 */
         bool read_world_fallback_probes(const Memory &memory,
             std::size_t world,
@@ -466,6 +519,27 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             response.directional_edge_fade = (flags & constants.at("directional_fade_mask")) != 0;
             response.limit_to_scene_irradiance = (flags & constants.at("unbounded_irradiance_mask")) == 0;
             return result;
+        }
+
+        /** @brief 选择原渲染器从 code_post_gfx 注册的唯一图像。 */
+        bool find_code_post_image(ReferenceCandidates &candidates,
+            std::uint64_t key,
+            const catalog::CatalogEntry *&output,
+            diagnostics::Failure &failure) {
+            std::vector<const catalog::CatalogEntry *> matching;
+            if (!candidates.find(21, key, {}, matching, failure)) {
+                return false;
+            }
+            const auto from_code_post = [](const catalog::CatalogEntry *entry) {
+                return io::filename_equals(entry->ref.source_path.filename(), L"code_post_gfx.ff");
+            };
+            const auto selected = std::ranges::find_if(matching, from_code_post);
+            if (selected == matching.end() || std::ranges::count_if(matching, from_code_post) != 1) {
+                failure = {"missing_dependency", std::format("FF24 code_post_gfx image {:016x} is not unique", key)};
+                return false;
+            }
+            output = *selected;
+            return true;
         }
 
         /** @brief 冻结 World 候选引用、真实分区和已经可读取的六级八面体图。 */
@@ -929,6 +1003,49 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 scene.scene.diagnostics.push_back({reason, std::move(message)});
             }
             if (!result.partitions.empty()) {
+                // CL21776036 056051bc 注册 gtso_lut。1816 PS 7029 的 t31 为单级 BC4 体。
+                const catalog::CatalogEntry *entry = nullptr;
+                diagnostics::Failure table_failure;
+                asset::SourceImage table;
+                asset::ImageReadOptions options;
+                options.mip = 0;
+                options.native_mips = false;
+                if (find_code_post_image(references_in_world, 0x5b94431e44ec95b9ull, entry, table_failure) &&
+                    image(cpu_cache,
+                        installation,
+                        entry->ref,
+                        options,
+                        cdn,
+                        table,
+                        table_failure,
+                        stop,
+                        &references,
+                        image_lease.get())) {
+                    asset::SceneImageSource texture{entry->ref, std::move(table.image)};
+                    if (texture.image.diagnostic) {
+                        table_failure = {texture.image.diagnostic->code, texture.image.diagnostic->message};
+                    } else if (!asset::SceneReflectionProbes::valid_visibility(texture)) {
+                        table_failure = {
+                            "unsupported_image_format", "FF24 specular visibility volume has an unsupported layout"};
+                    } else {
+                        if (!source_components(scene, table, failure)) {
+                            return false;
+                        }
+                        image_lease->sources.push_back(table.lease);
+                        scene.dependencies.insert(
+                            scene.dependencies.end(), table.dependencies.begin(), table.dependencies.end());
+                        result.specular_visibility = std::move(texture);
+                    }
+                }
+                if (!table_failure.code.empty()) {
+                    if (!asset::isolatable_content_error(table_failure.code) &&
+                        !table_failure.code.starts_with("dependency_index_")) {
+                        failure = std::move(table_failure);
+                        return false;
+                    }
+                    scene.scene.diagnostics.push_back(
+                        {table_failure.code, localization::Text("FF24 gtso_lut: ") + table_failure.message});
+                }
                 if (!stream_components(scene, *image_lease, failure)) {
                     return false;
                 }
@@ -937,6 +1054,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         scene.dependencies.push_back(source);
                     }
                 };
+                if (result.specular_visibility) {
+                    remember(result.specular_visibility->source);
+                }
                 for (const auto &partition : result.partitions) {
                     remember(partition.source);
                 }
@@ -1070,52 +1190,110 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             output = local;
             return true;
         }
-        /** @brief 选择原渲染器从 code_post_gfx 注册的唯一图像。 */
-        bool find_code_post_image(ReferenceCandidates &candidates,
-            std::uint64_t key,
-            const catalog::CatalogEntry *&output,
+        /** @brief 从控制组按目标槽还原立即初值。未支持的渐变或多重赋值不推测。 */
+        bool read_light_states(const Memory &memory,
+            std::size_t header,
+            std::vector<std::optional<bool>> &states,
             diagnostics::Failure &failure) {
-            std::vector<const catalog::CatalogEntry *> matching;
-            if (!candidates.find(21, key, {}, matching, failure)) {
+            const auto &layout = memory.configuration_record("CommonMapKeyArrays");
+            const auto &keys = *layout.child("keys");
+            const auto &groups = *layout.child("rows");
+            const auto &entries = *groups.element->child("rows");
+            ByteSpan fields, types;
+            std::uint16_t slots;
+            std::uint32_t count;
+            std::size_t table, start;
+            if (!memory.bytes(header, layout.layout.size, fields, failure) ||
+                !u16(fields, keys.count_offset, slots, failure) || !u32(fields, groups.count_offset, count, failure) ||
+                !array(memory, header + keys.offset, slots, keys.stride, table, failure) ||
+                !array(memory, header + groups.offset, count, groups.stride, start, failure) ||
+                !memory.bytes(table, std::size_t(slots) * keys.stride, types, failure)) {
                 return false;
             }
-            const auto from_code_post = [](const catalog::CatalogEntry *entry) {
-                return io::filename_equals(entry->ref.source_path.filename(), L"code_post_gfx.ff");
-            };
-            const auto selected = std::ranges::find_if(matching, from_code_post);
-            if (selected == matching.end() || std::ranges::count_if(matching, from_code_post) != 1) {
-                failure = {"missing_dependency", std::format("FF24 code_post_gfx image {:016x} is not unique", key)};
-                return false;
+            states.resize(slots);
+            std::vector<bool> assigned(slots);
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto group = start + i * groups.stride;
+                std::uint16_t size;
+                std::size_t rows;
+                if (!memory.bytes(group, groups.stride, fields, failure) ||
+                    !u16(fields, entries.count_offset, size, failure) ||
+                    !array(memory, group + entries.offset, size, entries.stride, rows, failure) ||
+                    !memory.bytes(rows, std::size_t(size) * entries.stride, fields, failure)) {
+                    return false;
+                }
+                for (std::size_t j = 0; j < size; ++j) {
+                    const auto entry = fields.subspan(j * entries.stride, entries.stride);
+                    std::uint16_t slot;
+                    if (!u16(entry, 0, slot, failure)) {
+                        return false;
+                    }
+                    if (slot >= slots || types[slot * keys.stride + 6] != 1) {
+                        continue;
+                    }
+                    if (assigned[slot] || std::ranges::any_of(entry.subspan(2, 8), [](auto value) {
+                        return value != 0;
+                    })) {
+                        states[slot].reset();
+                    } else {
+                        states[slot] = entry[10] == 0;
+                    }
+                    assigned[slot] = true;
+                }
             }
-            output = *selected;
             return true;
         }
-        /** @brief 从两条同源灯光记录提取无需光型图或动态调制的局部灯。 */
+
+        /** @brief 常驻双表和流式单表共用数值解码。带光型引用的记录保留在覆盖诊断中。 */
         bool read_world_local_light(const iw_fastfile::RecordLayout &layout,
             ByteSpan row,
             ByteSpan peer,
+            ByteSpan bounds,
+            std::span<const std::optional<bool>> states,
             std::uint16_t id,
             asset::SceneLocalLighting &lighting,
             diagnostics::Failure &failure) {
-            std::uint32_t flags, peer_flags;
-            std::uint16_t curve;
+            std::uint32_t flags;
             std::uint64_t profile;
+            asset::SceneLocalLightSoftDistance distance;
             const auto flags_offset = layout.at("flags");
-            if (!u32(row, flags_offset, flags, failure) || !u32(peer, flags_offset, peer_flags, failure) ||
-                !u16(row, layout.at("curve"), curve, failure) || !u64(row, layout.at("definition"), profile, failure)) {
+            const auto state = layout.at("state_index");
+            if (!u32(row, flags_offset, flags, failure) || !u16(row, state, distance.state_index, failure) ||
+                !u64(row, layout.at("definition"), profile, failure)) {
                 return false;
             }
-            // 两份表低三位的差异不改变下面的数值输入。保留曲线、光型和需要全局覆盖的记录供诊断。
-            const auto flags_end = flags_offset + sizeof(flags);
-            if (!std::ranges::equal(row.first(flags_offset), peer.first(flags_offset)) ||
-                !std::ranges::equal(row.subspan(flags_end), peer.subspan(flags_end)) || ((flags ^ peer_flags) & ~7u) ||
-                (flags & 0x4000u) || row[layout.at("profile_flag")] || curve != 0xffff || profile) {
+            if ((flags & 0x4000u) || row[layout.at("profile_flag")] || row[layout.at("state_guard")] != 0xff ||
+                profile) {
                 return true;
             }
-
+            if (!peer.empty()) {
+                std::uint32_t peer_flags;
+                std::uint16_t peer_state;
+                if (!u32(peer, flags_offset, peer_flags, failure) || !u16(peer, state, peer_state, failure)) {
+                    return false;
+                }
+                if (((flags ^ peer_flags) & ~7u) || (peer_state != 0xffff && peer_state != distance.state_index)) {
+                    return true;
+                }
+                for (std::size_t i = 0; i < row.size(); ++i) {
+                    if (i != flags_offset && i != state && i != state + 1 && row[i] != peer[i]) {
+                        return true;
+                    }
+                }
+            }
+            if (distance.state_index != 0xffff) {
+                if (distance.state_index >= states.size() || !states[distance.state_index]) {
+                    return true;
+                }
+                distance.enabled = *states[distance.state_index];
+            }
+            distance.radial_cone = row[layout.at("kind")] == 2;
+            distance.volume_scattering = (row[layout.at("volume_scattering")] & 1) != 0;
             asset::SceneSpotLight light;
             light.record_id = id;
-            asset::SceneLocalLightSoftDistance distance;
+            if (!f32(row, layout.at("fade_fraction"), light.fade_fraction, failure)) {
+                return false;
+            }
             float width, near_cosine, outer, inner, exposure_weight;
             if (!f32(row, layout.at("intensity"), light.intensity, failure) ||
                 !f32(row, layout.at("radius"), light.radius, failure) ||
@@ -1127,19 +1305,42 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 !f32(row, layout.at("fade_length"), distance.camera_fade_length, failure)) {
                 return false;
             }
-            if (exposure_weight != 0 || !std::isfinite(width) || !std::isfinite(near_cosine) || near_cosine >= 1) {
+            if (light.radius < 1.01f || exposure_weight != 0 || !std::isfinite(width) || !std::isfinite(near_cosine) ||
+                near_cosine >= 1) {
                 return true;
             }
             for (std::size_t axis = 0; axis < light.position.size(); ++axis) {
                 const auto relative = axis * sizeof(float);
-                if (!f32(row, layout.at("linear_rgb") + relative, light.linear_rgb[axis], failure) ||
+                if (!f32(bounds, relative, distance.center[axis], failure) ||
+                    !f32(bounds, 12 + relative, distance.half_extent[axis], failure) ||
+                    !f32(row, layout.at("linear_rgb") + relative, light.linear_rgb[axis], failure) ||
                     !f32(row, layout.at("direction") + relative, light.direction[axis], failure) ||
                     !f32(row, layout.at("position") + relative, light.position[axis], failure) ||
                     !f32(row, layout.at("segment") + relative, light.segment[axis], failure)) {
                     return false;
                 }
             }
-            if (row[layout.at("kind")] == 2 || row[layout.at("shape_flag")]) {
+            const bool requested = row[layout.at("shadow_request")] != 0;
+            if (requested) {
+                float narrow, wide, bias;
+                if (!f32(row, layout.at("shadow_near"), distance.shadow_near, failure) ||
+                    !f32(row, layout.at("shadow_filter"), narrow, failure) ||
+                    !f32(row, layout.at("shadow_wide_filter"), wide, failure) ||
+                    !f32(row, layout.at("shadow_bias"), bias, failure)) {
+                    return false;
+                }
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    if (!f32(row, layout.at("shadow_up") + axis * sizeof(float), distance.shadow_up[axis], failure)) {
+                        return false;
+                    }
+                }
+                // 05824fdf–50a8 的高质量分支，最小搜索半径由实际投影分辨率决定。
+                const float half_length = std::hypot(light.segment[0], light.segment[1], light.segment[2]);
+                distance.wide_filter = (half_length + 1.0f) * width > 4.0f;
+                distance.shadow_filter = distance.wide_filter ? wide * 0.1f : narrow * 0.05f;
+                distance.shadow_bias = bias * 0.001f;
+            }
+            if (row[layout.at("kind")] == 2 || requested) {
                 if (!std::isfinite(outer) || outer <= -1 || outer >= 1 || !std::isfinite(inner) || inner <= outer ||
                     inner > 1) {
                     return true;
@@ -1202,8 +1403,85 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return true;
         }
 
-        /** @brief 提取普通碰撞环境所选的原方向光和已核验的静态局部光。 */
+        /** @brief 解开已验证的内联分块布局，先检查连续区和变长链接，整块通过后才发布。 */
+        bool decode_light_block(ByteSpan bytes,
+            const iw_fastfile::RecordLayout &layout,
+            std::span<const std::optional<bool>> states,
+            std::set<std::uint16_t> &seen,
+            asset::SceneLocalLighting &lighting,
+            std::size_t &authored,
+            diagnostics::Failure &failure) {
+            const auto invalid = [&]() {
+                failure = {"invalid_content", "FF24 invalid packed light arrays or local IDs"};
+                return false;
+            };
+            std::uint32_t count, box_count;
+            std::uint16_t first, last;
+            // 8 字节前导、40 字节块头、112 字节数组头和 24 字节空间记录。
+            constexpr std::size_t start = 8 + 40 + 112 + 24;
+            if (!u32(bytes, 8, count, failure) || !u16(bytes, 24, first, failure) || !u16(bytes, 26, last, failure) ||
+                !u32(bytes, 48, box_count, failure)) {
+                return false;
+            }
+            if (bytes.size() < start || !count || count > 65535 || count != box_count || layout.size != 200) {
+                return invalid();
+            }
+            for (const auto offset : {16, 32, 40, 64, 72, 80, 88, 96}) {
+                std::uint64_t token;
+                if (!u64(bytes, offset, token, failure)) {
+                    return false;
+                }
+                if (token != ~std::uint64_t(3)) {
+                    return invalid();
+                }
+            }
+            const auto ids = start + count * layout.size;
+            const auto links = (ids + count * 2 + 7) & ~std::size_t(7);
+            // 每灯 32 字节链接和影响盒之前四组数组共 12 字节，另跳过每个链接的三段变长内容。
+            auto boxes = links + count * (32 + 12);
+            if (boxes > bytes.size()) {
+                return invalid();
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto row = bytes.subspan(links + 32 * i, 32);
+                boxes += 16 * row[0] + ((row[1] + 3) & ~3) + 12 * row[2];
+            }
+            if (boxes + count * 24 > bytes.size()) {
+                return invalid();
+            }
+            std::uint16_t previous = 0;
+            asset::SceneLocalLighting decoded;
+            std::vector<std::uint16_t> indices;
+            for (std::size_t i = 0; i < count; ++i) {
+                std::uint16_t id;
+                if (!u16(bytes, ids + 2 * i, id, failure)) {
+                    return false;
+                }
+                const auto row = bytes.subspan(start + layout.size * i, layout.size);
+                const auto kind = row[layout.at("kind")];
+                if (id <= previous || seen.contains(id) || (!i && id != first) || (i + 1 == count && id != last) ||
+                    (kind != 2 && kind != 3)) {
+                    return invalid();
+                }
+                if (!read_world_local_light(
+                        layout, row, {}, bytes.subspan(boxes + 24 * i, 24), states, id, decoded, failure)) {
+                    return false;
+                }
+                previous = id;
+                indices.push_back(id);
+            }
+            seen.insert(indices.begin(), indices.end());
+            lighting.spot_lights.insert(
+                lighting.spot_lights.end(), decoded.spot_lights.begin(), decoded.spot_lights.end());
+            authored += count;
+            return true;
+        }
+
+        /** @brief 提取环境所选方向光，并在同一读取租约内合并常驻与可用分块的局部灯。 */
         bool read_world_lighting(const LoadedSource &root,
+            const source::SourceContext &installation,
+            const compression::Oodle &decoder,
+            std::shared_ptr<Streams> &streams,
             const asset::AssetRef &world,
             std::size_t world_header,
             std::uint64_t world_key,
@@ -1256,6 +1534,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::map<std::uint16_t, std::optional<asset::SceneDirectionalLight>> directionals;
             asset::SceneLocalLighting local_lighting;
             std::size_t authored_local_count = 0;
+            std::vector<std::optional<bool>> states;
+            std::set<std::uint16_t> seen;
+            const auto &regions = *light_source.child("light_arrays")->element->child("array_30");
+            const auto arrays = header + light_source.child("light_arrays")->offset;
+            std::size_t boxes = 0;
+            if (common && !read_light_states(memory, header + light_source.child("keys")->offset, states, failure)) {
+                return false;
+            }
+            if (count) {
+                std::uint32_t box_count;
+                if (!u32(fields, arrays - header + regions.count_offset, box_count, failure) ||
+                    !array(memory, arrays + regions.offset, box_count, regions.stride, boxes, failure)) {
+                    return false;
+                }
+                if (box_count != count) {
+                    failure = {"invalid_content", "FF24 inconsistent resident light bounds"};
+                    return false;
+                }
+            }
             for (std::size_t index = 0; index < count; ++index) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
@@ -1270,11 +1567,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!u16(id_values, index * record_ids.stride + id_layout.at("id"), id, failure)) {
                     return false;
                 }
+                ByteSpan bounds;
+                if (!memory.bytes(boxes + index * regions.stride, regions.stride, bounds, failure)) {
+                    return false;
+                }
+                if (!seen.insert(id).second) {
+                    failure = {"invalid_content", "FF24 duplicate resident light ID"};
+                    return false;
+                }
                 const auto a_kind = a[light_layout.at("kind")], b_kind = b[light_layout.at("kind")];
                 if (a_kind == 2 || a_kind == 3 || b_kind == 2 || b_kind == 3) {
                     ++authored_local_count;
                     if ((a_kind == 2 || a_kind == 3) &&
-                        !read_world_local_light(light_layout, a, b, id, local_lighting, failure)) {
+                        !read_world_local_light(light_layout, a, b, bounds, states, id, local_lighting, failure)) {
                         return false;
                     }
                 }
@@ -1286,9 +1591,49 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                 }
             }
+            if (common) {
+                const auto &blocks = *light_source.child("packed_data")->element->child("records");
+                const auto packed = light_source.child("packed_data")->offset;
+                std::uint32_t total;
+                std::size_t refs;
+                if (!u32(fields, packed + blocks.count_offset, total, failure) ||
+                    !array(memory, header + packed + blocks.offset, total, blocks.stride, refs, failure)) {
+                    return false;
+                }
+                if (total && !streams) {
+                    auto opened = std::make_shared<Streams>();
+                    if (!Streams::open(installation.dependency_root, *opened, failure, stop)) {
+                        return false;
+                    }
+                    streams = std::move(opened);
+                }
+                for (std::size_t i = 0; i < total; ++i) {
+                    ByteSpan row;
+                    std::uint64_t key;
+                    if (!memory.bytes(refs + i * blocks.stride, blocks.stride, row, failure) ||
+                        !u64(row, 8, key, failure)) {
+                        return false;
+                    }
+                    StreamData data;
+                    std::size_t size;
+                    diagnostics::Failure problem;
+                    if (!streams->resource_size(key, size, problem, stop) ||
+                        !streams->read(key, size, decoder, data, problem, stop) ||
+                        !decode_light_block(
+                            data.bytes, light_layout, states, seen, local_lighting, authored_local_count, problem)) {
+                        if (!asset::isolatable_content_error(problem.code)) {
+                            failure = std::move(problem);
+                            return false;
+                        }
+                        scene.scene.diagnostics.push_back({problem.code,
+                            localization::Text(std::format("FF24 light block {}: ", i)) + problem.message});
+                    }
+                }
+                std::ranges::sort(local_lighting.spot_lights, {}, &asset::SceneSpotLight::record_id);
+            }
             if (local_lighting.spot_lights.size() < authored_local_count) {
                 scene.scene.diagnostics.push_back({"local_lights_partial",
-                    std::format("FF24 static local lights cover {} of {} authored local lights",
+                    std::format("FF24 local lights cover {} of {} authored local lights",
                         local_lighting.spot_lights.size(),
                         authored_local_count)});
             }
@@ -1472,6 +1817,49 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             cloud.rgb_noise->direct_light = std::move(direct);
             return true;
         }
+        /** @brief Vision 描述表 +0x234 至 +0x250。仅对有显式曲线字段的来源补齐同表缺省值。 */
+        bool read_exposure_curve(std::string_view text,
+            const asset::AssetRef &configuration,
+            std::optional<asset::SceneExposureCurve> &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            constexpr std::array<std::uint64_t, 8> keys{0xa8205722fb04624aull,
+                0x88a6fb1edae5abaaull,
+                0x2301bd1bbf7bd9b0ull,
+                0x8c03304fd2546cc7ull,
+                0x75d16961f3342827ull,
+                0xe83a78dfd9da3a8dull,
+                0x66de1d1d8c817a25ull,
+                0x1b4040b94566e453ull};
+            std::array values{2.84f, 7.823f, 12.81f, -3.17f, -0.651f, 1.47f, -3.17f, 2.3f};
+            bool authored = false;
+            for (std::size_t i = 0; i < keys.size(); ++i) {
+                std::optional<float> value;
+                if (!iw_fastfile::read_vision_scalar(
+                        text, keys[i], i < 3 ? -10.16f : -7.5f, i < 3 ? 28.81f : 7.5f, value, failure, stop)) {
+                    return false;
+                }
+                if (value) {
+                    values[i] = *value;
+                    authored = true;
+                }
+            }
+            if (!authored) {
+                return true;
+            }
+            asset::SceneExposureCurve curve{configuration,
+                {values[0], values[1], values[2]},
+                {values[3], values[4], values[5]},
+                values[6],
+                values[7]};
+            if (!curve.valid()) {
+                failure = {"unsupported_layout", "FF24 exposure anchors are not ordered"};
+                return false;
+            }
+            output = std::move(curve);
+            return true;
+        }
+
         /** @brief 由 FF24 同地图 vision 与本地 kind54 选择原始 PQ 调色纹理。 */
         bool read_world_color_grade(const std::shared_ptr<cache::ICache> &cpu_cache,
             const source::SourceContext &installation,
@@ -5781,6 +6169,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                 memory.root_layout(zone_slots.element->child("asset")->kind).size,
                                 resolved,
                                 source_failure)) {
+                            if (!read_zone_media(resolved.source->records,
+                                    resolved.header,
+                                    result.medium_boxes,
+                                    operation_failure)) {
+                                return false;
+                            }
                             found = zones.emplace(zone, std::move(resolved)).first;
                         } else {
                             if (!asset::isolatable_content_error(source_failure.code) &&
@@ -6811,6 +7205,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             result.appearance = std::move(read_2);
         }
         result.scene = std::move(reader.result);
+        // CL21776036 0575e70b / 0575e7bc。VS 和 PS 从 b3[22].w 读取世界烘焙尺度，与曝光分开。
+        const auto &map_layout = root->records.configuration_record("GraphicsMap");
+        native::ByteSpan scale_bytes;
+        float baked_scale;
+        if (!root->records.bytes(
+                header + map_layout.layout.at("baked_light_scale"), 4, scale_bytes, operation_failure) ||
+            !model_geometry::f32(scale_bytes, 0, baked_scale, operation_failure)) {
+            return false;
+        }
+        if (std::isfinite(baked_scale) && baked_scale > 0.f) {
+            result.scene.baked_light_scale = baked_scale;
+        }
         asset::SceneFallbackProbes probes;
         diagnostics::Failure fallback_failure;
         if (read_world_fallback_probes(root->records, header, probes, fallback_failure)) {
@@ -6825,7 +7231,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
         if (references) {
             diagnostics::Failure light_failure;
-            if (!read_world_lighting(*root, ref, header, read_1.key, *references, result, light_failure, stop)) {
+            if (!read_world_lighting(*root,
+                    installation,
+                    decoder,
+                    streams,
+                    ref,
+                    header,
+                    read_1.key,
+                    *references,
+                    result,
+                    light_failure,
+                    stop)) {
                 if (!asset::isolatable_content_error(light_failure.code) &&
                     !light_failure.code.starts_with("dependency_index_")) {
                     operation_failure = std::move(light_failure);
@@ -6884,6 +7300,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                 } else if (vision) {
+                    diagnostics::Failure curve_failure;
+                    if (!read_exposure_curve(
+                            vision_text, vision->ref, result.scene.exposure_curve, curve_failure, stop)) {
+                        if (!save_environment_failure(std::move(curve_failure), "FF24 map exposure: ")) {
+                            return false;
+                        }
+                    } else if (result.scene.exposure_curve &&
+                        std::ranges::find(result.dependencies, vision->ref) == result.dependencies.end()) {
+                        result.dependencies.push_back(vision->ref);
+                    }
                     asset::SceneVeil veil;
                     veil.configuration = vision->ref;
                     diagnostics::Failure veil_failure;

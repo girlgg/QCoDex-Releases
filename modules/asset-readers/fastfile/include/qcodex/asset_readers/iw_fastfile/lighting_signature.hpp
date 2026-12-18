@@ -9,7 +9,11 @@
 
 namespace qcodex::asset_readers::iw_fastfile {
     /** @brief 只分析已核验容器。语义、标量类型、分量和寄存器必须成套，忽略不相关输入。 */
-    inline std::string lighting_signature(std::span<const std::uint8_t> bytes) {
+    inline std::string lighting_signature(
+        std::span<const std::uint8_t> bytes, std::uint8_t *self_components = nullptr) {
+        if (self_components) {
+            *self_components = 0;
+        }
         if (bytes.size() < 32) {
             return {};
         }
@@ -44,6 +48,7 @@ namespace qcodex::asset_readers::iw_fastfile {
             constexpr std::array<std::string_view, 6> names{
                 "IRRADZ", "HIGHLIGHT_DIR_VIS", "SH_RED", "SH_GREEN", "SH_BLUE", "IRRADZ_COMPFCT"};
             std::array<std::string, names.size()> registers;
+            unsigned self_mask = 0;
             for (std::size_t row = 0; row < rows; ++row) {
                 const auto pos = base + offset + 32 * row;
                 const auto name_offset = word(pos + 4);
@@ -56,7 +61,17 @@ namespace qcodex::asset_readers::iw_fastfile {
                 if (end == std::string_view::npos) {
                     return {};
                 }
-                const auto found = std::ranges::find(names, tail.substr(0, end));
+                const auto semantic = tail.substr(0, end);
+                if (self_components && semantic == "SELFVIS" && word(pos + 16) == 3) {
+                    // 按语义序号和实际读写掩码区分方向、两个面和锥角。寄存器随 SH / IRRADZ 改变。
+                    const auto lane = word(pos + 8);
+                    constexpr unsigned lanes[] = {7, 4, 8, 8};
+                    const unsigned used = tag == "OSG1" ? ~unsigned(bytes[pos + 25]) : unsigned(bytes[pos + 25]);
+                    if (lane < 4 && bytes[pos + 24] == lanes[lane] && (used & lanes[lane]) == lanes[lane]) {
+                        self_mask |= 1u << lane;
+                    }
+                }
+                const auto found = std::ranges::find(names, semantic);
                 if (found == names.end()) {
                     continue;
                 }
@@ -70,6 +85,9 @@ namespace qcodex::asset_readers::iw_fastfile {
                     return {};
                 }
                 registers[index] = std::string(wide ? "/w" : "/") + std::to_string(word(pos + 20));
+            }
+            if (self_components && (self_mask & 3u) == 3u && (tag == "OSG1" || !(self_mask & 4u))) {
+                *self_components = (self_mask & 8u) ? 5 : 4;
             }
             const auto &[rgb, highlight, red, green, blue, compact] = registers;
             if (!compact.empty() && highlight.starts_with("/w") && rgb.empty() && red.empty() && green.empty() &&

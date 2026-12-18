@@ -9,7 +9,7 @@ add_custom_command(OUTPUT "${energy_table}"
     COMMAND qcodex_ff_energy "${energy_table}"
     DEPENDS qcodex_ff_energy
     VERBATIM)
-add_library(qcodex_ff_pipeline STATIC src/ff.cpp src/terrain.cpp src/terrain_surface.cpp src/sun.cpp src/frame.cpp src/light_grid.cpp src/probe_field.cpp "${energy_table}")
+add_library(qcodex_ff_pipeline STATIC src/ff.cpp src/terrain.cpp src/terrain_surface.cpp src/sun.cpp src/frame.cpp src/light_grid.cpp src/local_shadows.cpp src/probe_field.cpp "${energy_table}")
 target_include_directories(qcodex_ff_pipeline PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_library(QCoDex::FFPipeline ALIAS qcodex_ff_pipeline)
 target_include_directories(qcodex_ff_pipeline PUBLIC include)

@@ -727,9 +727,24 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     snapshot, appearance, needed.size(), scene != nullptr, issues[n]);
                 if (basic_inputs[n]) {
                     const auto &input = *basic_inputs[n];
-                    needed[input.color] = true;
+                    if (!input.constant_base) {
+                        needed[input.color] = true;
+                    }
+                    if (input.emission) {
+                        needed[*input.emission] = true;
+                    }
+                    if (input.extinction) {
+                        for (const auto image : {input.extinction->absorption, input.extinction->thickness}) {
+                            if (image) {
+                                needed[*image] = true;
+                            }
+                        }
+                    }
                     if (input.diffusion.image) {
                         needed[*input.diffusion.image] = true;
+                    }
+                    if (input.rgb_weight) {
+                        needed[*input.rgb_weight] = true;
                     }
                     for (const auto &layer : input.layers) {
                         for (const auto image : {layer.color,
@@ -747,7 +762,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         needed[*input.coverage] = true;
                         if (input.camera_coverage) {
                             masked[*input.coverage] = true;
-                            masked[input.color] = true;
+                            if (!input.constant_base) {
+                                masked[input.color] = true;
+                            }
                             if (input.diffusion.thickness_gain > 0.f) {
                                 masked[*input.diffusion.image] = true;
                             }

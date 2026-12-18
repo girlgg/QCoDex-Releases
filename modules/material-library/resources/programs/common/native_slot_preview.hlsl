@@ -9,6 +9,41 @@ float2 slot_primary_uv(float2 uv) {
     return slot_uv(uv, float4(params.uv_scale, params.uv_offset), params.uv_angle);
 }
 
+// 原程序在浮点位表示上做近似幂运算。显式处理零进度，避免退化区间产生 NaN。
+float slot_curve_power(float x, float exponent) {
+    return asfloat(int((float(asint(x)) - 1065292416.0) * exponent + 1065292416.0));
+}
+
+float slot_transition(float red, float amount, float3 curve, bool pulse) {
+    float center = 1.0 - saturate(amount);
+    float width = min(0.5 * curve.x, 0.5 - abs(0.5 - center));
+    float v = width > 0.0 ? saturate((red - center + width) / (2.0 * width)) : float(red > center);
+    if (pulse) v = 4.0 * v * (1.0 - v);
+    return saturate(slot_curve_power(v, curve.y)) * curve.z;
+}
+
+// 请求 0 / 5 在主遮罩比较前共享同一辅助权重。负进度表示独立模型没有实体记录。
+float slot_coverage_factor(float2 uv, float3 position) {
+#ifdef QCODEX_TEXTURE_coverage_transition
+    float progress = params.coverage_progress;
+    if (progress < 0.0) return 1.0;
+    float red = sample_coverage_transition(uv).r;
+    float4 curve = params.coverage_curve;
+    if (params.coverage_mode == 1u) {
+        float distance = saturate(dot(float4(position, 1.0), params.coverage_plane));
+        float value = (progress - 1.0 + distance) * curve.x;
+        return saturate(value < curve.z ? value * curve.y * red : value);
+    }
+    float center = params.coverage_reverse != 0u ? progress : 1.0 - progress;
+    if (params.coverage_mode == 2u) {
+        return saturate(cos(6.2831853 * (center - red)) * curve.x + curve.y);
+    }
+    return slot_transition(red, 1.0 - center, float3(curve.xy, 1.0), params.coverage_mode == 3u);
+#else
+    return 1.0;
+#endif
+}
+
 #ifdef QCODEX_TEXTURE_coverage
 // 相机和太阳都在最终 UV 的细导数宽度上求连续覆盖，乘权重后再裁剪。
 float slot_footprint_mask(float red, float width) {
@@ -16,7 +51,7 @@ float slot_footprint_mask(float red, float width) {
     return saturate(x * x * (3.0 - 2.0 * x));
 }
 
-float slot_coverage(float red, float width, float weight, float cutoff) {
+float slot_coverage(float red, float width, float weight, float cutoff, float factor) {
     const float threshold = 128.0 / 255.0;
     float mask = params.coverage_response == 0u ? float(red >= threshold) : float(red > threshold);
     if (params.coverage_response == 3u) {
@@ -26,14 +61,16 @@ float slot_coverage(float red, float width, float weight, float cutoff) {
         // 原帧的动态分辨率与距离调制在静态视口取单位值。
         mask = slot_footprint_mask(red, width);
     }
-    float coverage = saturate(mask * (params.unit_coverage_weight != 0u ? 1.0 : weight));
+    float coverage = saturate(mask * factor * (params.unit_coverage_weight != 0u ? 1.0 : weight));
     if (params.use_coverage == 3u) return coverage * coverage;
     if (params.use_coverage == 2u) return coverage;
     return float(coverage > cutoff);
 }
 
-float slot_opacity(float2 uv, float weight) {
-    return slot_coverage(sample_coverage(uv).r, engine_uv_footprint(uv), weight, 128.0 / 255.0);
+float slot_opacity(float2 uv, float weight, float3 position) {
+    float factor = slot_coverage_factor(uv, position);
+    if (params.coverage_response == 4u) uv = saturate(uv);
+    return slot_coverage(sample_coverage(uv).r, engine_uv_footprint(uv), weight, 128.0 / 255.0, factor);
 }
 #endif
 
@@ -55,6 +92,13 @@ float slot_weight(float4 channels, uint operations) {
     return weight;
 }
 
+// 层可仅声明色图或 NOG，两者共用主 UV 和同一顶点通道。
+void slot_direct_layer(float2 uv, float4 weights, float4 transform, float angle, uint op,
+                       out float2 coord, out float weight) {
+    coord = slot_uv(uv, transform, angle);
+    weight = slot_weight(weights, op);
+}
+
 // 局部层的视差在切线平面计算，视角响应与 UV 偏移分别生效。
 float2 slot_layer_uv(Surface s, float2 uv, float4 transform, float angle, float3 response, inout float weight) {
     if (response.x != 0.0 || response.y != 0.0 || response.z != 1.0) {
@@ -67,19 +111,6 @@ float2 slot_layer_uv(Surface s, float2 uv, float4 transform, float angle, float3
         weight = saturate(weight * response.z * angular);
     }
     return slot_uv(uv, transform, angle);
-}
-
-// 原程序在浮点位表示上做近似幂运算。显式处理零进度，避免退化区间产生 NaN。
-float slot_curve_power(float x, float exponent) {
-    return asfloat(int((float(asint(x)) - 1065292416.0) * exponent + 1065292416.0));
-}
-
-float slot_transition(float red, float amount, float3 curve, bool pulse) {
-    float center = 1.0 - saturate(amount);
-    float width = min(0.5 * curve.x, 0.5 - abs(0.5 - center));
-    float v = width > 0.0 ? saturate((red - center + width) / (2.0 * width)) : float(red > center);
-    if (pulse) v = 4.0 * v * (1.0 - v);
-    return saturate(slot_curve_power(v, curve.y)) * curve.z;
 }
 
 float2 slot_detail_uv(float2 uv, float4 transform, float angle) {
@@ -105,6 +136,34 @@ void slot_mix_color(inout float4 base, float4 layer, float w, uint operations) {
         float3 k = 1.0 + w * (2.0 * sqrt(layer.rgb) - 1.0);
         base.rgb *= k + (1.0 - k) * base.rgb;
     }
+}
+
+// 世界附加层的 UV 通道按来源层号选择，模型沿用自身的 UV 和顶点权重。
+float slot_frame(Surface s, uint op) {
+    uint index = (op >> 19u) & 3u;
+    return index == 0u ? -1.0 : s.color[(index - 1u) & 3u];
+}
+
+float2 slot_source_uv(Surface s, uint op) {
+    uint index = (op >> 19u) & 3u;
+    if (index != 0u) return slot_frame(s, op) < 0.0 ? s.uv : s.uv_layers[index];
+    return (op & 8192u) != 0u ? s.uv_layers[1] : s.uv;
+}
+
+// 世界 VS 的低 15 位线性映射到 [-π,π)，最高位翻转第二轴。混合前还原到主切线系。
+float2 slot_layer_normal(Surface s, float2 xy, uint op) {
+    if ((op & 8192u) != 0u && ((op >> 19u) & 3u) == 0u) {
+        float4 frame = s.normal_transforms[0];
+        return float2(dot(xy, frame.xy), dot(xy, frame.zw));
+    }
+    float frame = slot_frame(s, op);
+    if (frame < 0.0) return xy;
+    bool mirrored = frame >= 32768.0;
+    float angle = (frame - (mirrored ? 32768.0 : 0.0) - 16384.0) * 0.00019174760382;
+    float si, co;
+    sincos(angle, si, co);
+    float y = mirrored ? -xy.y : xy.y;
+    return float2(co * xy.x - si * y, si * xy.x + co * y);
 }
 
 float slot_gloss(float b, float c) {
@@ -137,35 +196,73 @@ float4 slot_diffusion(float4 value, uint rgb, float gain, float thickness_gain) 
     return float4((rgb != 0 ? value.rgb : value.ggg) * gain, thickness);
 }
 
+// RGB 是单位距离的吸收系数，A 是法向厚度。未启用透射时以 127 标记完全消光。
+float4 slot_optical_depth(float2 uv) {
+    float4 optical = float4(127.0, 127.0, 127.0, 1.0 / 255.0);
+#ifdef QCODEX_TEXTURE_absorption
+    float3 t = sample_absorption(uv).rgb * params.absorption_tint;
+    optical.rgb = lerp(127.0.xxx, min(-log(max(t, 1e-30)) * params.density, 127.0), float3(t > 0.0));
+#endif
+#ifdef QCODEX_TEXTURE_optical_thickness
+    optical.a = max(sample_optical_thickness(uv).a * params.optical_scale, 1.0 / 255.0);
+#endif
+    return optical;
+}
+
 MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
     diffusion = 0;
+    float sheen = 0;
     float2 uv = slot_primary_uv(s.uv);
 #ifdef QCODEX_TEXTURE_diffusion
-    diffusion = slot_diffusion(sample_diffusion(uv),
-            params.diffusion_rgb, params.diffusion_gain, params.thickness_gain);
+    float4 profile = sample_diffusion(uv);
+    diffusion = slot_diffusion(profile, params.diffusion_rgb, params.diffusion_gain, params.thickness_gain);
+    sheen = params.sheen_gain * (params.diffusion_rgb != 0u ? 1.0 : profile.r);
 #endif
     float mask = 1.0;
 #ifdef QCODEX_TEXTURE_tint_mask
     mask = sample_tint_mask(uv).r;
 #endif
+#ifdef QCODEX_TEXTURE_color
     float4 color = slot_color(sample_color(uv), params.reflectance_word, params.tint,
                               params.tint_bias, params.nonlinear_tint, mask);
+#else
+    float4 color = float4(1.0, 1.0, 1.0, 0.0356144);
+#endif
+#ifdef QCODEX_TEXTURE_emission
+    float3 emission = sample_emission(uv).rgb * params.emission_gain;
+#else
     float3 emission = 0.0;
+#endif
+    float4 layer_weights = s.color;
+#ifdef QCODEX_TEXTURE_rgb_weight
+    layer_weights.rgb *= sample_rgb_weight(s.uv).rgb;
+#endif
     bool has_normal = false;
     float4 packed = float4(0.0, 0.0, 1.0, 0.35);
 #ifdef QCODEX_TEXTURE_normal
     cod_Nog nog = cod_decode_nog(sample_normal(uv), params.normal_word);
+    float4 curve = params.gloss_curve;
+    if (curve.w > 0.0) {
+        nog.gloss = lerp(nog.gloss, saturate((nog.gloss - curve.y) * curve.x + curve.z), mask);
+    }
     has_normal = true;
     packed = float4(nog.normal_xy, nog.ambient_occlusion, nog.gloss);
 #endif
 
     {
         float2 coord = s.uv;
-        float w = s.color.r >= (1.0 / 255.0) ? s.color.r : 0.0;
+        float w = s.color.r;
+#ifdef QCODEX_TEXTURE_l1_color
+        slot_direct_layer(s.uv, layer_weights, params.l1_transform, params.l1_angle, params.l1_operations, coord, w);
+#endif
+#ifdef QCODEX_TEXTURE_l1_normal
+        slot_direct_layer(s.uv, layer_weights, params.l1_transform, params.l1_angle, params.l1_operations, coord, w);
+#endif
+        if (w < 1.0 / 255.0) w = 0.0;
 #ifdef QCODEX_TEXTURE_l1_weight
         uint op = params.l1_operations;
-        float2 source_uv = (op & 8192u) != 0u ? s.uv_layers[1] : s.uv;
-        w = slot_weight(s.color, op) * sample_l1_weight(s.uv).r;
+        float2 source_uv = slot_source_uv(s, op);
+        w = slot_weight(s.color, op) * sample_l1_weight(slot_frame(s, op) < 0.0 ? s.uv : float2(0,0)).r;
 #endif
 #ifdef QCODEX_TEXTURE_l1_transition
         w *= slot_transition(sample_l1_transition(s.uv).r, params.l1_transition_amount,
@@ -179,7 +276,8 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
 #ifdef QCODEX_TEXTURE_l1_detail_mask
         float2 detail_uv = (op & 0x40000u) != 0u
             ? slot_detail_uv(source_uv, params.l1_detail_transform, params.l1_detail_angle) : coord;
-        w = slot_detail_weight(sample_l1_detail_mask(detail_uv).r, w, params.l1_detail_curve);
+        float detail = sample_l1_detail_mask(detail_uv).r;
+        w = (op & 0x200000u) != 0u ? w * detail : slot_detail_weight(detail, w, params.l1_detail_curve);
 #endif
 #ifdef QCODEX_TEXTURE_l1_mask
         float red = sample_l1_mask(coord).r;
@@ -194,7 +292,10 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
         else emission *= lerp(1.0, radiance, w);
 #endif
 #ifdef QCODEX_TEXTURE_l1_diffusion
-        diffusion = lerp(diffusion, slot_diffusion(sample_l1_diffusion(coord),
+        float4 layer_profile = sample_l1_diffusion(coord);
+        float layer_sheen = params.l1_sheen_gain * (params.l1_diffusion_rgb != 0u ? 1.0 : layer_profile.r);
+        sheen = lerp(sheen, layer_sheen, w);
+        diffusion = lerp(diffusion, slot_diffusion(layer_profile,
             params.l1_diffusion_rgb, params.l1_diffusion_gain, params.l1_thickness_gain), w);
 #endif
         float tint_mask = 1.0;
@@ -209,17 +310,25 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
 #ifdef QCODEX_TEXTURE_l1_normal
         cod_Nog decoded = cod_decode_nog(sample_l1_normal(coord), params.l1_normal_word);
         has_normal = true;
-        slot_mix_nog(packed, float4(decoded.normal_xy, decoded.ambient_occlusion, decoded.gloss), w, params.l1_operations);
+        slot_mix_nog(packed, float4(slot_layer_normal(s, decoded.normal_xy, params.l1_operations),
+            decoded.ambient_occlusion, decoded.gloss), w, params.l1_operations);
 #endif
     }
 
     {
         float2 coord = s.uv;
-        float w = s.color.r >= (1.0 / 255.0) ? s.color.r : 0.0;
+        float w = s.color.r;
+#ifdef QCODEX_TEXTURE_l2_color
+        slot_direct_layer(s.uv, layer_weights, params.l2_transform, params.l2_angle, params.l2_operations, coord, w);
+#endif
+#ifdef QCODEX_TEXTURE_l2_normal
+        slot_direct_layer(s.uv, layer_weights, params.l2_transform, params.l2_angle, params.l2_operations, coord, w);
+#endif
+        if (w < 1.0 / 255.0) w = 0.0;
 #ifdef QCODEX_TEXTURE_l2_weight
         uint op = params.l2_operations;
-        float2 source_uv = (op & 8192u) != 0u ? s.uv_layers[1] : s.uv;
-        w = slot_weight(s.color, op) * sample_l2_weight(s.uv).r;
+        float2 source_uv = slot_source_uv(s, op);
+        w = slot_weight(s.color, op) * sample_l2_weight(slot_frame(s, op) < 0.0 ? s.uv : float2(0,0)).r;
 #endif
 #ifdef QCODEX_TEXTURE_l2_transition
         w *= slot_transition(sample_l2_transition(s.uv).r, params.l2_transition_amount,
@@ -233,7 +342,8 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
 #ifdef QCODEX_TEXTURE_l2_detail_mask
         float2 detail_uv = (op & 0x40000u) != 0u
             ? slot_detail_uv(source_uv, params.l2_detail_transform, params.l2_detail_angle) : coord;
-        w = slot_detail_weight(sample_l2_detail_mask(detail_uv).r, w, params.l2_detail_curve);
+        float detail = sample_l2_detail_mask(detail_uv).r;
+        w = (op & 0x200000u) != 0u ? w * detail : slot_detail_weight(detail, w, params.l2_detail_curve);
 #endif
 #ifdef QCODEX_TEXTURE_l2_mask
         float red = sample_l2_mask(coord).r;
@@ -248,7 +358,10 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
         else emission *= lerp(1.0, radiance, w);
 #endif
 #ifdef QCODEX_TEXTURE_l2_diffusion
-        diffusion = lerp(diffusion, slot_diffusion(sample_l2_diffusion(coord),
+        float4 layer_profile = sample_l2_diffusion(coord);
+        float layer_sheen = params.l2_sheen_gain * (params.l2_diffusion_rgb != 0u ? 1.0 : layer_profile.r);
+        sheen = lerp(sheen, layer_sheen, w);
+        diffusion = lerp(diffusion, slot_diffusion(layer_profile,
             params.l2_diffusion_rgb, params.l2_diffusion_gain, params.l2_thickness_gain), w);
 #endif
         float tint_mask = 1.0;
@@ -263,17 +376,25 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
 #ifdef QCODEX_TEXTURE_l2_normal
         cod_Nog decoded = cod_decode_nog(sample_l2_normal(coord), params.l2_normal_word);
         has_normal = true;
-        slot_mix_nog(packed, float4(decoded.normal_xy, decoded.ambient_occlusion, decoded.gloss), w, params.l2_operations);
+        slot_mix_nog(packed, float4(slot_layer_normal(s, decoded.normal_xy, params.l2_operations),
+            decoded.ambient_occlusion, decoded.gloss), w, params.l2_operations);
 #endif
     }
 
     {
         float2 coord = s.uv;
-        float w = s.color.r >= (1.0 / 255.0) ? s.color.r : 0.0;
+        float w = s.color.r;
+#ifdef QCODEX_TEXTURE_l3_color
+        slot_direct_layer(s.uv, layer_weights, params.l3_transform, params.l3_angle, params.l3_operations, coord, w);
+#endif
+#ifdef QCODEX_TEXTURE_l3_normal
+        slot_direct_layer(s.uv, layer_weights, params.l3_transform, params.l3_angle, params.l3_operations, coord, w);
+#endif
+        if (w < 1.0 / 255.0) w = 0.0;
 #ifdef QCODEX_TEXTURE_l3_weight
         uint op = params.l3_operations;
-        float2 source_uv = (op & 8192u) != 0u ? s.uv_layers[1] : s.uv;
-        w = slot_weight(s.color, op) * sample_l3_weight(s.uv).r;
+        float2 source_uv = slot_source_uv(s, op);
+        w = slot_weight(s.color, op) * sample_l3_weight(slot_frame(s, op) < 0.0 ? s.uv : float2(0,0)).r;
 #endif
 #ifdef QCODEX_TEXTURE_l3_transition
         w *= slot_transition(sample_l3_transition(s.uv).r, params.l3_transition_amount,
@@ -287,7 +408,8 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
 #ifdef QCODEX_TEXTURE_l3_detail_mask
         float2 detail_uv = (op & 0x40000u) != 0u
             ? slot_detail_uv(source_uv, params.l3_detail_transform, params.l3_detail_angle) : coord;
-        w = slot_detail_weight(sample_l3_detail_mask(detail_uv).r, w, params.l3_detail_curve);
+        float detail = sample_l3_detail_mask(detail_uv).r;
+        w = (op & 0x200000u) != 0u ? w * detail : slot_detail_weight(detail, w, params.l3_detail_curve);
 #endif
 #ifdef QCODEX_TEXTURE_l3_mask
         float red = sample_l3_mask(coord).r;
@@ -302,7 +424,10 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
         else emission *= lerp(1.0, radiance, w);
 #endif
 #ifdef QCODEX_TEXTURE_l3_diffusion
-        diffusion = lerp(diffusion, slot_diffusion(sample_l3_diffusion(coord),
+        float4 layer_profile = sample_l3_diffusion(coord);
+        float layer_sheen = params.l3_sheen_gain * (params.l3_diffusion_rgb != 0u ? 1.0 : layer_profile.r);
+        sheen = lerp(sheen, layer_sheen, w);
+        diffusion = lerp(diffusion, slot_diffusion(layer_profile,
             params.l3_diffusion_rgb, params.l3_diffusion_gain, params.l3_thickness_gain), w);
 #endif
         float tint_mask = 1.0;
@@ -317,14 +442,18 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
 #ifdef QCODEX_TEXTURE_l3_normal
         cod_Nog decoded = cod_decode_nog(sample_l3_normal(coord), params.l3_normal_word);
         has_normal = true;
-        slot_mix_nog(packed, float4(decoded.normal_xy, decoded.ambient_occlusion, decoded.gloss), w, params.l3_operations);
+        slot_mix_nog(packed, float4(slot_layer_normal(s, decoded.normal_xy, params.l3_operations),
+            decoded.ambient_occlusion, decoded.gloss), w, params.l3_operations);
 #endif
     }
 
     MaterialAttributes a = (MaterialAttributes)0;
-    a.diffuse = color.rgb;
+    a.diffuse = params.split_reflectance != 0u ? iw24_primary_diffuse(color.rgb, color.a) : color.rgb;
+    float luminance = dot(a.diffuse, float3(0.2126, 0.7152, 0.0722));
+    float3 tint = luminance > 0.0 ? a.diffuse / luminance : 0.0;
+    a.sheen = 0.5 * sheen * (1.0 + tint);
     a.emission = emission;
-    a.f0 = color.a;
+    a.f0 = params.split_reflectance != 0u ? iw24_primary_f0(color.rgb, color.a) : color.aaa;
     bool reverse = !s.front_facing && params.backface_normal != 0u;
     a.normal = normalize(reverse ? -s.world_normal : s.world_normal);
     if (has_normal) {
@@ -336,10 +465,10 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
     }
     a.occlusion = packed.z;
     a.roughness = 1.0 - saturate(packed.w);
-    a.opacity = 1.0;
+    a.opacity = params.extinction_mode != 0u && params.unit_coverage_weight == 0u ? saturate(s.color.a) : 1.0;
 #ifdef QCODEX_TEXTURE_coverage
     if (params.use_coverage != 0u) {
-        a.opacity = slot_opacity(uv, s.color.a);
+        a.opacity = slot_opacity(uv, s.color.a, s.model_position);
     }
 #endif
     return a;

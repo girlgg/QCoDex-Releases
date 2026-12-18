@@ -20,7 +20,7 @@ namespace qcodex::desktop {
     /** @brief 在指定任务域准备已冻结来源的渲染输入，供资源和工程视口共用。 */
     jobs::Task<std::shared_ptr<const preview::RenderInput>> start_preview_geometry(jobs::TaskScope &,
         const catalog::Service &,
-        std::shared_ptr<const pipeline::Pipeline>,
+        const application::MaterialServices &,
         std::shared_ptr<const preview::Snapshot>,
         std::optional<std::uint32_t> material = {},
         std::optional<material::Values> overrides = {});
@@ -56,12 +56,6 @@ namespace qcodex::desktop {
             std::shared_ptr<const source::SourceContext> = {},
             bool original_asset = false);
         ~PreviewTab();
-        /// @brief 从当前快照重建指定管线，不替换正在显示的输入。
-        bool request_pipeline(pipeline::Kind, diagnostics::Failure &);
-        bool switching_pipeline() const {
-            return switching.valid() || bool(staged_pipeline);
-        }
-        diagnostics::Failure pipeline_failure;
         void poll(const preview::Service &, bool automatic_images);
         void draw(
             Inspection &, std::span<const std::unique_ptr<PreviewTab>>, const std::function<void()> &render_options);
@@ -123,11 +117,6 @@ namespace qcodex::desktop {
         jobs::TaskScope &jobs;
         const catalog::Service &catalog;
         application::MaterialServices pipelines;
-        pipeline::Kind requested_pipeline = pipeline::Kind::qcodex;
-        jobs::Task<std::shared_ptr<const preview::RenderInput>> switching;
-        std::shared_ptr<const preview::RenderInput> staged_pipeline;
-        void cancel_switch();
-        void poll_switch();
         std::string language;
         PreviewLayout layout;
         SkeletonTree skeleton_tree;

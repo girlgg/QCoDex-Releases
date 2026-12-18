@@ -43,6 +43,8 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         std::optional<std::string> dxbc_sha256;
         std::optional<std::uint32_t> dxbc_size;
         std::string lighting_signature;
+        /// @brief 实际阶段签名读写的方向型 SELFVIS 分量数，零表示未确认。
+        std::uint8_t self_visibility_components = 0;
         ByteString header;
         /// @brief 当前描述符离线读取的失败详情；完整技术表保留，支持报告只消费实际选定路径。
         std::optional<Diagnostic> diagnostic;

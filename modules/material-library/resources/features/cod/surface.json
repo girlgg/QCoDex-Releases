@@ -22,6 +22,7 @@
       ],
       "param": [
         { "name": "thickness_gain", "type": "f32", "default": 0, "required": true },
+        { "name": "sheen_gain", "type": "f32", "default": 0, "required": true },
         { "name": "diffusion_gain", "type": "f32", "default": 0, "required": true },
         { "name": "diffusion_rgb", "type": "u32", "default": 0, "required": true }
       ]
@@ -42,6 +43,35 @@
           "default": [1, 1, 1],
           "required": true
         }
+      ]
+    },
+    "absorption": {
+      "texture": [
+        { "name": "absorption", "view": "native", "default": [1, 1, 1, 1], "required": true }
+      ],
+      "param": [
+        { "name": "absorption_tint", "type": "vec3f", "default": [1, 1, 1], "required": true },
+        { "name": "density", "type": "f32", "default": 0, "required": true }
+      ]
+    },
+    "optical_thickness": {
+      "texture": [
+        { "name": "optical_thickness", "view": "linear", "default": [1, 1, 1, 1], "required": true }
+      ],
+      "param": [
+        { "name": "optical_scale", "type": "f32", "default": 0, "required": true }
+      ]
+    },
+    "coverage_transition": {
+      "texture": [
+        {"name":"coverage_transition", "view":"linear", "required":true, "default":[1,1,1,1]}
+      ],
+      "param": [
+        {"name":"coverage_plane", "type":"vec4f", "default":[0,0,0,0]},
+        {"name":"coverage_curve", "type":"vec4f", "default":[1,1,0,0]},
+        {"name":"coverage_mode", "type":"u32", "default":0},
+        {"name":"coverage_reverse", "type":"u32", "default":0},
+        {"name":"coverage_progress", "type":"f32", "default":-1}
       ]
     },
     "coverage": {
@@ -77,6 +107,11 @@
         }
       ],
       "param": [
+        {
+          "name": "gloss_curve",
+          "type": "vec4f",
+          "default": [0, 0, 0, 0]
+        },
         {
           "name": "normal_word",
           "type": "u32",

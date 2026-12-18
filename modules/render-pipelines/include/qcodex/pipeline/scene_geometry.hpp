@@ -201,6 +201,19 @@ namespace qcodex::pipeline {
         /// @brief 在有已准备的地图主光时更新帧灯光及原水面太阳参数，保留曝光及环境设置。
         bool apply_map_directional_light(std::uint32_t row, render::SceneLighting &) const;
         std::vector<render::MapSpotLight> map_spot_lights;
+        /** @brief 与地图灯一一对应的显示空间影响盒。未提供影响盒的来源保留空表。 */
+        struct LightRegion {
+            std::array<float, 3> center{}, half_extent{};
+            std::uint32_t record_id = 0;
+            bool enabled = false;
+            /// @brief 显示空间局部投影轴与近距，零近距不请求投影。
+            std::array<float, 3> shadow_up{};
+            float shadow_near = 0, shadow_filter = 0, shadow_bias = 0;
+            bool wide_filter = false;
+            /// @brief 来源允许此灯向参与介质注入散射，独立于表面受光和投影请求。
+            bool volume_scattering = false;
+        };
+        std::vector<LightRegion> light_regions;
         std::shared_ptr<const render::PassResource> map_light_profiles;
         std::shared_ptr<const render::MapAreaLighting> map_area_lighting;
         std::shared_ptr<const render::MapReflectionLighting> map_reflection_lighting;
@@ -298,7 +311,10 @@ namespace qcodex::pipeline {
         /// @brief 地图的虚拟纹理四叉树，借用同一冻结来源。
         std::shared_ptr<const asset::SceneVirtualTextureSource> terrain_pages;
         std::vector<render::SurfaceLightmap> surface_lightmaps;
-        /// @brief 原默认状态与三个可显式重放状态的表面图集增益。空值表示来源未声明此尺度。
+        /// @brief 未按光照状态分别编码时的场景烘焙照度倍率。
+        std::optional<float> baked_light_scale;
+        std::vector<asset::SceneMediumBox> medium_boxes;
+        std::optional<asset::SceneExposureCurve> exposure_curve;
         /// @brief 原状态的二进制照度指数，供图集照度及天空间接光状态换算共用。
         std::array<std::optional<std::int32_t>, 4> light_state_exponents{};
         /// @brief 按当前原 World 光照状态返回图集入射光的线性倍率。

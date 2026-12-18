@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <qcodex/shader/cache.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/render/graphics_pipeline.hpp>
@@ -306,12 +307,17 @@ namespace qcodex::render {
      * @brief 完整资源 / pass 计划，显式共享 CPU 编译缓存与同 Context 的 DeviceCache。
      */
     struct PassPlan {
+        /** @brief 单次视图创建的后台进度。计数包含各帧槽，合计值为零时仍在规划。 */
+        struct Progress {
+            std::atomic<std::uint64_t> completed{0}, total{0};
+        };
         std::vector<PassResource> resources;
         std::vector<RenderPass> passes;
         /// @note 场景依赖规划使用的入口反射继续用于 GPU 创建；匹配包含源码字节、dialect、阶段和入口。
         std::vector<PassShader> shaders;
         std::shared_ptr<shader::CompilerCache> compilation;
         std::shared_ptr<DeviceCache> device_programs;
+        std::shared_ptr<Progress> progress;
     };
     /// @note 帧依赖规划和原生执行共用 CPU 入口编译 / 反射；共享不可变结果保留其缓存条目。
     bool prepare_pass_shader(PassPlan &,

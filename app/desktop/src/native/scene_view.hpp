@@ -29,12 +29,13 @@ namespace qcodex::desktop {
 
         explicit SceneView(Services, std::string language);
         ~SceneView();
+        /// @brief 终止视口工作，停止后不再绘制。窗口帧仍持有已提交的执行器。
+        void request_shutdown();
+        /// @brief 仅在后台任务和窗口持有的帧全部退休后允许移交场景。
+        bool drained() const;
+        /// @brief 界面线程移除描述符，已退休的大型场景由后台释放。
+        void release_retired(jobs::TaskScope &, std::shared_ptr<const preview::Snapshot>);
         void set_document(std::shared_ptr<const preview::RenderInput>);
-        /// @brief 使等待旧视图的请求失效，原输入保持可交互。
-        void begin_pipeline_request() {
-            ++view_revision;
-            candidate_failure = {};
-        }
         const auto &published_input() const {
             return document;
         }
@@ -44,7 +45,7 @@ namespace qcodex::desktop {
         pipeline::Kind current_pipeline() const {
             return document ? document->geometry.scene->pipeline->kind() : pipeline::Kind::qcodex;
         }
-        /// @brief 同一快照的补图或管线候选复核后才发布，空值撤销待发布输入。
+        /// @brief 同一快照的补图候选复核后才发布，空值撤销待发布输入。
         void stage_input(std::shared_ptr<const preview::RenderInput>);
         bool has_pending_input() const {
             return static_cast<bool>(pending_input);
@@ -52,26 +53,23 @@ namespace qcodex::desktop {
         void set_pose(std::shared_ptr<const render::ScenePose>);
         /// @brief 更新当前文档的网格显示状态，下一帧沿用已准备的几何和材质。
         void set_mesh_states(std::vector<render::MeshViewState>);
-        /// @brief 一帧内的管线菜单状态，父标签处理返回的选择并持有异步请求。
-        struct PipelineMenu {
-            std::string status;
-            std::optional<pipeline::Kind> selection;
-        };
         /** @brief 绘制 3D 视口及画面内工具，侧栏和底栏由父标签布局。 */
         void draw(const std::function<void()> &render_options = {},
             std::string_view empty_message = {},
-            const ui::ViewportFeedback *feedback = nullptr,
-            PipelineMenu *menu = nullptr);
+            const ui::ViewportFeedback *feedback = nullptr);
         /// @brief 当前文档的首帧准备状态。视口从已显示的文档调整尺寸时仍为 ready。
         enum class LoadStage {
             idle,
             preparing,
+            passes,
             uploading,
             verifying,
             first_frame,
             ready
         };
         LoadStage load_stage() const;
+        /// @brief 返回当前阶段已完成和计划的 pass 数或上传字节数。
+        std::pair<std::uint64_t, std::uint64_t> load_counts(LoadStage) const;
         static std::string_view load_stage_label(LoadStage);
         /// @brief 释放已切换或关闭的视口占用的相机输入。
         void stop_navigation();
@@ -85,7 +83,10 @@ namespace qcodex::desktop {
         };
         Frame frame_state() const;
         const diagnostics::Failure &error() const;
-        bool set_camera(std::optional<float> yaw, std::optional<float> pitch, std::optional<float> zoom);
+        bool set_camera(std::optional<float> yaw,
+            std::optional<float> pitch,
+            std::optional<float> zoom,
+            std::optional<float> vertical_fov);
         /// @brief 同步骨骼树的原始骨骼编号，空值清除高亮。
         void highlight_bone(std::optional<std::uint32_t>);
         /// @brief 消费视口单击命中的关节或骨段。
@@ -100,8 +101,7 @@ namespace qcodex::desktop {
         void set_lighting(const preview::LightingOptions &);
         void set_display(render::SurfaceMode, std::uint32_t flags);
         bool wire_available() const {
-            return current_pipeline() != pipeline::Kind::ff &&
-                (!pending_input || pending_input->geometry.scene->pipeline->kind() != pipeline::Kind::ff);
+            return current_pipeline() != pipeline::Kind::ff;
         }
         render::SurfaceMode display_mode() const {
             return surface_mode;
@@ -134,9 +134,9 @@ namespace qcodex::desktop {
         render::FrameSnapshot camera(VkExtent2D) const;
         CameraBasis camera_basis(float aspect) const;
         void draw_axes(ImVec2 origin, float scale, const CameraBasis &);
-        bool draw_controls(ImVec2 origin, ImVec2 area, const std::function<void()> &, PipelineMenu *);
+        bool draw_controls(ImVec2 origin, ImVec2 area, const std::function<void()> &);
         void navigate(ImVec2 origin, ImVec2 area, bool controls_hovered);
-        void frame_view();
+        void frame_view(bool overview = false);
 
         Services services;
         std::string language;
@@ -145,6 +145,7 @@ namespace qcodex::desktop {
         std::shared_ptr<const render::ScenePose> pose;
         std::shared_ptr<const std::vector<render::MeshViewState>> mesh_states;
         preview::ScenePreparation preparation;
+        std::shared_ptr<render::PassPlan::Progress> progress;
         std::shared_ptr<Execution> candidate, shown;
         DisplayedFrame displayed_frame;
         bool validating = false, first_frame_ready = false;
@@ -165,6 +166,8 @@ namespace qcodex::desktop {
         render::SurfaceMode surface_mode = render::SurfaceMode::lit;
         std::uint32_t display_flags = 0;
         std::uint64_t view_revision = 0, frame_number = 0;
+        /// @brief 取景尺度独立于裁剪使用的世界半径。
+        float focus_radius = 1.0F, fov = 45.0F;
         float radius = 1.0F, angle = -0.9F, elevation = 0.5F, distance_scale = 1.0F;
         float movement_speed = 1.0F;
         int camera_axis = -1, drag_button = -1, last_draw_frame = -1;

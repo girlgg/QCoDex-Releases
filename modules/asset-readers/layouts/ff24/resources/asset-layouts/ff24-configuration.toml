@@ -3929,7 +3929,8 @@ size = 200
 read_order = ["definition"]
 [struct.CommonMapLightRecord.fields]
 kind = { at = 0, width = 1, encoding = "u8" }
-shape_flag = { at = 1, width = 1, encoding = "u8" }
+shadow_request = { at = 1, width = 1, encoding = "u8" }
+volume_scattering = { at = 4, width = 1, encoding = "u8" }
 profile_flag = { at = 6, width = 1, encoding = "u8" }
 intensity = { at = 24, width = 4, encoding = "f32 LE" }
 radius = { at = 76, width = 4, encoding = "f32 LE" }
@@ -3945,7 +3946,14 @@ direction = { at = 40, width = 12, encoding = "f32x3 LE" }
 position = { at = 64, width = 12, encoding = "f32x3 LE" }
 segment = { at = 92, width = 12, encoding = "f32x3 LE" }
 flags = { at = 128, width = 4, encoding = "u32 LE" }
-curve = { at = 172, width = 2, encoding = "u16 LE" }
+shadow_up = { at = 52, width = 12, encoding = "f32x3 LE" }
+shadow_near = { at = 136, width = 4, encoding = "f32 LE" }
+shadow_filter = { at = 140, width = 4, encoding = "f32 LE" }
+shadow_wide_filter = { at = 144, width = 4, encoding = "f32 LE" }
+shadow_bias = { at = 148, width = 4, encoding = "f32 LE" }
+fade_fraction = { at = 152, width = 4, encoding = "f32 LE" }
+state_guard = { at = 174, width = 1, encoding = "u8" }
+state_index = { at = 172, width = 2, encoding = "u16 LE" }
 definition = { at = 192, width = 8, encoding = "FastFile token", hexadecimal = true, action = "asset", kind = 53 }
 
 [struct.CommonMapLightLinks]
@@ -4787,6 +4795,7 @@ geometry = { at = 192, action = "embedded", record = "WorldStreams368", encoding
 placements = { at = 560, action = "embedded", record = "WorldStreams384", encoding = "embedded record" }
 group_3e8 = { at = 1000, action = "embedded", record = "WorldArrays80", encoding = "embedded record" }
 count_43c = { at = 1084, width = 4, encoding = "i32 LE" }
+baked_light_scale = { at = 1088, width = 4, encoding = "f32 LE" }
 array_448 = { at = 1096, width = 8, encoding = "FastFile token", hexadecimal = true, action = "array", alignment = 4, stride = 4, count = "count_43c", count_width = 4, signed_count = true, read_empty_slot = true, presence = true }
 group_450 = { at = 1104, action = "embedded", record = "WorldArrays496", encoding = "embedded record" }
 environment_images = { at = 1600, action = "embedded", record = "WorldEnvironmentImages", encoding = "embedded record" }

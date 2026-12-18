@@ -114,19 +114,28 @@ namespace qcodex::asset_readers::ff25::native {
         };
         const auto world_layers = layout->layer_count;
         if (raw.preview_request->geometry == material_evidence::PreviewGeometry::world && textures == 88u &&
-            first_layer == 100u && layout->layer_stride == 204u && (world_layers == 2u || world_layers == 3u) &&
-            raw.gpu.layer_count == world_layers && raw.gpu.constant_binding_count == 3u + 10u * world_layers &&
-            raw.gpu.texture_binding_count == 3u + 11u * world_layers && has_constant(8u, 40u) &&
-            has_constant(36u, 56u) && has_constant(84u, 72u)) {
-            // PS5936 %316–319 和 PS195C 均从 100 + 204 * layer 读取层控制字。
-            // PS5936 %484–490 读取两个 half 缩放，%494–498 读取独立角度。
-            constexpr std::array layer_ids{0u, 1u, 2u};
+            first_layer >= textures && (first_layer - textures) % 4u == 0 && layout->layer_stride == 204u &&
+            world_layers >= 1u && world_layers <= 4u && raw.gpu.layer_count == world_layers &&
+            raw.gpu.constant_binding_count == 3u + 10u * world_layers &&
+            raw.gpu.texture_binding_count == (first_layer - textures) / 4u + 11u * world_layers &&
+            has_constant(8u, 40u) && has_constant(36u, 56u) && has_constant(84u, 72u)) {
+            // 请求 0、5 和主色程序的首层随前缀纹理数移动。以绑定表验证层内地址。
+            constexpr std::array layer_ids{0u, 1u, 2u, 3u};
             constexpr std::array rows{0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
             const auto layers = std::span(layer_ids).first(world_layers);
             packet.relocated_world_layer_constants = std::ranges::all_of(layers, [&](auto layer) {
                 const auto resource = 86u + 11u * layer;
                 const auto offset = first_layer + 204u * layer;
                 // 角度行在编号上留有一位间隔，物理位置紧跟前九行。
+                constexpr std::array slots{71u, 72u, 73u, 74u, 75u, 76u, 77u, 78u, 81u, 82u, 85u};
+                for (std::size_t index = 0; index < slots.size(); ++index) {
+                    if (std::ranges::count_if(layout->binding_offsets, [&](const auto &field) {
+                        return field.kind == "texture" && field.resource == slots[index] + 16u * layer &&
+                            field.offset == offset + 160u + 4u * index;
+                    }) != 1) {
+                        return false;
+                    }
+                }
                 return has_constant(static_cast<std::uint8_t>(resource + 10u), offset + 144u) &&
                     std::ranges::all_of(rows, [&](auto row) {
                     return has_constant(static_cast<std::uint8_t>(resource + row), offset + 16u * row);
@@ -164,18 +173,21 @@ namespace qcodex::asset_readers::ff25::native {
             const std::uint8_t preceding_resource = prefix_with_r36 ? 36u : prefix_with_r83 ? 83u : 78u;
             packet.relocated_model_constants = has_constant(preceding_resource, textures - 32u) &&
                 has_constant(84u, textures - 16u) && has_constant(86u, first_layer);
+            // R86 模型中，辅助投影的平面和速率也会随常量前缀平移一项。
+            packet.relocated_coverage_constants = packet.relocated_model_constants && textures >= 64u &&
+                has_constant(76u, textures - 64u) && has_constant(77u, textures - 48u);
         }
         return packet;
     }
 
     std::uint8_t MaterialPacket::native_constant(std::uint8_t resource) const {
-        // 已归一化的四层模型继续按每层跨度 11 读取原常量，最后一层角度为原 R129。
-        const auto last_model_layer_constant = raw.gpu_layout && raw.gpu_layout->layer_count == 4u ? 128u : 117u;
+        // 已归一化的四层模型和世界表面按每层跨度 11 读取原常量，最后一层角度为原 R129。
+        const auto last_layer_constant = raw.gpu_layout && raw.gpu_layout->layer_count == 4u ? 128u : 117u;
         const bool model = relocated_model_constants &&
-            (resource == 77u || resource == 83u || (resource >= 85u && resource <= last_model_layer_constant));
-        const bool world = relocated_world_layer_constants && resource >= 85u && resource <= 117u;
+            (resource == 77u || resource == 83u || (resource >= 85u && resource <= last_layer_constant));
+        const bool world = relocated_world_layer_constants && resource >= 85u && resource <= last_layer_constant;
         const bool eye = relocated_eye_constants && (resource == 77u || resource == 85u || resource == 87u);
-        if (model || world || eye) {
+        if (model || world || eye || (relocated_coverage_constants && (resource == 75u || resource == 76u))) {
             return static_cast<std::uint8_t>(resource + 1u);
         }
         return resource;

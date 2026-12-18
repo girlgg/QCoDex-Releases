@@ -144,6 +144,10 @@ namespace qcodex::asset_readers::ff25::native {
         bool uses_half_layer_uv_scale() const {
             return uses_model_half_uv_scale() || relocated_world_layer_constants;
         }
+        /// @brief 已核实 C86 起始和层内相对绑定的世界表面使用独立的逐层几何输入。
+        bool uses_world_layers() const {
+            return relocated_world_layer_constants;
+        }
         bool file_constant(
             std::uint8_t resource, fastfile::ByteSpan &operation_output, MaterialError &operation_failure) const;
         bool file_constant(std::uint8_t resource,
@@ -190,6 +194,7 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::MaterialSnapshot &raw;
         std::size_t image_count;
         bool relocated_model_constants = false;
+        bool relocated_coverage_constants = false;
         bool relocated_world_layer_constants = false;
         bool relocated_eye_constants = false;
     };

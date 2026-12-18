@@ -28,7 +28,8 @@ namespace qcodex::render {
         float point_meters_per_display_unit = 0;
         /// @brief 与 point_parameters.y 对齐，仅有限线段指示来源的光泽量化方式。
         float quantized_gloss = 0;
-        std::array<float, 2> padding{};
+        /// @brief 有限宽光源的径向过渡比例倒数及是否将锥权重并入径向窗口。
+        float inverse_fade_fraction = 0, radial_cone = 0;
         /// @brief 方位角参考轴与切线。参考轴 w 保存原始光型数组层加一，零表示均匀光型。
         std::array<float, 4> profile_reference{}, profile_tangent{};
     };

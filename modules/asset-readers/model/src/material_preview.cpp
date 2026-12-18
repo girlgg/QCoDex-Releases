@@ -3,6 +3,11 @@
 #include <cmath>
 
 namespace qcodex::asset_readers::model {
+    static bool has_overlay_layers(const material::InstanceDesc &instance) {
+        return instance.params.contains("l1_operations") || instance.params.contains("l2_operations") ||
+            instance.params.contains("l3_operations");
+    }
+
     bool uses_basic_normal(const material::InstanceDesc &instance) {
         return instance.textures.contains("normal") || instance.textures.contains("l1_normal") ||
             instance.textures.contains("l2_normal") || instance.textures.contains("l3_normal");
@@ -12,6 +17,7 @@ namespace qcodex::asset_readers::model {
         const std::vector<std::uint32_t> disabled{0u};
         instance.textures.erase("normal");
         instance.params.erase("normal_word");
+        instance.params.erase("gloss_curve");
         instance.params["use_nog"] = disabled;
         instance.params["normal_enabled"] = disabled;
         for (const std::string prefix : {"l1_", "l2_", "l3_"}) {
@@ -37,6 +43,10 @@ namespace qcodex::asset_readers::model {
                 instance.params["use_" + prefix + "active"] = disabled;
             }
         }
+        if (!has_overlay_layers(instance)) {
+            instance.textures.erase("rgb_weight");
+            instance.params["use_rgb_weight"] = disabled;
+        }
     }
 
     std::optional<asset::MaterialResolution> basic_material_preview(const BasicMaterialInput &input,
@@ -53,7 +63,7 @@ namespace qcodex::asset_readers::model {
             }
             return !image.diagnostic && !image.description.native_payload().empty();
         };
-        if (!input.stencil_only && !available(input.color)) {
+        if (!input.stencil_only && !input.constant_base && !available(input.color)) {
             return {};
         }
         const auto finite = [](const auto &values) {
@@ -117,13 +127,76 @@ namespace qcodex::asset_readers::model {
                 "View atlas uses contour depth without per-pixel depth writes"});
             return preview;
         }
+        if (input.sky_radiance) {
+            instance.algorithm = "builtin.sky_hemisphere";
+            instance.state.depth = input.depth;
+            instance.params["radiance"] = std::vector<float>{*input.sky_radiance};
+            instance.textures.emplace("atlas", material::TextureRef{input.color, material::TextureView::native, {}});
+            return preview;
+        }
         instance.algorithm = basic_material_algorithm;
+        const bool emissive = input.emission && available(*input.emission);
+        instance.params["use_emission"] = std::vector<std::uint32_t>{emissive};
+        if (emissive) {
+            instance.textures.emplace(
+                "emission", material::TextureRef{*input.emission, material::TextureView::native, {}});
+            instance.params["emission_gain"] =
+                std::vector<float>(input.emission_gain.begin(), input.emission_gain.end());
+        } else if (input.emission) {
+            preview.support.issues.push_back({material::IssueSeverity::warning,
+                "algorithm",
+                "native_emission_unavailable",
+                "emission",
+                "Missing emission image payload"});
+        }
         instance.params["irradiance_interface"] = std::vector<std::uint32_t>{input.irradiance_interface};
+        instance.params["self_visibility_components"] = std::vector<std::uint32_t>{input.self_visibility_components};
         instance.params["short_fresnel"] = std::vector<std::uint32_t>{input.short_fresnel ? 1u : 0u};
         instance.state.blend = input.blend;
         instance.state.depth = input.depth;
-        instance.textures.emplace("color", material::TextureRef{input.color, material::TextureView::native, {}});
-        const bool bind_coverage = input.coverage && available(*input.coverage);
+        instance.params["use_base_color"] = std::vector<std::uint32_t>{!input.constant_base};
+        if (!input.constant_base) {
+            instance.textures.emplace("color", material::TextureRef{input.color, material::TextureView::native, {}});
+        }
+        const bool transition_available = !input.coverage_transition || available(input.coverage_transition->image);
+        const bool bind_coverage = input.coverage && available(*input.coverage) && transition_available;
+        const bool transition = bind_coverage && input.coverage_transition.has_value();
+        instance.params["bind_coverage_transition"] = std::vector<std::uint32_t>{transition};
+        if (transition) {
+            const auto &mask = *input.coverage_transition;
+            instance.textures.emplace(
+                "coverage_transition", material::TextureRef{mask.image, material::TextureView::linear, {}});
+            instance.params["coverage_plane"] = std::vector<float>(mask.plane.begin(), mask.plane.end());
+            instance.params["coverage_curve"] = std::vector<float>(mask.curve.begin(), mask.curve.end());
+            instance.params["coverage_mode"] = std::vector<std::uint32_t>{mask.object_space ? 1u
+                    : mask.periodic                                                         ? 2u
+                    : mask.pulse                                                            ? 3u
+                                                                                            : 0u};
+            instance.params["coverage_reverse"] = std::vector<std::uint32_t>{mask.reverse};
+        }
+        instance.params["bind_absorption"] =
+            std::vector<std::uint32_t>{input.extinction && input.extinction->absorption ? 1u : 0u};
+        instance.params["bind_optical_thickness"] =
+            std::vector<std::uint32_t>{input.extinction && input.extinction->thickness ? 1u : 0u};
+        if (input.extinction) {
+            const auto &optical = *input.extinction;
+            if ((input.camera_coverage && !bind_coverage) || (optical.absorption && !available(*optical.absorption)) ||
+                (optical.thickness && !available(*optical.thickness))) {
+                return {};
+            }
+            instance.params["extinction_mode"] = std::vector<std::uint32_t>{static_cast<std::uint32_t>(optical.mode)};
+            if (optical.absorption) {
+                instance.params["absorption_tint"] = std::vector<float>(optical.tint.begin(), optical.tint.end());
+                instance.params["density"] = std::vector<float>{optical.density};
+                instance.textures.emplace(
+                    "absorption", material::TextureRef{*optical.absorption, material::TextureView::native, {}});
+            }
+            if (optical.thickness) {
+                instance.params["optical_scale"] = std::vector<float>{optical.thickness_scale};
+                instance.textures.emplace(
+                    "optical_thickness", material::TextureRef{*optical.thickness, material::TextureView::linear, {}});
+            }
+        }
         const bool use_coverage = input.camera_coverage && bind_coverage;
         instance.params["bind_coverage"] = std::vector<std::uint32_t>{bind_coverage ? 1u : 0u};
         if (bind_coverage) {
@@ -146,6 +219,8 @@ namespace qcodex::asset_readers::model {
         instance.params["backface_normal"] =
             std::vector<std::uint32_t>{static_cast<std::uint32_t>(input.backface_normal)};
         instance.params["folded_normal"] = std::vector<std::uint32_t>{input.folded_normal};
+        instance.params["skip_local_lights"] = std::vector<std::uint32_t>{input.skip_local_lights};
+        instance.params["split_reflectance"] = std::vector<std::uint32_t>{input.split_reflectance};
         instance.params["unit_coverage_weight"] = std::vector<std::uint32_t>{input.unit_coverage_weight};
         auto &issues = preview.support.issues;
         const auto bind_diffusion = [&](const std::string &prefix, const BasicMaterialInput::Diffusion &value) {
@@ -155,6 +230,7 @@ namespace qcodex::asset_readers::model {
                 instance.textures.emplace(
                     prefix + "diffusion", material::TextureRef{*value.image, material::TextureView::linear, {}});
                 instance.params[prefix + "diffusion_gain"] = std::vector<float>{value.gain};
+                instance.params[prefix + "sheen_gain"] = std::vector<float>{value.sheen_gain};
                 instance.params[prefix + "thickness_gain"] = std::vector<float>{value.thickness_gain};
                 instance.params[prefix + "diffusion_rgb"] = std::vector<std::uint32_t>{unsigned(value.rgb)};
             } else if (value.image) {
@@ -182,7 +258,14 @@ namespace qcodex::asset_readers::model {
                 "shadow_transmission",
                 "The transmission texture has no readable 2D payload"});
         }
-        bool complete = true;
+        bool complete = !input.rgb_weight || available(*input.rgb_weight);
+        if (!complete) {
+            issues.push_back({material::IssueSeverity::warning,
+                "source",
+                "native_layer_unavailable",
+                "layer_composition",
+                "The shared RGB weight texture is unavailable; overlay layers are disabled"});
+        }
         for (std::size_t i = 0; i < 3; ++i) {
             const std::string prefix = "l" + std::to_string(i + 1) + "_";
             const auto select = [&](const char *name, bool enabled) {
@@ -252,7 +335,8 @@ namespace qcodex::asset_readers::model {
                 (layer->normal_mode << 2u) | (layer->channels << 4u) | (layer->binary_mask ? 0x4000u : 0u) |
                 (layer->channel << 8u) | (layer->secondary_uv ? 0x2000u : 0u) | (layer->packed_weight ? 0x8000u : 0u) |
                 (layer->screen_weight ? 0x10000u : 0u) | (layer->pulse ? 0x20000u : 0u) |
-                (layer->separate_detail_uv ? 0x40000u : 0u) |
+                (layer->separate_detail_uv ? 0x40000u : 0u) | (layer->surface_uv << 19u) |
+                (layer->multiply_detail ? 0x200000u : 0u) |
                 (layer->remap                   ? 0x1000u
                         : layer->nonlinear_tint ? 0x800u
                                                 : 0u)};
@@ -265,6 +349,12 @@ namespace qcodex::asset_readers::model {
             if (layer->normal) {
                 instance.params[prefix + "normal_word"] = std::vector<std::uint32_t>{layer->normal_word};
             }
+        }
+        const bool use_rgb_weight = input.rgb_weight && has_overlay_layers(instance);
+        instance.params["use_rgb_weight"] = std::vector<std::uint32_t>{use_rgb_weight};
+        if (use_rgb_weight) {
+            instance.textures.emplace(
+                "rgb_weight", material::TextureRef{*input.rgb_weight, material::TextureView::linear, {}});
         }
         const bool use_tint_mask = input.tint_mask && available(*input.tint_mask);
         if (use_tint_mask) {
@@ -286,6 +376,7 @@ namespace qcodex::asset_readers::model {
         instance.params["reflectance_word"] = std::vector<std::uint32_t>{input.reflectance_word};
         if (use_normal) {
             instance.params["normal_word"] = std::vector<std::uint32_t>{input.normal_word};
+            instance.params["gloss_curve"] = std::vector<float>(input.gloss_curve.begin(), input.gloss_curve.end());
         }
         instance.params["use_nog"] = std::vector<std::uint32_t>{use_normal ? 1u : 0u};
         instance.params["use_tint_mask"] = std::vector<std::uint32_t>{use_tint_mask ? 1u : 0u};
@@ -303,7 +394,7 @@ namespace qcodex::asset_readers::model {
                 "source",
                 "native_coverage_unavailable",
                 "depth_coverage",
-                "The native coverage texture has no readable 2D payload"});
+                "A required coverage texture has no readable 2D payload"});
         }
         preview.support.issues.push_back({material::IssueSeverity::warning,
             "algorithm",
@@ -335,7 +426,8 @@ namespace qcodex::asset_readers::model {
         bool paired_depth,
         VertexInputsReader read_vertex_inputs,
         std::optional<asset::SunDepth> sun_depth) {
-        if ((!mesh.uvs && instance.algorithm != "builtin.position_stencil") ||
+        if ((!mesh.uvs && instance.algorithm != "builtin.position_stencil" &&
+                instance.algorithm != "builtin.sky_hemisphere") ||
             (uses_basic_normal(instance) && (!mesh.normals || !mesh.tangents))) {
             return {};
         }
@@ -343,8 +435,7 @@ namespace qcodex::asset_readers::model {
         vertex.mesh_index = mesh_index;
         vertex.algorithm = instance.algorithm;
         vertex.program = instance.program;
-        const bool has_layers = instance.params.contains("l1_operations") ||
-            instance.params.contains("l2_operations") || instance.params.contains("l3_operations");
+        const bool has_layers = has_overlay_layers(instance);
         const bool has_mask = instance.textures.contains("coverage");
         if (sun_depth && sun_depth->coverage != asset::SunCoverage::solid && !has_mask) {
             sun_depth.reset();
@@ -353,12 +444,13 @@ namespace qcodex::asset_readers::model {
         if (contour && !read_vertex_inputs) {
             return {};
         }
-        if (read_vertex_inputs && (has_mask || has_layers || contour)) {
+        const bool optical = instance.params.contains("extinction_mode");
+        if (read_vertex_inputs && (has_mask || has_layers || contour || optical)) {
             auto inputs = std::make_shared<material::VertexMaterialInputs>();
             if (read_vertex_inputs(mesh, *inputs) &&
                 (!contour || std::holds_alternative<std::vector<asset::Vec4>>(inputs->colors))) {
                 vertex.inputs = std::move(inputs);
-            } else if (has_layers || instance.state.blend == material::BlendMode::masked) {
+            } else if (optical || has_layers || instance.state.blend == material::BlendMode::masked) {
                 return {};
             } else {
                 // 仅太阳遮罩需要的通道损坏时，相机仍可使用原来的基础表面。

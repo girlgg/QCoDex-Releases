@@ -3,11 +3,66 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <chrono>
 #include <map>
 #include <numeric>
 namespace qcodex::preview {
+    /** @brief 以灯光密集区域的中位点取景，避免远处独立布景拉远镜头。 */
+    static std::optional<PreparedGeometry::MapFocus> map_focus(
+        const pipeline::SceneGeometry &scene, const render::GeometrySummary &geometry) {
+        const auto meter = scene.display_units_per_meter();
+        const auto &lights = scene.map_spot_lights;
+        if (!scene.map_scene || !geometry.bounds || lights.size() < 8 || !(meter > 0) || !std::isfinite(meter)) {
+            return {};
+        }
+        const auto &[low, high] = *geometry.bounds;
+        if (std::hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) < 32 * meter) {
+            return {};
+        }
+        // 均匀抽样限制两两比较的成本。只取完整边界内的灯。
+        std::vector<std::array<float, 3>> points;
+        const auto count = std::min<std::size_t>(1024, lights.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto &p = lights[i * lights.size() / count].position_inverse_radius;
+            if (p[0] >= low[0] && p[0] <= high[0] && p[1] >= low[1] && p[1] <= high[1] && p[2] >= low[2] &&
+                p[2] <= high[2]) {
+                points.push_back({p[0], p[1], p[2]});
+            }
+        }
+        const auto nearby = [range = 8 * meter](const auto &p, const auto &q) {
+            const auto x = p[0] - q[0], y = p[1] - q[1], z = p[2] - q[2];
+            return x * x + y * y + z * z <= range * range;
+        };
+        std::size_t best = 0;
+        std::array<float, 3> anchor{};
+        for (const auto &p : points) {
+            const auto hits = static_cast<std::size_t>(std::ranges::count_if(points, [&](const auto &q) {
+                return nearby(p, q);
+            }));
+            if (hits > best) {
+                best = hits;
+                anchor = p;
+            }
+        }
+        if (best < 8) {
+            return {};
+        }
+        std::erase_if(points, [&](const auto &p) {
+            return !nearby(anchor, p);
+        });
+        PreparedGeometry::MapFocus focus;
+        focus.radius = 3.25f * meter;
+        for (std::size_t i = 0; i < 3; ++i) {
+            std::ranges::sort(points, {}, [i](const auto &p) {
+                return p[i];
+            });
+            focus.center[i] = 0.5f * (points[(best - 1) / 2][i] + points[best / 2][i]);
+        }
+        return focus;
+    }
+
     template<class Source>
     static bool prepare_scene(std::shared_ptr<const Source> source,
         const pipeline::Pipeline &backend,
@@ -112,6 +167,16 @@ namespace qcodex::preview {
         result.scene = std::move(prepared);
         if constexpr (std::is_same_v<Source, asset::SourceScene>) {
             result.scene_source = source;
+            result.map_focus = map_focus(*result.scene, *result.geometry);
+            for (const auto &mesh : result.scene->meshes) {
+                if (mesh.material_diagnostic) {
+                    const auto &code = mesh.material_diagnostic->code;
+                    if (code == "dependency_index_incomplete" || code == "dependency_index_pending" ||
+                        code == "dependency_index_stale") {
+                        ++result.unindexed_meshes;
+                    }
+                }
+            }
         } else {
             result.preview_source = source;
         }

@@ -36,6 +36,8 @@ namespace qcodex::preview {
         /** @brief 非阻塞收集来源复核；ready 仅在复核成功时为真，失败输出普通诊断。 */
         bool collect_validation(bool &ready, diagnostics::Failure &);
         void cancel();
+        /// @brief 包含已取消但尚未退出的后台准备与复核。
+        bool idle() const;
         /**
          * @brief 非阻塞收集已完成结果；返回值为收集状态，空 optional 表示暂无结果。
          */

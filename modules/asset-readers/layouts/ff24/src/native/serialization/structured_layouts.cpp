@@ -1578,8 +1578,31 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             failure = {code, "FF24 CommonMap lacks its shared light records, identifiers or packed data"};
             return false;
         }
+        const auto embedded_common = [&](const char *name, const char *type) -> const StructuredRecord * {
+            const auto *field = common->second.child(name);
+            const auto found = output.find(type);
+            if (!field || field->action != StructuredAction::embedded || found == output.end() ||
+                field->element != &found->second) {
+                return nullptr;
+            }
+            return field->element;
+        };
+        const auto *arrays = embedded_common("light_arrays", "CommonMapLightArrays");
+        const auto *controls = embedded_common("keys", "CommonMapKeyArrays");
+        const auto *control_groups = controls ? controls->child("rows") : nullptr;
+        const auto *blocks = packed->second.child("records");
+        const auto fixed_stride = [](const StructuredField *field, std::size_t stride, std::size_t width) {
+            return field && field->action == StructuredAction::array && field->stride == stride &&
+                field->count_width == width && !field->fixed_count && field->count_factors.empty();
+        };
+        if (!arrays || !fixed_stride(arrays->child("array_30"), 24, 4) || !fixed_stride(blocks, 16, 4) || !controls ||
+            !fixed_stride(controls->child("keys"), 8, 2) || !rows_of(control_groups, StructuredAction::array, 4) ||
+            !fixed_stride(control_groups->element->child("rows"), 12, 2)) {
+            failure = {code, "FF24 CommonMap lacks its packed light references, bounds or control rows"};
+            return false;
+        }
         const auto &light = *primary->element;
-        for (const auto name : {"kind", "shape_flag", "profile_flag"}) {
+        for (const auto name : {"kind", "shadow_request", "profile_flag", "volume_scattering"}) {
             if (!scalar(light, name, 1)) {
                 failure = {code, "FF24 CommonMap lacks its light selectors"};
                 return false;
@@ -1594,21 +1617,26 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                  "near_cosine",
                  "fade_start",
                  "fade_length",
+                 "shadow_near",
+                 "shadow_filter",
+                 "shadow_wide_filter",
+                 "shadow_bias",
                  "flags"}) {
             if (!scalar(light, name, 4)) {
                 failure = {code, "FF24 CommonMap lacks its light scalars"};
                 return false;
             }
         }
-        for (const auto name : {"linear_rgb", "direction", "position", "segment"}) {
+        for (const auto name : {"linear_rgb", "direction", "shadow_up", "position", "segment"}) {
             if (!scalar(light, name, 12)) {
                 failure = {code, "FF24 CommonMap lacks its light vectors"};
                 return false;
             }
         }
         const auto *light_definition = light.child("definition");
-        if (!scalar(light, "curve", 2) || !light_definition || light_definition->action != StructuredAction::asset ||
-            light_definition->kind != 53) {
+        if (!scalar(light, "state_index", 2) || !scalar(light, "state_guard", 1) ||
+            !scalar(light, "fade_fraction", 4) || !light_definition ||
+            light_definition->action != StructuredAction::asset || light_definition->kind != 53) {
             failure = {code, "FF24 CommonMap lacks its light profile bindings"};
             return false;
         }
@@ -1808,6 +1836,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                 {{"registered_asset_key", 8},
                     {"zone_count", 4},
                     {"directional_light_count", 4},
+                    {"baked_light_scale", 4},
                     {"transient_zone_identity", 4}})) {
             failure = {code, "FF24 graphics map lacks its identity or partition and light counts"};
             return false;

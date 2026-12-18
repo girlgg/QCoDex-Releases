@@ -201,6 +201,12 @@ namespace qcodex::preview {
         Vector3 low(bounds[0]), high(bounds[1]);
         auto center = (low + high) * .5f;
         auto radius = (high - low).length() * .5f;
+        const bool local = geometry.map_focus && !options.only_material && !options.center && !options.radius &&
+            !options.eye && !options.up;
+        if (local) {
+            center = Vector3(geometry.map_focus->center);
+            radius = geometry.map_focus->radius;
+        }
         if (!std::isfinite(radius) || radius <= 0) {
             radius = 1;
         }
@@ -219,6 +225,9 @@ namespace qcodex::preview {
         std::array<float, 3> eye_direction, up;
         if (!capture_camera_directions(options, geometry.scene->source_up_axis, eye_direction, up, operation_failure)) {
             return false;
+        }
+        if (local) {
+            eye_direction = up[1] != 0 ? std::array{0.f, 0.f, 1.f} : std::array{0.f, 1.f, 0.f};
         }
         self.eye = (center +
             Vector3(eye_direction).normalized() *

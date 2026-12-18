@@ -2,7 +2,7 @@
 
 [总体设计](render-pipeline-design.md) · [前向模型逐段拆分与来源识别](render-pipeline-forward-model.md) · [第一阶段基线](render-pipeline-phase-one.md) · [输入与失效](render-pipeline-inputs.md) · [材质复用](ff-material-reuse.md)
 
-**方案 A 已接入。** QCoDex 是默认管线。FF24 和 FF25 单模型可显式选择 FF 参考前向管线。两者复用材质、绘制和参考光照，分别决定视图、阶段顺序和显示输出。产品操作见[桌面](ui-operations.md#脚本与截图)、[捕获](preview-capture.md)、[离线](rendering.md)及[审计](preview-audit.md)。
+**历史阶段记录。** 以下保留第二阶段当时的方案与验收依据。手动切换已移除，当前桌面入口见[自动选择与生命周期](ui-operations.md#渲染管线选择)，命令行与离线提交见[统一渲染](rendering.md#渲染管线)。
 
 前向是第一版的参考技术选择。原版已核对的模型路径在表面像素阶段执行光照，并在后续阶段合成多个分量。二者的输入和输出不同。[原版依据与实现边界](render-pipeline-forward-model.md#4-原版-ff-的着色和合成位置)单独说明。
 
@@ -17,7 +17,7 @@
 ## 2. 一次选择如何走完全程
 
 1. [启动装配](../app/runtime/launch.cpp) 创建 make_workbench 与 make_ff。[MaterialServices](../app/operations/include/qcodex/application/material_services.hpp) 的 select 返回所选实现的只读共享句柄，两者使用同一编译器和设备缓存。
-2. [预览标签](../app/desktop/src/native/preview_tab.cpp) 捕获句柄与快照，替换请求会取消并移除旧任务。[SceneView](../app/desktop/src/native/scene_view.cpp) 持有唯一的已发布输入，上传和来源复核完成才一起替换输入与执行对象。动画绑定仅借用工作台模型。
+2. [预览标签](../app/desktop/src/native/preview_tab.cpp) 和工程视图共用 start_preview_geometry，先通过 accepts_geometry 核验来源，再启动一次准备。独立材质检查沿用工作台。SceneView 的补图候选沿用同一场景对象。
 3. [设置解析](../modules/preview/src/capture/capture_settings.cpp) 把 pipeline 解析为 Kind，省略时选 qcodex。CLI 和 GPU 审计将解析后的设置及实现一起交给 Preview。离线队列按 RenderRequest 持有实现并校验冻结场景。
 4. [模型准备](../modules/preview/src/rendering/geometry.cpp) 依次调用 prepare_materials、prepare_images、project。选择必须先于第一步。复用 [SceneInput](../modules/render-pipelines/include/qcodex/pipeline/pipeline.hpp) 的只读来源。不能从已经投影的网格反推原始槽。工作台与 FF 都将实际调用方写入 SceneGeometry::pipeline。
 5. [PreparedScene](../modules/preview/src/rendering/prepared_scene.cpp) 通过场景持有的实现走同步 plan_scene 或异步 prepare_scene_async。两者共用同一份编排逻辑。执行器和提交方沿用第一阶段。报告记录请求与实际实现、来源识别依据、参考光照和显示方式，缺少证据时明确标为未知。
@@ -68,7 +68,7 @@
 
 ## 6. 切换、失败与恢复
 
-[SceneView](../app/desktop/src/native/scene_view.cpp) 的 set_document 用于打开文档。切换管线时 stage_input 接受同快照的新投影，补图则要求场景指针不变。已发布输入和候选各自提供配套场景与图像。视角、固定 LOD、网格显隐及原槽保持不变，无法对应时拒绝发布。
+[SceneView](../app/desktop/src/native/scene_view.cpp) 的 set_document 用于打开文档。stage_input 只允许同一快照和场景的图像补齐。
 
 - 以视图请求代次拒绝迟到结果。工作台 → FF → 工作台，即使首尾是同一实现指针，中间的结果也不能发布。准备期间改材质或来源发生变化，同样走失效流程。
 - [材质编辑](../modules/preview/src/rendering/material_preparation.cpp) 已拒绝异管线的准备结果。切换时从原来源重建，再按原槽重放可兼容编辑。遇到无法重放的覆盖明确失败，不能丢弃用户编辑。[组合](../modules/preview/src/rendering/composition.cpp) 保持同一实现的检查。
@@ -171,7 +171,7 @@ QCoDex-Cmd.exe preview-audit --resource <安装ID> --asset <模型ID> --lod 0 --
 
 ### 证据和退出条件
 
-- 使用[桌面操作](ui-operations.md#脚本与截图)的 desktop.view 选择管线，desktop.wait 等待指定视图和管线的实际帧。核对 recordedDisplay 和 presented，再用 desktop.render 与 render 等待阶段验证作业身份。
+- 使用[桌面操作](ui-operations.md#脚本与截图)的 desktop.open 打开文档，desktop.wait 核对自动选择后的实际帧。核对 recordedDisplay 和 presented，再用 desktop.render 与 render 等待阶段验证作业身份。
 - 记录本次构建、来源和设置、实际选择、关键画面、失败原因及未覆盖分支。留在本地任务目录，生成物放 out。复用有效结果，不增加测试 target、固定资产包或每步重复全套验收。
 - 必须证明默认兼容、FF 单模型真实绘制、两套独立编排、桌面切换与失败恢复、离线作业隔离、双 EXE 构建和依赖边界。缺少这些核心证据时不能把整个第二阶段记为通过。其他缺少样本的版本、材质或设备分支单列未验收，不以增加后续原生算法填补缺口。
 

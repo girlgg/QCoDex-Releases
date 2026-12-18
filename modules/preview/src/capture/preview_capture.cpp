@@ -395,6 +395,12 @@ namespace qcodex::preview {
             }
             auto center = (low + high) * .5f;
             auto radius = (high - low).length() * .5f;
+            const bool local = prepared.map_focus && !options.only_material && !options.center && !options.radius &&
+                !options.eye && !options.up;
+            if (local) {
+                center = Vector3(prepared.map_focus->center);
+                radius = prepared.map_focus->radius;
+            }
             if (radius <= 0) {
                 radius = 1;
             }
@@ -421,6 +427,9 @@ namespace qcodex::preview {
             if (!capture_camera_directions(
                     options, prepared.scene->source_up_axis, eye_direction, up, operation_failure)) {
                 return false;
+            }
+            if (local) {
+                eye_direction = up[1] != 0 ? std::array{0.f, 0.f, 1.f} : std::array{0.f, 1.f, 0.f};
             }
             const auto eye = center +
                 Vector3(eye_direction).normalized() *
@@ -549,7 +558,8 @@ namespace qcodex::preview {
                 return false;
             }
             report.capture_settings = glz::raw_json{std::move(capture_settings_text)};
-            report.view.framing = {selected_bounds     ? "isolated_material"
+            report.view.framing = {local               ? "map_focus"
+                    : selected_bounds                  ? "isolated_material"
                     : options.center && options.radius ? "explicit"
                                                        : "document",
                 {center.x(), center.y(), center.z()},
@@ -1488,6 +1498,10 @@ namespace qcodex::preview {
                 report.terrain_shadow_patches = observations.terrain_shadow_patches;
                 report.terrain_page_side = observations.terrain_page_side;
                 report.terrain_page_layers = observations.terrain_page_layers;
+                report.local_light_selection.boxes = observations.local_light_boxes;
+                report.local_light_selection.ids = observations.local_light_ids;
+                report.local_light_selection.shadow_ids = observations.local_shadow_ids;
+                report.local_light_selection.shadow_instances = observations.local_shadow_instances;
                 report.probe_lighting.regions = observations.probe_regions;
                 report.probe_lighting.queries = observations.probe_queries;
                 report.probe_lighting.irradiance_draws = observations.probe_irradiance_draws;

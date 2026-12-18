@@ -984,6 +984,21 @@ namespace qcodex::asset {
         float radiance_scale = 0;
         /// @brief 来源的镜头距离过渡。负起点表示按反向距离选择。
         float camera_fade_start = 0, camera_fade_length = 0;
+        /// @brief 原始空间中用于视图筛选的影响盒，与光源中心和半径独立。
+        std::array<float, 3> center{}, half_extent{};
+        /// @brief 初始开关来源，未受控时为 0xffff。
+        std::uint16_t state_index = 0xffff;
+        bool enabled = true;
+        /// @brief 锥权重参与径向窗口，采用未偏移的方向。
+        bool radial_cone = false;
+        /// @brief 灯空间纵轴。正近距从光源中心沿照射方向量起，零表示无局部投影请求。
+        std::array<float, 3> shadow_up{};
+        float shadow_near = 0;
+        /// @brief 归一化的搜索范围和逆深度比较偏置，宽核沿线段分别求长短轴。
+        float shadow_filter = 0, shadow_bias = 0;
+        bool wide_filter = false;
+        /// @brief 来源允许此灯向参与介质注入散射，独立于表面受光和投影请求。
+        bool volume_scattering = false;
     };
     /** @brief 地图局部灯的相机距离渐入、渐出端点，使用地图来源单位。 */
     struct SceneLocalLightCameraWindow {
@@ -1054,6 +1069,12 @@ namespace qcodex::asset {
                 ? std::isfinite(soft_distance->width) && soft_distance->width > 0 &&
                     std::isfinite(soft_distance->near_offset) && soft_distance->near_offset >= 0 &&
                     std::isfinite(soft_distance->radiance_scale) && soft_distance->radiance_scale > 0 &&
+                    finite(soft_distance->shadow_up) && std::isfinite(soft_distance->shadow_near) &&
+                    soft_distance->shadow_near >= 0 && std::isfinite(soft_distance->shadow_filter) &&
+                    soft_distance->shadow_filter >= 0 && std::isfinite(soft_distance->shadow_bias) &&
+                    finite(soft_distance->center) && finite(soft_distance->half_extent) &&
+                    std::ranges::min(soft_distance->half_extent) >= 0 && fade_fraction > 0 && fade_fraction <= 1 &&
+                    std::isfinite(1.0f / fade_fraction) &&
                     std::isfinite(soft_distance->camera_fade_start) &&
                     std::isfinite(soft_distance->camera_fade_length) &&
                     std::isfinite(soft_distance->camera_fade_start + soft_distance->camera_fade_length)
@@ -1281,6 +1302,39 @@ namespace qcodex::asset {
                 (deadzone_authored || log_luminance_deadzone == 4) &&
                 (blend == SceneLocalExposureBlend::linear_multiplier ||
                     blend == SceneLocalExposureBlend::logarithmic_gain);
+        }
+    };
+    /** @brief 地图测光曲线。输入为三档场景 EV，输出为相对中灰的档数，另有限幅区间。 */
+    struct SceneExposureCurve {
+        AssetRef configuration;
+        Vec3 scene_ev{}, target_ev{};
+        float minimum_ev = 0, maximum_ev = 0;
+
+        [[nodiscard]] bool valid() const {
+            const auto ordered = [](const Vec3 &values) {
+                return values[0] < values[1] && values[1] < values[2];
+            };
+            return !configuration.asset_id.empty() && ordered(scene_ev) && ordered(target_ev) &&
+                scene_ev[0] >= -10.16f && scene_ev[2] <= 28.81f && target_ev[0] >= -7.5f && target_ev[2] <= 7.5f &&
+                minimum_ev >= -7.5f && maximum_ev <= 7.5f && minimum_ev <= maximum_ev;
+        }
+    };
+    /** @brief 原始场景空间中的局部参与介质。消光系数按地图单位计，边缘在盒内渐隐。 */
+    struct SceneMediumBox {
+        Vec3 center{}, half_extent{};
+        std::array<Vec3, 3> axes{};
+        float extinction = 0, fade_distance = 0, anisotropy = 0;
+
+        [[nodiscard]] bool valid() const {
+            for (unsigned i = 0; i < 3; ++i) {
+                const auto &axis = axes[i];
+                if (!std::isfinite(center[i]) || !std::isfinite(half_extent[i]) || half_extent[i] <= 0 ||
+                    !(std::abs(std::hypot(axis[0], axis[1], axis[2]) - 1.f) < 0.005f)) {
+                    return false;
+                }
+            }
+            return std::isfinite(extinction) && extinction > 0 && std::isfinite(fade_distance) && fade_distance >= 0 &&
+                std::abs(anisotropy) < 1;
         }
     };
     /** @brief 静态大气雾曲线、冻结来源和已解析的场景散射参数。 */
@@ -2431,6 +2485,16 @@ namespace qcodex::asset {
         std::vector<SceneImageSource> octahedra;
         /// @brief 原 t35/space2 GGX 能量表，线性 RGBA16F，B 与 A 分别乘加到反射率。
         std::optional<SceneImageSource> environment_brdf;
+        /// @brief 以遮蔽、粗糙度和观察角为坐标的镜面可见性体。
+        std::optional<SceneImageSource> specular_visibility;
+
+        static bool valid_visibility(const SceneImageSource &table) {
+            const auto &image = table.image;
+            return !table.source.asset_id.empty() && image.dimension == ImageDimension::d3 && !image.srgb &&
+                image.dxgi_format == 80 && image.width == 16 && image.height == 16 && image.depth == 16 &&
+                image.array_layers == 1 && image.mip_count == 1 && image.selected_mip == 0 &&
+                image.native_payload().size() == 4 * 4 * 16 * 8;
+        }
 
         /// @brief 核对默认状态线性 BC6H 八面体纹理的完整原 mip 链。
         static bool valid_octahedron(const SceneImageSource &input) {
@@ -2472,6 +2536,7 @@ namespace qcodex::asset {
             return !partitions.empty() && (has_lookup || no_shape_lookup) &&
                 std::ranges::all_of(octahedra, valid_octahedron) &&
                 (!environment_brdf || valid_lut(*environment_brdf, ImageDimension::d2, 64, 64, 1)) &&
+                (!specular_visibility || valid_visibility(*specular_visibility)) &&
                 std::ranges::all_of(partitions, [&](const SceneReflectionProbePartition &input) {
                 return !input.source.asset_id.empty() && !input.probes.empty() &&
                     std::ranges::all_of(input.probes, [&](const SceneReflectionProbe &probe) {
@@ -3159,6 +3224,10 @@ namespace qcodex::asset {
         std::optional<SceneDirectionalLighting> directional_lighting;
         std::optional<SceneEnvironmentOverrides> environment_overrides;
         std::optional<SceneFallbackProbes> fallback_probes;
+        /// @brief 场景共用的烘焙照度解码倍率。独立光照状态可提供自己的尺度。
+        std::optional<float> baked_light_scale;
+        std::vector<SceneMediumBox> medium_boxes;
+        std::optional<SceneExposureCurve> exposure_curve;
         /// @brief 由同一原始 Vision 与 Fogspline 绑定的其他可选雾状态。
         std::vector<SceneAtmosphericFog> atmospheric_fog_states;
         std::optional<SceneCloudProbeGain> cloud_probe_gain;
@@ -3202,6 +3271,16 @@ namespace qcodex::asset {
             }
             if (terrain_texture_bindings && !terrain_texture_bindings->valid()) {
                 operation_failure = invalid("Scene terrain texture source or binding indices are invalid");
+                return false;
+            }
+            if (exposure_curve && !exposure_curve->valid()) {
+                return false;
+            }
+            if (!std::ranges::all_of(medium_boxes, &SceneMediumBox::valid)) {
+                return false;
+            }
+            if (baked_light_scale && (!std::isfinite(*baked_light_scale) || *baked_light_scale <= 0.f)) {
+                operation_failure = invalid("Invalid baked illumination scale");
                 return false;
             }
             if (fallback_probes && !std::ranges::all_of(fallback_probes->states, [](const auto &state) {

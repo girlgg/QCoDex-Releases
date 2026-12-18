@@ -34,14 +34,13 @@ namespace qcodex::pipeline::ff {
                 return true;
             }
 
-            std::uint32_t allocate(const SpatialBounds &bounds) {
+            std::uint32_t allocate(const SpatialBounds &bounds, float spacing, float edge_fraction) {
                 std::array<unsigned, 3> count{};
                 BakedVolumeSample sample;
                 for (unsigned axis = 0; axis < 3; ++axis) {
                     const float width = bounds.max[axis] - bounds.min[axis];
-                    // 预览没有原实例的间距覆盖字。以来源空间 16 为采样间距上限目标。
                     count[axis] =
-                        static_cast<unsigned>(std::clamp(std::ceil(width / 16.f), 1.f, axis == 2 ? 15.f : 16.f));
+                        static_cast<unsigned>(std::clamp(std::ceil(width / spacing), 1.f, axis == 2 ? 15.f : 16.f));
                     if (count[axis] > 1) {
                         sample.rows[axis][axis] = 1.f / width;
                         sample.rows[axis][3] = -bounds.min[axis] / width;
@@ -72,7 +71,10 @@ namespace qcodex::pipeline::ff {
                             Query query{};
                             for (unsigned a = 0; a < 3; ++a) {
                                 const float t = count[a] == 1 ? .5f : float(cell[a]) / sample.span[a];
-                                query.position[a] = std::lerp(bounds.min[a], bounds.max[a], t);
+                                // FF24 神经网格 CS %235–298。单点取中心，多点在两端各内收 0.1 个间隔。
+                                const float inset = sample.span[a] > 0.f ? edge_fraction / sample.span[a] : 0.f;
+                                query.position[a] =
+                                    std::lerp(bounds.min[a], bounds.max[a], std::clamp(t, inset, 1.f - inset));
                             }
                             query.texel = x + i + 64 * (y + j + 64 * (z + k));
                             queries.push_back(query);
@@ -216,6 +218,9 @@ namespace qcodex::pipeline::ff {
                 }
             }
         }
+        // 无实例密度覆盖时的预览估计。FF24 实测 78.75 单点、160 两点、224 三点，不能唯一反推间距。
+        const bool ff24 = scene.model_format == "native/fastfile/24";
+        const float spacing = ff24 ? 96.f : 16.f;
         std::map<std::uint32_t, std::uint32_t> selections;
         auto &stats = draft.result.updates->observations;
         const auto first = static_cast<std::uint32_t>(scene.baked_volumes.size() + 1);
@@ -236,7 +241,7 @@ namespace qcodex::pipeline::ff {
             if (!region.sample) {
                 for (unsigned i = 0; i < atlases.size(); ++i) {
                     if (atlases[i].accepts(region.bounds)) {
-                        region.sample = atlases[i].allocate(region.bounds);
+                        region.sample = atlases[i].allocate(region.bounds, spacing, ff24 ? .1f : 0.f);
                         if (region.sample) {
                             region.volume = first + i;
                             ++stats.probe_regions;

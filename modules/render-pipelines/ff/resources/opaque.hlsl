@@ -1,3 +1,23 @@
+#ifdef FF_MODEL_VISIBILITY
+// 模型额外坐标随已有顶点合同传递。缺页或零字由 VS 直接输出几何法线。
+VertexOutput ff_visibility_vertex(VertexInput input) {
+    VertexOutput v = engine_vertex_values(input);
+    if (params.self_visibility_components == 0u) return v;
+    v.uv_normal2.xyz = v.world_normal;
+    if (params.self_visibility_components == 5u && input.texcoords_23.z > 0.0) {
+        float2 xy = (input.texcoords_23.zw - float2(1,0)) * (2.0 / 511.0) - 1.0;
+        float z = 1.0 - abs(xy.x) - abs(xy.y);
+        xy += select(xy > 0.0, -1.0.xx, 1.0.xx) * max(-z, 0.0);
+        input.normal = normalize(float3(xy, z));
+        float3 unused_position, axis, unused_tangent;
+        engine_skin_values(input, unused_position, axis, unused_tangent);
+        float3x3 basis = engine_columns3(input.normal0.xyz, input.normal1.xyz, input.normal2.xyz);
+        v.uv_normal2.xyz = normalize(mul(frame.model, float4(mul(basis, axis), 0.0)).xyz);
+    }
+    return v;
+}
+#endif
+
 float ff_receiver_normal(Surface s) {
 #ifdef QCODEX_SLOT_SURFACE
     if (!s.front_facing && params.backface_normal != 0u) {
@@ -17,6 +37,30 @@ struct FFOpaque {
     uint owner : SV_Target5;
 };
 
+#if defined(FF_SLOT_COVERAGE) && !defined(FF24)
+// 单样本与四样本共用遮罩响应。导数取自像素中心，实际采样位置由光栅化样本提供。
+bool ff_camera_mask(Surface s, float2 sample_uv, float2 pixel) {
+    float2 uv = slot_primary_uv(s.uv);
+    float2 coord = slot_primary_uv(sample_uv);
+    if (params.coverage_response == 4u) {
+        uv = saturate(uv);
+        coord = saturate(coord);
+    }
+    float2 dx = ddx_fine(uv);
+    float2 dy = ddy_fine(uv);
+    float red = sample_coverage_grad(coord, dx, dy).r;
+    float cutoff = 128.0 / 255.0;
+    if (params.coverage_response == 1u || params.coverage_response == 4u) {
+        red *= ff_preview_mask_gain(uv, 1.0);
+#ifdef FF_TEMPORAL_COVERAGE
+        cutoff = ff_mask_threshold(floor(pixel) + 0.5);
+#endif
+    }
+    return slot_coverage(red, max(length(dx), length(dy)), s.color.a, cutoff,
+                         slot_coverage_factor(slot_primary_uv(sample_uv), s.model_position)) != 0.0;
+}
+#endif
+
 // 可见性身份以视图内的材质、绘制、实例、图元四元组表达。全零保留给背景。
 #if defined(FF_SLOT_FOUR_SAMPLES) && !defined(FF24)
 // 接收深度逐样本写入。每次只评估对应的一位，等深主色继承覆盖。
@@ -27,21 +71,7 @@ uint4 ff_prepass(VertexOutput input, bool front : SV_IsFrontFace, uint primitive
     receiver = float2(input.clip_position.z, ff_receiver_normal(s));
     coverage = 1u << sample_id;
     if (params.use_coverage != 0u) {
-        float2 uv = slot_primary_uv(s.uv);
-        float2 dx = ddx_fine(uv);
-        float2 dy = ddy_fine(uv);
-        float2 coord = slot_primary_uv(EvaluateAttributeAtSample(input.uv, sample_id));
-        float red = sample_coverage_grad(coord, dx, dy).r;
-        float cutoff = 128.0 / 255.0;
-        if (params.coverage_response == 1u) {
-            // 固定分辨率预览取单位增益系数。低分辨率越过极点时保留源遮罩。
-            float gain = ff_mask_gain(uv, 1.0);
-            red *= gain > 0.0 ? gain : 1.0;
-#ifdef FF_TEMPORAL_COVERAGE
-            cutoff = ff_mask_threshold(floor(input.clip_position.xy) + 0.5);
-#endif
-        }
-        if (slot_coverage(red, max(length(dx), length(dy)), s.color.a, cutoff) == 0.0) {
+        if (!ff_camera_mask(s, EvaluateAttributeAtSample(input.uv, sample_id), input.clip_position.xy)) {
             coverage = 0u;
         }
     }
@@ -52,9 +82,15 @@ uint4 ff_prepass(VertexOutput input, bool front : SV_IsFrontFace, uint primitive
                  out float2 receiver : SV_Target1) : SV_Target0 {
     Surface s = engine_surface(input, front);
     receiver = float2(input.clip_position.z, ff_receiver_normal(s));
+#if defined(FF_SLOT_COVERAGE) && !defined(FF24)
+    if (params.use_coverage != 0u && !ff_camera_mask(s, s.uv, input.clip_position.xy)) {
+        discard;
+    }
+#else
     if (params.engine_alpha_cutoff >= 0.0 && engine_opacity(evaluate_material(s)) < params.engine_alpha_cutoff) {
         discard;
     }
+#endif
     return engine_fragment_visibility(input.instance_index, primitive);
 }
 
@@ -153,6 +189,61 @@ FFVisibility ff_unpaired_sun(VertexOutput input, bool front) {
     result.factors = float2(ff_sun_visibility(surface.world_position, ff_receiver_normal(surface)), 1.0);
     return result;
 }
+
+#ifdef FF_EXTINCTION
+// 同一颜色附件。第二个混合源携带每通道消光，不是场景纹理或第二个 RT。
+struct FFBlendSources {
+    [[vk::location(0), vk::index(0)]] float4 radiance : SV_Target0;
+    [[vk::location(0), vk::index(1)]] float4 extinction : SV_Target1;
+};
+
+FFBlendSources ff_blend_sources(VertexOutput input, bool front) {
+    Surface s = engine_surface(input, front);
+    MaterialAttributes a = evaluate_material(s);
+    MaterialSurfaceResponse response = engine_response(s, a);
+    float4 optical = slot_optical_depth(slot_primary_uv(s.uv));
+    float nv = saturate(dot(normalize(response.normal), s.view_dir));
+    float gloss = ff_gloss(s, response.roughness);
+    float4 lut = ff_energy.SampleLevel(ff_linear_clamp, (float2(nv, gloss) * 63.0 + 0.5) / 64.0, 0);
+    float2 fit = lerp(lut.zw, lut.xy, saturate(optical.a * optical.a));
+    // 单 HDR 的间接镜面和消光共用同一厚度插值结果，避免以普通不透明响应重复查表。
+    float3 reflectance = response.f0 * fit.x + fit.y;
+    float fraction = ff_diffuse_fraction(reflectance);
+    float3 transmittance = exp(-optical.rgb * (optical.a / max(nv, 0.001))) * float3(optical.rgb < 127.0);
+    float weight = saturate(engine_opacity(a));
+    float3 extinction = (1.0 - transmittance * fraction) * weight * weight;
+
+    FFVisibility visibility = ff_unpaired_sun(input, front);
+    FFContributions light = ff_lighting_with_response(s, response, uint2(input.clip_position.xy), visibility,
+        reflectance, 0.0, false);
+    float3 radiance = light.residual + light.coefficient * response.diffuse * (1.0 - transmittance);
+    if (params.extinction_mode == 3u) {
+        // 显式读取当前场景的请求已在第一源合成背景，第二源恒为一，避免再叠加一次。
+        radiance += scene_sample(scene_uv(s.world_position)) * (1.0 - weight * (1.0 - transmittance * fraction));
+        extinction = 1.0;
+    }
+    float mode = frame.environment.w;
+    if (mode >= 1.0 && mode <= 6.0) radiance = engine_debug(s, a, mode);
+    if (mode == 7.0 || mode == 11.0) radiance = mode == 7.0 ? visibility.factors.xxx : visibility.factors.yyy;
+    FFBlendSources result;
+    result.radiance = float4(min(engine_highlight(radiance * weight), 32255.0), 0.0);
+    result.extinction = float4(extinction, 0.0);
+    return result;
+}
+
+float4 ff_single_source(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target0 {
+    FFBlendSources result = ff_blend_sources(input, front);
+    float alpha = dot(result.extinction.rgb, 1.0 / 3.0);
+    if (all(result.radiance.rgb <= 1.0 / 16384.0) && alpha <= 1.0 / 16384.0) discard;
+    return float4(result.radiance.rgb, alpha);
+}
+
+FFBlendSources ff_dual_source(VertexOutput input, bool front : SV_IsFrontFace) {
+    FFBlendSources result = ff_blend_sources(input, front);
+    if (all(max(result.radiance.rgb, result.extinction.rgb) <= 1.0 / 16384.0)) discard;
+    return result;
+}
+#endif
 
 [earlydepthstencil]
 FFOpaque ff_opaque(VertexOutput input, bool front : SV_IsFrontFace, uint primitive : SV_PrimitiveID) {

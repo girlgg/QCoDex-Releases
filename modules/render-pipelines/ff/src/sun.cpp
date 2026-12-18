@@ -11,9 +11,9 @@ namespace qcodex::pipeline::ff {
         struct SunFrame {
             Matrix clip{};
             std::array<std::uint32_t, 2> light{};
-            // 静态投影没有原帧的分辨率与增益调制，分别使用单位宽度和零增量。
+            // 静态投影缺少原帧的分辨率与增益调制，与预通道采用相同的预览系数。
             float width_scale = 1.0f;
-            float mip_factor = 0.0f;
+            float mip_factor = 1.0f;
             std::uint32_t sample_phase = 5;
             std::uint32_t dither = 0;
             std::array<float, 2> extent{};

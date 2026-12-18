@@ -1044,7 +1044,8 @@ float3 water_probe_lighting(float3 world, float3 reflected, float3 normal, float
             gain = min(gain, irradiance_limit);
         }
 #endif
-        radiance += scene_reflection_linear_radiance(probe, position, direction, smoothness) * (weight * gain);
+        float travel;
+        radiance += scene_reflection_linear_radiance(probe, position, direction, smoothness, travel) * (weight * gain);
         remaining -= weight;
     }
     return radiance;

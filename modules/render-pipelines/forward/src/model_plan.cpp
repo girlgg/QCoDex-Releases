@@ -345,10 +345,12 @@ namespace qcodex::pipeline {
                 plan.resources.push_back({base + (mesh.frame_deformation ? "/source-vertices" : "/vertices"),
                     std::move(vertex_buffer),
                     true});
-                buffer(plan,
-                    base + "/wire",
-                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                    bytes(std::span<const std::uint32_t>(mesh.wire_indices)));
+                if (!mesh.wire_indices.empty()) {
+                    buffer(plan,
+                        base + "/wire",
+                        VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                        bytes(std::span<const std::uint32_t>(mesh.wire_indices)));
+                }
                 buffer(plan,
                     base + "/indices",
                     VK_BUFFER_USAGE_INDEX_BUFFER_BIT | ray_usage,

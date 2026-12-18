@@ -12,9 +12,13 @@
     "map_surface_lightmap": true,
     "libs": [
       "mat_core",
-      "qcm_layered"
+      "qcm_layered",
+      "iw24_primary_brdf"
     ],
     "param": [
+      { "name": "extinction_mode", "type": "u32", "default": 0 },
+      { "name": "bind_absorption", "type": "u32", "default": 0 },
+      { "name": "bind_optical_thickness", "type": "u32", "default": 0 },
       { "name": "tint_distance", "type": "u32", "default": 0 },
       { "name": "diffusion_mis", "type": "u32", "default": 0 },
       { "name": "use_l3_diffusion", "type": "u32", "default": 0 },
@@ -77,6 +81,11 @@
         "max": 1
       },
       {
+        "name": "self_visibility_components",
+        "type": "u32",
+        "default": 0
+      },
+      {
         "name": "irradiance_interface",
         "type": "u32",
         "default": 0
@@ -93,6 +102,11 @@
       },
       {
         "name": "bind_transmission",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "bind_coverage_transition",
         "type": "u32",
         "default": 0
       },
@@ -127,7 +141,27 @@
         "default": 0
       },
       {
+        "name": "use_base_color",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "split_reflectance",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "skip_local_lights",
+        "type": "u32",
+        "default": 0
+      },
+      {
         "name": "unit_coverage_weight",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_rgb_weight",
         "type": "u32",
         "default": 0
       },
@@ -153,6 +187,7 @@
       },
       { "name": "use_l1_transition", "type": "u32", "default": 0 },
       { "name": "use_l1_detail_mask", "type": "u32", "default": 0 },
+      { "name": "use_emission", "type": "u32", "default": 0 },
       { "name": "use_l1_emission", "type": "u32", "default": 0 },
       { "name": "use_l1_tint_mask", "type": "u32", "default": 0 },
       {
@@ -236,15 +271,22 @@
         { "ref": "features/cod/surface.json#diffusion", "selector": "use_l1_diffusion", "prefix": "l1_" },
         { "ref": "features/cod/surface.json#diffusion", "selector": "use_diffusion" },
         {
-          "ref": "features/cod/surface.json#base"
+          "ref": "features/cod/surface.json#base",
+          "selector": "use_base_color"
         },
         {
           "ref": "features/cod/surface.json#transmission",
           "selector": "bind_transmission"
         },
+        { "ref": "features/cod/surface.json#absorption", "selector": "bind_absorption" },
+        { "ref": "features/cod/surface.json#optical_thickness", "selector": "bind_optical_thickness" },
         {
           "ref": "features/cod/surface.json#coverage",
           "selector": "bind_coverage"
+        },
+        {
+          "ref": "features/cod/surface.json#coverage_transition",
+          "selector": "bind_coverage_transition"
         },
         {
           "ref": "features/cod/surface.json#nog",
@@ -253,6 +295,11 @@
         {
           "ref": "features/cod/surface.json#tint_mask",
           "selector": "use_tint_mask"
+        },
+        {
+          "ref": "features/cod/surface.json#weight",
+          "selector": "use_rgb_weight",
+          "prefix": "rgb_"
         },
         {
           "ref": "features/cod/surface.json#layer",
@@ -276,6 +323,7 @@
         },
         { "ref": "features/cod/surface.json#transition", "selector": "use_l1_transition", "prefix": "l1_" },
         { "ref": "features/cod/surface.json#detail_mask", "selector": "use_l1_detail_mask", "prefix": "l1_" },
+        { "ref": "features/cod/surface.json#emission", "selector": "use_emission" },
         { "ref": "features/cod/surface.json#emission", "selector": "use_l1_emission", "prefix": "l1_" },
         { "ref": "features/cod/surface.json#tint_mask", "selector": "use_l1_tint_mask", "prefix": "l1_" },
         {

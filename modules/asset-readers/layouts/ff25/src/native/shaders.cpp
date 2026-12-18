@@ -463,8 +463,10 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         const auto dxbc_bytes = ByteSpan(value.bytes).subspan(layouts->shader_wrapper.size, descriptor.bytecode_bytes);
-        operation_output = ShaderFetch{
-            std::move(value.state), std::move(value.sha256), {}, iw_fastfile::lighting_signature(dxbc_bytes)};
+        std::uint8_t components = 0;
+        auto signature = iw_fastfile::lighting_signature(dxbc_bytes, &components);
+        operation_output =
+            ShaderFetch{std::move(value.state), std::move(value.sha256), {}, std::move(signature), components};
         return true;
     }
     std::shared_ptr<const asset::ISourceLease> ShaderReader::input_lease() {

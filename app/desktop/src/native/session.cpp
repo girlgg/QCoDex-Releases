@@ -123,7 +123,8 @@ namespace qcodex::desktop {
     struct NativeSession::State {
         State(const Services &services, const SessionOptions &options, std::function<bool()> request_exit)
             : services(services), options(options), request_exit(std::move(request_exit)), language("en"),
-              workspace(services.settings, language), requests(services.jobs, jobs::Lane::io) {}
+              workspace(services.settings, language), requests(services.jobs, jobs::Lane::io),
+              releases(services.jobs, jobs::Lane::io) {}
         ~State();
 
         bool initialize(diagnostics::Failure &);
@@ -224,6 +225,9 @@ namespace qcodex::desktop {
         std::shared_ptr<const application::PreparedSequence> prepared_sequence;
         std::shared_ptr<sequence::EvaluationWorkspace> evaluation;
         jobs::TaskScope requests;
+        jobs::TaskScope releases;
+        std::vector<std::unique_ptr<PreviewTab>> retiring;
+        void collect_previews();
         jobs::Task<sequence::Scan> sequence_scan;
         jobs::Task<sequence::Document> sequence_open;
         jobs::Task<std::shared_ptr<const application::PreparedSequence>> sequence_prepare;
@@ -677,7 +681,18 @@ namespace qcodex::desktop {
         return id;
     }
 
+    void NativeSession::State::collect_previews() {
+        std::erase_if(retiring, [this](const auto &tab) {
+            if (!tab->session.settled() || !tab->view.drained()) {
+                return false;
+            }
+            tab->view.release_retired(releases, std::move(tab->snapshot));
+            return true;
+        });
+    }
+
     void NativeSession::State::poll_previews() {
+        collect_previews();
         const auto closed = workspace.take_closed_documents();
         for (const auto &id : closed) {
             std::erase_if(lui_tabs, [&](const auto &tab) {
@@ -692,9 +707,12 @@ namespace qcodex::desktop {
                 const diagnostics::Failure failure{"preview_closed", "The screenshot preview was closed"};
                 reply(nullptr, &failure);
             }
-            std::erase_if(previews, [&](const auto &tab) {
-                return tab->id == id;
-            });
+            const auto found = std::ranges::find(previews, id, &PreviewTab::id);
+            if (found != previews.end()) {
+                (*found)->close();
+                retiring.push_back(std::move(*found));
+                previews.erase(found);
+            }
         }
         if (auto program = std::exchange(requested_program, {})) {
             open_material_program(*program);
@@ -963,10 +981,8 @@ namespace qcodex::desktop {
                     evaluation = std::make_shared<sequence::EvaluationWorkspace>(prepared_sequence->playback);
                 }
                 if (prepared_sequence->snapshot) {
-                    sequence_geometry = start_preview_geometry(requests,
-                        services.workspace.catalog,
-                        services.materials.workbench,
-                        prepared_sequence->snapshot);
+                    sequence_geometry = start_preview_geometry(
+                        requests, services.workspace.catalog, services.materials, prepared_sequence->snapshot);
                 } else {
                     sequence_view->set_document({});
                     secondary->set_document({});
@@ -2108,37 +2124,33 @@ namespace qcodex::desktop {
         } else if (request.operation == "desktop.view") {
             const auto target = string_field(arguments, "target");
             auto *view = script_view(target);
-            const auto selected = pipeline::parse_kind(string_field(arguments, "pipeline"));
-            auto *tab = find_preview(panel_target(target));
-            if (field(arguments, "pipeline") && (!selected || !tab)) {
-                const diagnostics::Failure invalid{"invalid_parameters", "Expected qcodex or ff on a model preview"};
+            if (field(arguments, "pipeline")) {
+                const diagnostics::Failure invalid{
+                    "invalid_parameters", "The viewport chooses its pipeline from the source"};
                 reply(nullptr, &invalid);
                 return;
             }
             const auto display = string_field(arguments, "surfaceMode");
             if (field(arguments, "surfaceMode") &&
-                (!view || selected || (display != "lit" && display != "wire") ||
-                    (display == "wire" && !view->wire_available()))) {
-                const diagnostics::Failure invalid{
-                    "invalid_parameters", "Select an available lit or wire mode separately from the pipeline"};
+                (!view || (display != "lit" && display != "wire") || (display == "wire" && !view->wire_available()))) {
+                const diagnostics::Failure invalid{"invalid_parameters", "Select an available lit or wire mode"};
                 reply(nullptr, &invalid);
                 return;
             }
-            std::optional<float> yaw, pitch, zoom;
+            std::optional<float> yaw, pitch, zoom, vertical_fov;
             if (view && optional_number(arguments, "yaw", yaw) && optional_number(arguments, "pitch", pitch) &&
-                optional_number(arguments, "zoom", zoom) && view->set_camera(yaw, pitch, zoom)) {
+                optional_number(arguments, "zoom", zoom) &&
+                optional_number(arguments, "verticalFovDegrees", vertical_fov) &&
+                view->set_camera(yaw, pitch, zoom, vertical_fov)) {
                 if (!display.empty()) {
                     view->set_display(
                         display == "lit" ? render::SurfaceMode::lit : render::SurfaceMode::wire, view->overlays());
                 }
-                if (selected && !tab->request_pipeline(*selected, failure)) {
-                    reply(nullptr, &failure);
-                    return;
-                }
                 reply(ScriptValue::object_t{{"viewRevision", view->frame_state().revision}});
                 return;
             }
-            failure = {"invalid_parameters", "Request a render panel and valid yaw, pitch or zoom values"};
+            failure = {
+                "invalid_parameters", "Request a render panel and valid yaw, pitch, zoom or verticalFovDegrees values"};
         } else if (request.operation == "sequence.open") {
             const auto id = string_field(arguments, "id");
             if (id.empty()) {
@@ -2239,15 +2251,12 @@ namespace qcodex::desktop {
                         reply(nullptr, &sequence_error);
                         return;
                     }
-                    if (tab && tab->switching_pipeline()) {
-                        return;
-                    }
                     if (tab && field(arguments, "pipeline")) {
                         auto expected = pipeline::parse_kind(string_field(arguments, "pipeline"));
                         if (!expected || *expected != view->current_pipeline()) {
                             const diagnostics::Failure mismatch{
                                 "pipeline_mismatch", "The requested pipeline was not published"};
-                            reply(nullptr, tab->pipeline_failure.code.empty() ? &mismatch : &tab->pipeline_failure);
+                            reply(nullptr, &mismatch);
                             return;
                         }
                     }
@@ -2819,11 +2828,25 @@ namespace qcodex::desktop {
         }
         // 关闭协商已经结束。仅处理窗口事件和收尾画面，不再轮询会派发查询的面板或脚本。
         state->browser->request_shutdown();
-        while (!state->browser->idle()) {
+        for (auto &tab : state->previews) {
+            tab->close();
+            state->retiring.push_back(std::move(tab));
+        }
+        state->previews.clear();
+        state->requests.request_shutdown();
+        state->sequence_view->request_shutdown();
+        state->secondary->request_shutdown();
+        while (true) {
             bool close_requested = false;
             state->desktop->process_events(close_requested, {});
-            if (state->browser->idle()) {
-                break;
+            state->collect_previews();
+            if (state->browser->idle() && state->requests.idle() && state->retiring.empty() &&
+                state->sequence_view->drained() && state->secondary->drained()) {
+                state->sequence_view->release_retired(state->releases, {});
+                state->secondary->release_retired(state->releases, {});
+                if (state->releases.idle()) {
+                    break;
+                }
             }
             state->desktop->begin_frame(state->preferences.dark);
             const auto *viewport = ImGui::GetMainViewport();

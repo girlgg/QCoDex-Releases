@@ -37,6 +37,8 @@ namespace qcodex::desktop {
         };
         std::shared_ptr<preview::PreparedScene> scene;
         std::array<Slot, 2> slots;
+        /// @brief 仅实际录制场景时推进。录制或提交失败留下断点，使下一帧拒绝过期历史。
+        std::uint32_t recording_index = 0;
         /// @brief ImGui 录制时读取描述符，场景录制成功后才切换到新图像。
         ImTextureData composite_texture;
         std::shared_ptr<const WindowPresentation::FrameCompletion> upload;
@@ -49,6 +51,48 @@ namespace qcodex::desktop {
 
     SceneView::~SceneView() {
         stop_navigation();
+    }
+
+    void SceneView::request_shutdown() {
+        stop_navigation();
+        preparation.cancel();
+        environment_jobs.request_shutdown();
+        if (candidate) {
+            candidate->scene->execution().cancel_upload_preparation();
+        }
+        if (displayed_frame.owner == shown) {
+            displayed_frame = {};
+        }
+    }
+
+    bool SceneView::drained() const {
+        // Execution 只在桌面线程借用。关闭后窗口命令回调是视口以外唯一的持有者，提交 fence 退休时释放。
+        return preparation.idle() && environment_jobs.idle() && shown.use_count() <= 1 && candidate.use_count() <= 1 &&
+            displayed_frame.owner.use_count() <= 1;
+    }
+
+    void SceneView::release_retired(jobs::TaskScope &releases, std::shared_ptr<const preview::Snapshot> snapshot) {
+        std::vector<std::shared_ptr<preview::PreparedScene>> scenes;
+        for (auto *execution : {&shown, &candidate, &displayed_frame.owner}) {
+            if (*execution) {
+                scenes.push_back(std::move((*execution)->scene));
+                execution->reset();
+            }
+        }
+        if (!snapshot && !document && scenes.empty()) {
+            return;
+        }
+        releases.launch("desktop.release-scene",
+            [scenes = std::move(scenes),
+                input = std::move(document),
+                pending = std::move(pending_input),
+                snapshot = std::move(snapshot)](jobs::TaskContext &) mutable -> tasks::Result<void> {
+            scenes.clear();
+            pending.reset();
+            input.reset();
+            snapshot.reset();
+            return {};
+        });
     }
 
     void SceneView::set_document(std::shared_ptr<const preview::RenderInput> document) {
@@ -74,6 +118,7 @@ namespace qcodex::desktop {
             displayed_frame = {};
         }
         preparation.cancel();
+        progress.reset();
         stop_navigation();
         ++view_revision;
         pending_input.reset();
@@ -102,6 +147,9 @@ namespace qcodex::desktop {
         if (!this->document || !this->document->geometry.geometry || !this->document->geometry.scene) {
             return;
         }
+        if (surface_mode == render::SurfaceMode::wire && !wire_available()) {
+            surface_mode = render::SurfaceMode::lit;
+        }
         const auto &geometry = *this->document->geometry.geometry;
         if (geometry.bounds) {
             const auto &[low, high] = *geometry.bounds;
@@ -109,6 +157,9 @@ namespace qcodex::desktop {
                 center[axis] = (low[axis] + high[axis]) * 0.5F;
             }
             radius = std::max(0.001F, 0.5F * std::hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]));
+        }
+        if (!same_document) {
+            frame_view();
         }
         preview::prepare_lighting(lighting_options.rigs[lighting_options.preset],
             this->document->geometry.scene->source_up_axis == asset::SourceUpAxis::positive_y,
@@ -120,11 +171,11 @@ namespace qcodex::desktop {
         if (pending_input == next ||
             (next &&
                 (!document || next->snapshot != document->snapshot ||
-                    (next->geometry.scene != document->geometry.scene &&
-                        next->geometry.scene->pipeline == document->geometry.scene->pipeline)))) {
+                    next->geometry.scene != document->geometry.scene))) {
             return;
         }
         preparation.cancel();
+        progress.reset();
         candidate.reset();
         validating = false;
         candidate_failure = {};
@@ -151,15 +202,21 @@ namespace qcodex::desktop {
         ++view_revision;
     }
 
-    bool SceneView::set_camera(std::optional<float> yaw, std::optional<float> pitch, std::optional<float> zoom) {
-        if ((yaw && !std::isfinite(*yaw)) || (pitch && (!std::isfinite(*pitch) || std::abs(*pitch) > 1.5F)) ||
+    bool SceneView::set_camera(std::optional<float> yaw,
+        std::optional<float> pitch,
+        std::optional<float> zoom,
+        std::optional<float> vertical_fov) {
+        if ((vertical_fov && (!std::isfinite(*vertical_fov) || *vertical_fov < 1 || *vertical_fov > 170)) ||
+            (yaw && !std::isfinite(*yaw)) || (pitch && (!std::isfinite(*pitch) || std::abs(*pitch) > 1.5F)) ||
             (zoom && (!std::isfinite(*zoom) || *zoom < 0.1F || *zoom > 15.0F))) {
             return false;
         }
-        if ((yaw && angle != *yaw) || (pitch && elevation != *pitch) || (zoom && distance_scale != *zoom)) {
+        if ((vertical_fov && *vertical_fov != fov) || (yaw && angle != *yaw) || (pitch && elevation != *pitch) ||
+            (zoom && distance_scale != *zoom)) {
             if (yaw || pitch) {
                 camera_axis = -1;
             }
+            fov = vertical_fov.value_or(fov);
             angle = yaw.value_or(angle);
             elevation = pitch.value_or(elevation);
             distance_scale = zoom.value_or(distance_scale);
@@ -207,13 +264,29 @@ namespace qcodex::desktop {
         if (validating) {
             return LoadStage::verifying;
         }
-        return candidate ? LoadStage::uploading : LoadStage::preparing;
+        if (candidate) {
+            return LoadStage::uploading;
+        }
+        return progress && progress->total.load() ? LoadStage::passes : LoadStage::preparing;
+    }
+
+    std::pair<std::uint64_t, std::uint64_t> SceneView::load_counts(LoadStage stage) const {
+        if (stage == LoadStage::passes && progress) {
+            return {progress->completed.load(), progress->total.load()};
+        }
+        if (stage == LoadStage::uploading && candidate) {
+            const auto stats = candidate->scene->execution().upload_statistics();
+            return {stats.bytes, stats.planned_bytes};
+        }
+        return {};
     }
 
     std::string_view SceneView::load_stage_label(LoadStage stage) {
         switch (stage) {
         case LoadStage::preparing:
             return "ui.PreviewTab.loading_scene";
+        case LoadStage::passes:
+            return "ui.PreviewTab.loading_passes";
         case LoadStage::uploading:
             return "ui.PreviewTab.loading_upload";
         case LoadStage::verifying:
@@ -279,7 +352,12 @@ namespace qcodex::desktop {
     SceneView::CameraBasis SceneView::camera_basis(float aspect) const {
         const bool y_up = document && document->geometry.scene &&
             document->geometry.scene->source_up_axis == asset::SourceUpAxis::positive_y;
-        const float distance = render::camera_frame_distance(aspect, radius, 0.01F) * distance_scale;
+        const float distance =
+            render::camera_frame_distance(aspect,
+                focus_radius,
+                render::CameraLens{}.near_meters * document->geometry.scene->display_units_per_meter(),
+                fov) *
+            distance_scale;
         const float east = std::cos(elevation) * std::cos(angle);
         const float horizontal = std::cos(elevation) * std::sin(angle);
         const float vertical = std::sin(elevation);
@@ -305,9 +383,9 @@ namespace qcodex::desktop {
         frame.eye = basis.eye;
         const auto clip = render::camera_clipping({}, source.display_units_per_meter(), frame.eye, center, radius)
                               .value_or(render::CameraClipping{radius * 0.001F, basis.distance + 2.0F * radius});
-        auto projection = render::preview_projection(aspect, clip);
+        auto projection = render::preview_projection(aspect, clip, fov);
         if (camera_axis >= 0) {
-            const float half_height = basis.distance * std::tan(std::numbers::pi_v<float> / 8.0F);
+            const float half_height = basis.distance * std::tan(fov * std::numbers::pi_v<float> / 360.F);
             projection = {};
             projection[0] = 1.0F / (half_height * aspect);
             projection[5] = 1.0F / half_height;
@@ -323,7 +401,7 @@ namespace qcodex::desktop {
             source.apply_map_directional_light(source.map_environment_row(frame.eye), frame.lighting);
         }
         frame.pose = pose.get();
-        frame.continuity = {static_cast<std::uint32_t>(ImGui::GetFrameCount()), camera_axis};
+        frame.continuity = {0, camera_axis};
         frame.mode = surface_mode;
         frame.display_flags = display_flags;
         frame.selected_bone = highlighted_bone;
@@ -347,13 +425,15 @@ namespace qcodex::desktop {
         view.lights.assign(frame.lighting.lights.begin(), frame.lighting.lights.begin() + frame.lighting.count);
         const auto &input = pending_input ? pending_input : document;
         view.screen_occlusion = input->geometry.scene->pipeline->kind() == pipeline::Kind::ff;
+        progress = std::make_shared<render::PassPlan::Progress>();
         preparation.begin({services.context,
             input->geometry.scene,
             input->geometry.images,
             std::move(view),
             2,
             services.staging,
-            shown && input->geometry.scene == document->geometry.scene ? shown->scene : nullptr});
+            shown && input->geometry.scene == document->geometry.scene ? shown->scene : nullptr,
+            progress});
         requested = extent;
     }
 
@@ -394,9 +474,7 @@ namespace qcodex::desktop {
         if (verified) {
             candidate->scene->execution().publish_shared_resources();
             if (pending_input) {
-                if (document->geometry.scene == pending_input->geometry.scene) {
-                    ++view_revision;
-                }
+                ++view_revision;
                 document = std::move(pending_input);
             }
             shown = std::move(candidate);
@@ -419,8 +497,22 @@ namespace qcodex::desktop {
         }
     }
 
-    void SceneView::frame_view() {
+    void SceneView::frame_view(bool overview) {
         offset = {};
+        focus_radius = radius;
+        fov = 45.0F;
+        if (document && document->geometry.map_focus) {
+            camera_axis = -1;
+            angle = overview ? -0.9F : std::numbers::pi_v<float> * 0.5F;
+            elevation = overview ? 0.5F : 0.F;
+            if (!overview) {
+                const auto &focus = *document->geometry.map_focus;
+                focus_radius = focus.radius;
+                for (std::size_t axis = 0; axis < center.size(); ++axis) {
+                    offset[axis] = focus.center[axis] - center[axis];
+                }
+            }
+        }
         distance_scale = 1.0F;
         ++view_revision;
     }
@@ -475,7 +567,7 @@ namespace qcodex::desktop {
             }
         }
         if (ImGui::IsWindowFocused() && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
-            frame_view();
+            frame_view(io.KeyShift);
         }
         if (io.MouseWheel != 0.0F) {
             if (drag_button == ImGuiMouseButton_Right) {
@@ -512,7 +604,8 @@ namespace qcodex::desktop {
             }
             ++view_revision;
         } else if (drag_button == ImGuiMouseButton_Middle && (delta.x != 0.0F || delta.y != 0.0F)) {
-            const float units_per_pixel = 2.0F * basis.distance * std::tan(std::numbers::pi_v<float> / 8.0F) / area.y;
+            const float units_per_pixel =
+                2.0F * basis.distance * std::tan(fov * std::numbers::pi_v<float> / 360.F) / area.y;
             for (std::size_t axis = 0; axis < offset.size(); ++axis) {
                 offset[axis] += (basis.up[axis] * delta.y - basis.right[axis] * delta.x) * units_per_pixel;
             }
@@ -533,7 +626,7 @@ namespace qcodex::desktop {
         movement[up_axis] += up;
         const float length = std::hypot(movement[0], movement[1], movement[2]);
         if (length > 0.0F) {
-            const float speed = radius * movement_speed * std::min(io.DeltaTime, 0.05F) / length;
+            const float speed = focus_radius * movement_speed * std::min(io.DeltaTime, 0.05F) / length;
             for (std::size_t axis = 0; axis < offset.size(); ++axis) {
                 offset[axis] += movement[axis] * speed;
             }
@@ -797,6 +890,7 @@ namespace qcodex::desktop {
         }
         environment = std::move(result).value();
         preparation.cancel();
+        progress.reset();
         candidate.reset();
         validating = false;
         requested = {};
@@ -919,8 +1013,7 @@ namespace qcodex::desktop {
         }
     }
 
-    bool SceneView::draw_controls(
-        ImVec2 origin, ImVec2 area, const std::function<void()> &render_options, PipelineMenu *menu) {
+    bool SceneView::draw_controls(ImVec2 origin, ImVec2 area, const std::function<void()> &render_options) {
         const auto scale = ImGui::GetWindowViewport()->DpiScale;
         const auto text = [this](std::string_view id) {
             return localization::translate(id, language);
@@ -954,63 +1047,19 @@ namespace qcodex::desktop {
             const float tool_height = ImGui::GetFrameHeight();
             const float gap = ImGui::GetStyle().ItemSpacing.x;
             const float fixed_width = 4 * tool_height + 3 * gap + scale;
-            const auto label = [](pipeline::Kind kind) {
-                return kind == pipeline::Kind::ff ? "FF" : "QCoDex";
-            };
-            const auto active = current_pipeline();
-            const auto pipeline_label = std::string(label(active)) + "###pipeline";
-            auto mode_label = text(modes[static_cast<std::size_t>(surface_mode)]) + "###surface";
-            const float full_width =
-                fixed_width + ui::toolbar_button_width(mode_label.c_str()) + gap + ui::toolbar_button_width("QCoDex");
-            const bool separate = menu && area.x >= full_width + 84.F * scale;
-            if (menu && !separate) {
-                const auto combined = std::string(label(active)) + " · " + mode_label;
-                if (fixed_width + ui::toolbar_button_width(combined.c_str()) + 12.F * scale <= area.x) {
-                    mode_label = combined;
-                }
-            }
-            const float tool_width = fixed_width + ui::toolbar_button_width(mode_label.c_str()) +
-                (separate ? gap + ui::toolbar_button_width(pipeline_label.c_str()) : 0.F);
-            const auto pipeline_items = [&] {
-                ImGui::TextDisabled("%s", text("ui.PreviewTab.pipeline").c_str());
-                for (const auto kind : {pipeline::Kind::qcodex, pipeline::Kind::ff}) {
-                    const bool blocked = kind == pipeline::Kind::ff && surface_mode == render::SurfaceMode::wire;
-                    if (ImGui::MenuItem(label(kind), nullptr, kind == active, !blocked)) {
-                        menu->selection = kind;
-                    }
-                    if (blocked && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                        ImGui::SetTooltip("%s", text("ui.PreviewTab.pipeline_wire").c_str());
-                    }
-                }
-            };
+            const auto mode_label = text(modes[static_cast<std::size_t>(surface_mode)]) + "###surface";
+            const float tool_width = fixed_width + ui::toolbar_button_width(mode_label.c_str());
             ImGui::GetWindowDrawList()->AddRectFilled(tools_origin,
                 {tools_origin.x + tool_width, tools_origin.y + tool_height},
                 IM_COL32(25, 34, 48, 225),
                 5.F * scale);
             ImGui::BeginGroup();
-            if (separate) {
-                if (ui::toolbar_button(ui::Icon::assembly, pipeline_label.c_str(), false)) {
-                    ImGui::OpenPopup("##pipelines");
-                }
-                ImGui::SetItemTooltip("%s", text("ui.PreviewTab.pipeline").c_str());
-                ImGui::SetNextWindowPos(
-                    {ImGui::GetItemRectMin().x, tools_origin.y + tool_height + 4.F * scale}, ImGuiCond_Appearing);
-                if (ImGui::BeginPopup("##pipelines")) {
-                    pipeline_items();
-                    ImGui::EndPopup();
-                }
-                ImGui::SameLine();
-            }
             if (ui::toolbar_button(ui::Icon::display_mode, mode_label.c_str(), false)) {
                 ImGui::OpenPopup("##surface-modes");
             }
             ImGui::SetNextWindowPos(
                 {ImGui::GetItemRectMin().x, tools_origin.y + tool_height + 4.F * scale}, ImGuiCond_Appearing);
             if (ImGui::BeginPopup("##surface-modes")) {
-                if (menu && !separate) {
-                    pipeline_items();
-                    ImGui::Separator();
-                }
                 for (std::size_t mode = 0; mode < modes.size(); ++mode) {
                     if (static_cast<render::SurfaceMode>(mode) == render::SurfaceMode::wire && !wire_available()) {
                         continue;
@@ -1139,32 +1188,6 @@ namespace qcodex::desktop {
             }
             ImGui::EndGroup();
             hovered |= ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-            if (menu && !menu->status.empty() && area.x > 40.F * scale) {
-                const auto &status = menu->status;
-                const float pad = 6.F * scale;
-                const float wrap = area.x - 4 * pad;
-                const auto size = ImGui::CalcTextSize(status.c_str(), nullptr, false, wrap);
-                const float bottom = origin.y + area.y - pad;
-                const float top = std::max(tools_origin.y + tool_height + pad, bottom - size.y - 2 * pad);
-                if (bottom > top + 2 * pad) {
-                    auto &draw = *ImGui::GetWindowDrawList();
-                    const ImVec2 start{origin.x + pad, top};
-                    const ImVec2 end{start.x + size.x + 2 * pad, bottom};
-                    draw.AddRectFilled(start, end, IM_COL32(25, 34, 48, 235), 4.F * scale);
-                    draw.PushClipRect(start, end, true);
-                    draw.AddText(nullptr,
-                        0.F,
-                        {start.x + pad, top + pad},
-                        ImGui::GetColorU32(ImGuiCol_Text),
-                        status.c_str(),
-                        nullptr,
-                        wrap);
-                    draw.PopClipRect();
-                    if (ImGui::IsMouseHoveringRect(start, end)) {
-                        ImGui::SetTooltip("%s", status.c_str());
-                    }
-                }
-            }
             if (area.x > tool_width + 84.F * scale && area.y > 108.0F * scale) {
                 const ImVec2 gizmo{origin.x + area.x - 40.0F * scale, origin.y + 39.0F * scale};
                 hovered |= ImGui::IsMouseHoveringRect({gizmo.x - 35.0F * scale, gizmo.y - 35.0F * scale},
@@ -1178,8 +1201,7 @@ namespace qcodex::desktop {
 
     void SceneView::draw(const std::function<void()> &render_options,
         std::string_view empty_message,
-        const ui::ViewportFeedback *feedback,
-        PipelineMenu *menu) {
+        const ui::ViewportFeedback *feedback) {
         last_draw_frame = ImGui::GetFrameCount();
         const auto available = ImGui::GetContentRegionAvail();
         if (available.x < 8 || available.y < 8) {
@@ -1217,6 +1239,7 @@ namespace qcodex::desktop {
         if (pending_input && !failure.code.empty()) {
             candidate_failure = std::exchange(failure, {});
             preparation.cancel();
+            progress.reset();
             candidate.reset();
             validating = false;
             pending_input.reset();
@@ -1267,7 +1290,7 @@ namespace qcodex::desktop {
         } else if (const auto label = load_stage_label(load_stage()); !label.empty()) {
             ui::viewport_feedback(origin, available, {.phase = localization::translate(label, language), .busy = true});
         }
-        const auto controls_hovered = draw_controls(origin, available, render_options, menu);
+        const auto controls_hovered = draw_controls(origin, available, render_options);
         navigate(origin, available, controls_hovered);
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(available);
@@ -1296,6 +1319,8 @@ namespace qcodex::desktop {
                 auto &target = view->slots[render_slot];
                 render::PassStatistics statistics;
                 auto snapshot = frame;
+                // UI 可在 GPU 忙时仅构建界面，不进入本回调。不能用 UI 帧号判断场景连续性。
+                snapshot.continuity->frame = view->recording_index++;
                 snapshot.pose = pose.get();
                 if (states) {
                     snapshot.states = *states;

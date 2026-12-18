@@ -255,19 +255,11 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             p.kind = read_5;
-            bool condition_read_7 = static_cast<bool>(p.kind != 2);
-            if (condition_read_7) {
-                std::uint32_t read_6;
-                if (!u32(h, 20, read_6, operation_failure)) {
-                    return false;
-                }
-                condition_read_7 = static_cast<bool>(read_6);
+            if (!u32(h, 20, p.shard_bits, operation_failure)) {
+                return false;
             }
-            bool condition_read_8 = static_cast<bool>(condition_read_7);
-            if (!condition_read_8) {
-                condition_read_8 = static_cast<bool>(p.kind < 1 || p.kind > 4);
-            }
-            if (condition_read_8) {
+            // CL21776036 04dae910–65：高字保留 32 - shard_bits 位的 128 字节块号。
+            if (p.kind < 1 || p.kind > 4 || p.shard_bits >= 32 || (p.kind != 2 && p.shard_bits)) {
                 operation_failure = diagnostics::Failure{"unsupported_stream",
                     qcodex::localization::message("message.streams.iw_ff24_kapi_data_kind_is_not_implemented")};
                 return false;
@@ -506,7 +498,9 @@ namespace qcodex::asset_readers::ff24::native {
 
                     indexed = true;
                     const auto packed = row64<8>(*it);
-                    const auto shard = packed >> 55;
+                    const auto offset_bits = 32u - p.shard_bits;
+                    const auto shard = (packed >> 32) >> offset_bits;
+                    const auto location = packed & (~std::uint64_t{0} >> p.shard_bits);
                     std::string stem;
                     if (!io::encode_path(p.path.stem(), stem, operation_failure)) {
                         return false;
@@ -528,8 +522,7 @@ namespace qcodex::asset_readers::ff24::native {
                     });
                     bool matched = false;
                     for (; row != entries.end() && row64<0>(*row) == key; ++row) {
-                        if (row64<8>(*row) == (packed & ((1ull << 55) - 1)) &&
-                            std::equal(row->begin() + 16, row->end(), it->begin() + 16)) {
+                        if (row64<8>(*row) == location && std::equal(row->begin() + 16, row->end(), it->begin() + 16)) {
                             matched = true;
                         }
                     }

@@ -7,6 +7,7 @@
 #include "material_preview.hpp"
 #include "geometry.hpp"
 #include "world_deformation.hpp"
+#include "world_evidence.hpp"
 #include "images.hpp"
 #include "image_resource.hpp"
 #include "material_packet.hpp"
@@ -59,12 +60,68 @@ namespace qcodex::asset_readers::ff25::native {
         using namespace fastfile;
         namespace iw_model = qcodex::asset_readers::model;
 
-        /// @brief 系数型薄片程序使用的自可见度通道。完整方向型程序另有不同的零字语义。
+        /// @brief 薄片按面取标量，方向型程序另传八面体坐标和锥角。
         enum class SelfVisibility {
             none,
             front,
-            sided
+            sided,
+            directional
         };
+
+        /// @brief 世界 VS 传逐层 UV 与附加切线系。RGB 保存各层的原始角度及符号，A 留给覆盖。
+        bool read_world_layers(const asset::MeshData &mesh, material::VertexMaterialInputs &inputs) {
+            WorldSnapshot source;
+            diagnostics::Failure failure;
+            if (!read_world_snapshot(mesh.payload, source, failure)) {
+                return false;
+            }
+            const auto count = mesh.positions.size();
+            const auto layers = source.source_uv_layers;
+            const auto &uv = source.uv_layers.values;
+            if (!uv || uv->size() != count || !layers || layers > 4 || source.packed_normal_transforms.size() != 3) {
+                return false;
+            }
+            inputs.texcoords.resize(layers);
+            for (auto &channel : inputs.texcoords) {
+                channel.reserve(count);
+            }
+            std::vector<asset::Vec4> frames(count, {-1.f, -1.f, -1.f, 1.f});
+            for (std::size_t vertex = 0; vertex < count; ++vertex) {
+                const auto &coordinates = (*uv)[vertex];
+                if (coordinates.size() != layers) {
+                    return false;
+                }
+                for (std::size_t layer = 0; layer < layers; ++layer) {
+                    const auto &pair = coordinates[layer];
+                    inputs.texcoords[layer].push_back({std::bit_cast<float>(pair[0]), std::bit_cast<float>(pair[1])});
+                }
+            }
+            for (std::size_t layer = 1; layer < layers; ++layer) {
+                const auto &frame = source.packed_normal_transforms[layer - 1];
+                if (!frame.values && frame.state != "absent") {
+                    return false;
+                }
+                if (frame.values && frame.values->size() != count) {
+                    return false;
+                }
+                // VS %154、214–219。未提供角度流时取零弧度。负值标记共用主 UV 的层。
+                for (std::size_t vertex = 0; vertex < count; ++vertex) {
+                    frames[vertex][layer - 1] =
+                        frame.values ? static_cast<float>((*frame.values)[vertex] & 65535u) : 16384.f;
+                }
+            }
+            const auto &colors = source.packed_colors;
+            if (colors.values) {
+                if (colors.values->size() != count) {
+                    return false;
+                }
+                for (std::size_t vertex = 0; vertex < count; ++vertex) {
+                    frames[vertex][3] = static_cast<float>((*colors.values)[vertex] >> 24u) / 255.f;
+                }
+            }
+            inputs.colors = std::move(frames);
+            return true;
+        }
 
         /// @brief 缺省颜色使用单位权重，副 UV 流明确缺席时由 VS 复用主坐标。
         template<bool secondary, SelfVisibility visibility = SelfVisibility::none>
@@ -84,6 +141,22 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 inputs.texcoords.push_back(*mesh.uvs);
                 inputs.texcoords.push_back(uv.values ? *uv.values : *mesh.uvs);
+                // 模型 VS 的 SCEONDARY_NORMAL 是四个独立的归一化字节，插值后由 PS 逐行点乘。
+                const auto &frame = snapshot.native_vertex_inputs.packed_secondary_normal;
+                if ((!frame.values && frame.state != "absent") ||
+                    (frame.values && frame.values->size() != mesh.positions.size())) {
+                    return false;
+                }
+                auto &matrices = inputs.normal_transforms.emplace_back();
+                matrices.reserve(mesh.positions.size());
+                for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
+                    const auto word = frame.values ? (*frame.values)[i] : 0xff8080ffu;
+                    asset::Vec4 matrix{};
+                    for (unsigned j = 0; j < 4; ++j) {
+                        matrix[j] = float((word >> (8u * j)) & 255u) * (2.f / 255.f) - 1.f;
+                    }
+                    matrices.push_back(matrix);
+                }
             }
             if constexpr (visibility != SelfVisibility::none) {
                 const auto &self = snapshot.native_vertex_inputs.packed_self_visibility;
@@ -95,14 +168,25 @@ namespace qcodex::asset_readers::ff25::native {
                         inputs.texcoords.push_back(*mesh.uvs);
                         inputs.texcoords.emplace_back(mesh.positions.size());
                     }
-                    // UV2 传两个遮挡量，缺流时公共顶点的零值对应完全可见。零字按系数型 VS 处理。
+                    // 模型 UV2/3 在组装时复用为两对标量，世界多层保留自己的坐标。
+                    inputs.texcoords.reserve(4);
                     auto &occlusion = inputs.texcoords.emplace_back();
+                    if constexpr (visibility == SelfVisibility::directional) {
+                        inputs.texcoords.emplace_back().reserve(mesh.positions.size());
+                    }
                     occlusion.reserve(mesh.positions.size());
                     for (const auto word : *self->values) {
                         const float front = word ? float((word >> 18u) & 127u) / 127.f : 1.f;
                         const float back =
                             word && visibility == SelfVisibility::sided ? float(word >> 25u) / 127.f : front;
-                        occlusion.push_back({1.f - front, 1.f - back});
+                        if constexpr (visibility == SelfVisibility::directional) {
+                            // 存 1-b 和 a。零字或缺流都得到 (0,0)，八面体 x 加一保留缺省标记。
+                            occlusion.push_back({1.f - front, float(word >> 25u) / 127.f});
+                            inputs.texcoords.back().push_back(
+                                {word ? float((word & 511u) + 1u) : 0.f, float((word >> 9u) & 511u)});
+                        } else {
+                            occlusion.push_back({1.f - front, 1.f - back});
+                        }
                     }
                 }
             }
@@ -348,7 +432,35 @@ namespace qcodex::asset_readers::ff25::native {
         };
         const bool native_scale = packet.uses_half_layer_uv_scale();
         const bool packed = !native_scale && layer_head(90u);
-        const bool shifted = !native_scale && layer_head(86u);
+        // 请求 18 的 R86 模型层。按实际层首校验常量和纹理，208 字节布局在权重前多一个描述符。
+        const bool extended_model = layout.layer_stride == 208u && layout.first_layer_offset == 320u;
+        const bool model_coordinates = [&] {
+            if (!raw.preview_request || raw.preview_request->geometry != material_evidence::PreviewGeometry::model ||
+                !color || !layout.matches_header.value_or(false) || !layout.layer_count || layout.layer_count > 4 ||
+                !has("constant", 8, 40)) {
+                return false;
+            }
+            if (!extended_model &&
+                (layout.layer_stride != 204u ||
+                    (layout.first_layer_offset != 104u && layout.first_layer_offset != 120u &&
+                        layout.first_layer_offset != 220u))) {
+                return false;
+            }
+            for (unsigned i = 0; i < layout.layer_count; ++i) {
+                const auto base = layout.first_layer_offset + layout.layer_stride * i;
+                const auto row = 86u + 11u * i;
+                const auto slot = 71u + 16u * i;
+                if (!has("constant", row, base) || !has("constant", row + 1, base + 16) ||
+                    !has("constant", row + 4, base + 64) || !has("constant", row + 10, base + 144) ||
+                    !has("texture", slot, base + 160) || !has("texture", slot + 1, base + 164) ||
+                    !has("texture", slot + 4, base + 176) ||
+                    !has("texture", slot + 10, base + layout.layer_stride - 12)) {
+                    return false;
+                }
+            }
+            return true;
+        }();
+        const bool shifted = !native_scale && (layer_head(86u) || (extended_model && model_coordinates));
         const bool half_layer = native_scale || shifted;
         const auto words = [&](std::uint8_t resource, std::optional<std::uint32_t> layer, auto &output) {
             ByteSpan bytes;
@@ -366,6 +478,11 @@ namespace qcodex::asset_readers::ff25::native {
             }
             return true;
         };
+        const auto finite = [](const auto &values) {
+            return std::ranges::all_of(values, [](float value) {
+                return std::isfinite(value);
+            });
+        };
         const bool has_prefix = words(8u, {}, prefix);
         // 已解析的 R8.w 控制菲涅耳幂及查表通道。R8.z 同位是不同路径。
         input.short_fresnel = has_prefix && (prefix[3] & 0x2000u) != 0 &&
@@ -374,19 +491,55 @@ namespace qcodex::asset_readers::ff25::native {
         });
         const bool local_controls = has_prefix && words(85u, 0u, control) && words(89u, 0u, uv);
         const auto uv_selector = (prefix[0] >> 7u) & 7u;
+        // 模型请求 18 的 FLAGS 位 30 控制光泽重映射，坐标由位 21 选择。
+        const bool model_response = local_controls && model_coordinates;
+        // 短前缀的 VS 只提供主 UV，不能据控制位自动构造第二套输入。
+        const bool model_frame = model_response && layout.first_layer_offset != 104u;
         const bool static_uv = local_controls && (prefix[2] & 0x20000u) == 0u &&
-            ((control[1] & (packed ? 0x2000u : 0x1000u)) != 0u) && (control[0] & 0x40200000u) == 0u &&
-            (uv[1] >> 16u) == 0u && uv[2] == 0u && uv[3] == 0x3c003c00u;
+            ((control[1] & (packed ? 0x2000u : 0x1000u)) != 0u) &&
+            (control[0] & (model_response ? 0x200000u : 0x40200000u)) == 0u && (uv[1] >> 16u) == 0u && uv[2] == 0u &&
+            uv[3] == 0x3c003c00u;
         // 请求 0/5 的一类 VS 只写距离衰减。限制在已核验的 71 间隔请求组，
         // 另一个请求组有额外方向项，不能仅凭 TechSet bit1 识别。
-        const auto distance_only = [&] {
-            if (!local_controls || !raw.techset_snapshot || raw.techset_snapshot->header.bytes.size() < 10 ||
-                (raw.techset_snapshot->header.bytes[8] & 0x22u) != 0x22u || (prefix[0] & (3u << 21u))) {
+        const bool masked_depth = raw.techset_snapshot && raw.techset_snapshot->header.bytes.size() >= 10 &&
+            (raw.techset_snapshot->header.bytes[8] & 0x20u);
+        const auto coverage_group = [&] {
+            if (!local_controls || !masked_depth) {
                 return false;
             }
             const auto &masks = raw.techset_snapshot->masks;
             return masks.size() >= 3 && (masks[1] & (1ull << (89 - 64))) && (masks[2] & (1ull << (160 - 128)));
         }();
+        const auto base = layout.first_layer_offset;
+        const bool compact_prefix = !native_scale && !shifted && !packed && base >= 68 &&
+            has("constant", 83, base - 52) && has("constant", 77, base - 68);
+        // C85 请求 0/5 只取首层 +8/+12 压缩变换和 +172 遮罩。
+        // 204/208 在层尾才分歧。即使位 10 关闭，程序仍采样 R74，不能依赖附加层混合成功。
+        // 无 C77 的短前缀仍以 C83 结束。只对深度放宽，不据此开启额外主色层。
+        const bool compact_depth = !native_scale && !shifted && !packed && base >= 52 &&
+            has("constant", 83, base - 52) && has("constant", 8, 40);
+        const bool compact_coverage = compact_depth && coverage_group && input.paired_depth && raw.preview_request &&
+            raw.preview_request->geometry == material_evidence::PreviewGeometry::model &&
+            layout.matches_header.value_or(false) && layout.layer_count >= 1 && layout.layer_count <= 4 &&
+            (layout.layer_stride == 204u || layout.layer_stride == 208u) && has("constant", 85, base) &&
+            has("constant", 86, base + 16) && has("constant", 89, base + 64) && has("texture", 74, base + 172) &&
+            !(control[1] & 1u) && !(prefix[0] & (3u << 21u));
+        const bool world_layers = packet.uses_world_layers() && color && !input.blend;
+        // 世界请求 0/5 在 VS 读取首组 float2，PS 固定采样层内 +172。
+        // 两种签名分别传 COLOR.wxyz 或常量一，技术集和前缀不一致时不推断。
+        const bool world_color = has_prefix && (prefix[2] & (1u << 21u));
+        const bool world_coverage = world_layers && coverage_group && input.paired_depth && uv_selector == 3u &&
+            (layout.first_layer_offset == 100u || layout.first_layer_offset == 104u) &&
+            raw.techset_snapshot->header.bytes.size() > 16u &&
+            (raw.techset_snapshot->header.bytes[8] & 0x22u) == 0x20u &&
+            bool(raw.techset_snapshot->header.bytes[16] & 2u) == world_color && !(prefix[0] & (3u << 21u)) &&
+            !(control[1] & 1u);
+        // 请求 0 / 5 均在 VS 乘距离平滑衰减。缺少实例末距与场景行 381.y 时保留静态权重。
+        // 0x28 组还乘颜色高字节，0x2a 组直接输出衰减量，不得再次乘颜色。
+        const bool static_fade = coverage_group && (packet.uses_model_half_uv_scale() || shifted) &&
+            (prefix[0] & (3u << 21u)) == (1u << 22u);
+        const bool distance_only = coverage_group && (raw.techset_snapshot->header.bytes[8] & 2u) &&
+            (static_fade || !(prefix[0] & (3u << 21u)));
         if (input.blend) {
             // 请求 18 的单层透射先求顶点权重 × R74.r，未启用有色透射时两次应用覆盖。
             const auto weight = (control[0] >> 4u) & 7u;
@@ -408,14 +561,28 @@ namespace qcodex::asset_readers::ff25::native {
                                : "The native blend mode has no verified opacity response");
         }
         // 请求 0 使用首层 R74.r。选择器 4 重映射为 0，5 直接返回 1。
-        if (input.paired_depth && local_controls && (control[0] & 0x400u)) {
+        // 请求 0 有无采样由技术集决定。首层 bit10 不能把仅执行动态 discard 的程序改成镂空。
+        // C86 的请求 0 也直接比较 R74.r × 权重。即使不使用辅助纹理，位 10 仍可能关闭。
+        const bool half_coverage = coverage_group && half_layer && has("constant", 86, base) &&
+            has("texture", 74, base + 172) && raw.preview_request &&
+            raw.preview_request->geometry == material_evidence::PreviewGeometry::model &&
+            layout.matches_header.value_or(false) && (layout.layer_stride == 204u || layout.layer_stride == 208u);
+        if (input.paired_depth && local_controls && masked_depth &&
+            (world_coverage || compact_coverage || half_coverage || (control[0] & 0x400u))) {
             std::uint32_t index;
             const auto weight = (control[0] >> 4u) & 7u;
             if ((weight == 0u || weight == 4u || weight == 5u) && packet.scoped_texture(74u, 0u, index, issue)) {
                 input.coverage = index;
                 input.camera_coverage = true;
-                input.unit_coverage_weight = distance_only || weight == 5u || (prefix[0] & (1u << 27u)) != 0u;
-                input.coverage_response = packed ? 2u : (control[0] & 0x800000u) ? 1u : 3u;
+                input.unit_coverage_weight =
+                    weight == 5u || (world_coverage ? !world_color : distance_only || (prefix[0] & (1u << 27u)) != 0u);
+                const bool clamp_uv = coverage_group && (control[1] & (1u << 28u));
+                input.coverage_response = packed ? 2u : !(control[0] & 0x800000u) ? 3u : clamp_uv ? 4u : 1u;
+                if (static_fade && weight != 5u) {
+                    warning("native_coverage_distance_fade",
+                        "depth_coverage",
+                        "Static vertex coverage is available without the instance fade distance and view ramp");
+                }
                 if (!input.unit_coverage_weight) {
                     input.read_vertex_inputs = read_vertex_inputs<false>;
                 }
@@ -446,12 +613,10 @@ namespace qcodex::asset_readers::ff25::native {
                 row(75, 176) && row(76, 180) && row(78, 188) && row(81, 192) && row(82, 196);
         };
         const bool packed_layers = file_layers && packed && layer_layout(0, 90);
-        const bool compact_layers = file_layers && !native_scale && !shifted && !packed &&
-            layout.first_layer_offset >= 68 && has("constant", 83, layout.first_layer_offset - 52) &&
-            has("constant", 77, layout.first_layer_offset - 68) && layer_layout(0, 85);
+        const bool compact_layers = file_layers && compact_prefix && layer_layout(0, 85);
         const bool model_layers = (packet.uses_model_half_uv_scale() || shifted || compact_layers) &&
             (!raw.preview_request || raw.preview_request->geometry != material_evidence::PreviewGeometry::world);
-        input.folded_normal = local_controls && (model_layers || packed);
+        input.folded_normal = local_controls && (model_layers || packed || world_layers);
         // 请求 18，COD25 %6716–6734、COD26 %1538–1558。R8.y bit12 控制背面的切线和副切线。
         if (input.folded_normal && input.two_sided && !input.blend && layout.prefix_constants_offset == 40u) {
             using Backface = decltype(input.backface_normal);
@@ -459,29 +624,56 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto transform = [&](auto &surface, const auto &head, std::uint32_t layer) {
             std::array<std::uint32_t, 4> angle{};
-            const bool half_scale = packet.uses_model_half_uv_scale() || shifted;
-            if (half_scale && !words(95u, layer, angle)) {
+            if (half_layer && !words(95u, layer, angle)) {
                 return false;
             }
             const auto word = head[2];
             const std::array scale = half_layer ? std::array{half(word), half(word >> 16u)}
                                                 : std::array{half((word << 4u) & 32752u), half((word >> 7u) & 32752u)};
             const asset::Vec2 offset{half(head[3]), half(head[3] >> 16u)};
-            const auto rotation = half(half_scale ? angle[0] >> 16u : (word >> 22u) << 5u);
+            const auto rotation = half(half_layer ? angle[0] >> 16u : (word >> 22u) << 5u);
             if (!std::isfinite(scale[0]) || !std::isfinite(scale[1]) || scale[0] <= 0 || scale[1] <= 0 ||
                 !std::isfinite(offset[0]) || !std::isfinite(offset[1]) || !std::isfinite(rotation)) {
                 return false;
             }
-            surface.scale = scale;
+            surface.scale = (world_layers || model_response) && (head[1] & 0x100000u) ? asset::Vec2{1.f, 1.f} : scale;
             surface.offset = offset;
             surface.angle = rotation;
             return true;
         };
-        const bool primary_uv = static_uv && uv_selector == 1u && transform(input, control, 0);
+        const bool primary_uv = static_uv &&
+            (uv_selector == 1u || world_coverage || (model_response && uv_selector == 3u)) &&
+            transform(input, control, 0);
         if (!primary_uv) {
             warning("native_slot_uv_approximated",
                 "uv",
                 "The preview uses primary mesh UV without unsupported native UV controls");
+        }
+        if (input.camera_coverage && (control[1] & 1u) && coverage_group) {
+            std::array<std::uint32_t, 4> plane{}, rates{}, tile{};
+            iw_model::BasicMaterialInput::CoverageTransition transition;
+            const std::uint8_t first = shifted ? 76u : 75u;
+            if (half_coverage && words(first, {}, plane) && words(first + 1, {}, rates) && words(86u, 0u, tile) &&
+                packet.scoped_texture(82u, 0u, transition.image, issue)) {
+                transition.plane = std::bit_cast<std::array<float, 4>>(plane);
+                transition.curve = std::bit_cast<std::array<float, 4>>(rates);
+                transition.object_space = (prefix[2] & 32u) != 0;
+                if (!transition.object_space) {
+                    transition.curve = {half((tile[3] << 4u) & 32752u), half((tile[3] >> 7u) & 32752u), 0, 0};
+                }
+                transition.reverse = (control[1] & 32u) != 0;
+                transition.pulse = (control[1] & 2u) != 0;
+                transition.periodic = (control[1] & 6u) == 6u;
+                if (finite(transition.plane) && finite(transition.curve)) {
+                    input.coverage_transition = transition;
+                    warning("native_coverage_progress",
+                        "depth_coverage",
+                        "Static coverage without entity transition progress");
+                }
+            }
+            if (!input.coverage_transition) {
+                warning("native_sun_auxiliary_binding", "sun_depth", "Missing auxiliary coverage inputs");
+            }
         }
         // 请求 8 的透射 PS 以首层 +184 的 RGB 和 +32 的低三字节计算光学厚度。
         const material_evidence::Technique *transmission = nullptr;
@@ -536,38 +728,35 @@ namespace qcodex::asset_readers::ff25::native {
                 return {};
             }
             asset::SunDepth result{*depth.two_sided};
-            if (!(header[8] & 0x20u)) {
+            if (!masked_depth) {
                 return result;
             }
-            if (!local_controls || !(packed || model_layers)) {
+            if (!local_controls ||
+                !(packed || model_layers || ((compact_coverage || world_coverage) && input.camera_coverage))) {
                 warning("native_sun_layout", "sun_depth", "Unknown shadow layer layout");
                 return {};
             }
-            // 双采样 PS 在层首 +4 bit0 开启时将 R82 因子乘入，不能用 R74 单独替代。
-            if (control[1] & 1u) {
-                std::array<std::uint32_t, 4> parameters{};
-                std::uint32_t auxiliary;
-                if (words(75u, {}, parameters) && words(76u, {}, parameters) &&
-                    packet.scoped_texture(82u, 0u, auxiliary, issue)) {
-                    warning("native_sun_auxiliary", "sun_depth", "Auxiliary coverage needs entity or object inputs");
-                } else {
-                    warning("native_sun_auxiliary_binding", "sun_depth", "Missing auxiliary coverage inputs");
-                }
+            // 双采样的进度在实体记录 +224。前缀常量与层纹理按各自的声明寻址。
+            if ((control[1] & 1u) && !input.coverage_transition) {
                 return {};
             }
             // 请求 5 的单遮罩 PS 将同一插值量复制到四个分量。4 重映射到 0，5 绕过插值直接取一。
             const auto weight = (control[0] >> 4u) & 7u;
-            if (((header[8] & 2u) && !distance_only) || weight > 5u || (weight != 5u && (prefix[0] & (3u << 21u)))) {
+            if (((header[8] & 2u) && !distance_only) || weight > 5u ||
+                (weight != 5u && !static_fade && (prefix[0] & (3u << 21u)))) {
                 warning("native_sun_weight", "sun_depth", "Unverified directional or distance coverage weight");
                 return {};
             }
             std::uint32_t mask;
             std::array<std::uint32_t, 4> tile{};
-            // 请求 5 的半精度 VS 从几何流读取 UV，不使用相机选择器。
-            // 相机退回主坐标时，仅在投影变换也为单位值时复用同一组参数。
+            // 请求 5 直接读取几何主 UV。相机选择器未解时，只接受对应编码的单位变换。
             std::array<std::uint32_t, 4> angle{};
-            const bool identity_uv = model_layers && static_uv && uv_selector == 3u && control[2] == 0x3c003c00u &&
-                !control[3] && words(95u, 0u, angle) && !(angle[0] >> 16u);
+            // C85 的两个 11 位缩放字段都是 0x3c0，最高 10 位旋转为零。
+            constexpr auto packed_identity = 0x3c0u | (0x3c0u << 11u);
+            const bool identity_uv = static_uv && uv_selector == 3u && !control[3] &&
+                (compact_coverage
+                        ? control[2] == packed_identity
+                        : model_layers && control[2] == 0x3c003c00u && words(95u, 0u, angle) && !(angle[0] >> 16u));
             const bool clamp_uv = (control[1] & (1u << 28u)) != 0u;
             if (!(primary_uv || identity_uv) || !words(86u, 0u, tile) || (tile[0] >> 16u) != 0x101u ||
                 (packed && clamp_uv) || !packet.scoped_texture(74u, 0u, mask, issue)) {
@@ -580,7 +769,8 @@ namespace qcodex::asset_readers::ff25::native {
                 result.coverage =
                     clamp_uv ? asset::SunCoverage::clamped_dimension_gain : asset::SunCoverage::dimension_gain;
             }
-            result.vertex_weight = !distance_only && weight != 5u && !(prefix[0] & (1u << 27u));
+            result.vertex_weight = world_coverage ? !input.unit_coverage_weight
+                                                  : !distance_only && weight != 5u && !(prefix[0] & (1u << 27u));
             if (result.vertex_weight) {
                 input.read_vertex_inputs = read_vertex_inputs<false>;
             }
@@ -650,7 +840,18 @@ namespace qcodex::asset_readers::ff25::native {
             if (input.normal_expected && packet.scoped_texture(72u, 0u, image, issue)) {
                 input.normal = image;
             }
-            const bool local_tint = (control[0] & 0x80u) != 0u && (control[0] & 0x40200000u) == 0u;
+            if (model_response && (control[0] & 0x40000000u) && input.normal && words(89u, 0u, uv)) {
+                const asset::Vec3 curve{half(uv[0]), half(uv[0] >> 16u), half(uv[1])};
+                if (std::ranges::all_of(curve, [](float v) {
+                    return std::isfinite(v);
+                })) {
+                    input.gloss_curve = {curve[0], curve[1], curve[2], 1.f};
+                } else {
+                    warning("native_slot_gloss", "normal", "Non-finite gloss remapping coefficients");
+                }
+            }
+            const bool local_tint =
+                (control[0] & 0x80u) != 0u && (control[0] & (model_response ? 0x200000u : 0x40200000u)) == 0u;
             if (local_tint && words(88u, 0u, tint)) {
                 set_tint(input, control[0], tint);
                 input.tint_mask_expected = (control[0] & 0x1000u) != 0u;
@@ -662,18 +863,19 @@ namespace qcodex::asset_readers::ff25::native {
         // 层允许覆盖与 PS 可读取实体记录是两个独立条件。静态绘制也会携带 EXEC 高位。
         bool runtime_weight = false;
         bool frame_emission = false;
-        const auto buffers =
-            color && (model_layers || packed_layers) && layout.layer_count > 1 ? layer_buffers(*color) : std::nullopt;
+        const auto buffers = color && (model_layers || packed_layers || world_layers) && layout.layer_count > 1
+            ? layer_buffers(*color)
+            : std::nullopt;
         bool instances = false;
         for (std::uint32_t i = 1; i < layout.layer_count; ++i) {
             const bool packed_head = packed_layers && layer_layout(i, 90);
-            if (!local_controls || !(model_layers || packed_head) || (compact_layers && !layer_layout(i, 85)) ||
-                !words(85u, i, control)) {
+            if (!local_controls || !(model_layers || packed_head || world_layers) ||
+                (compact_layers && !layer_layout(i, 85)) || !words(85u, i, control)) {
                 warning("native_slot_layer_layout", "layer_composition", "Additional layer layout unavailable");
                 break;
             }
             const auto flags = control[0], exec = control[1];
-            if (!exec) {
+            if (world_layers ? !(flags | exec) : !exec) {
                 continue;
             }
             if (exec & (packed_head ? 0x8000u : 0x4000u)) {
@@ -702,10 +904,14 @@ namespace qcodex::asset_readers::ff25::native {
                 (layout.first_layer_offset == 120u || layout.first_layer_offset == 124u ||
                     layout.first_layer_offset == 216u);
             // C85 两种前缀的 EXEC[27:26] 不参与文件层混合。
-            const auto allowed_exec = (local_repeat || compact_layers) ? 0xdc00000u : 0x1c00000u;
-            const bool supported = packed_head
+            const bool model_detail = model_response && (flags & 0x800u) && !(exec & 64u);
+            const auto allowed_exec = ((local_repeat || compact_layers || model_response) ? 0xdc00000u : 0x1c00000u) |
+                (extended_model && model_response ? 0x80u : 0u) | (model_detail ? 0x8000u : 0u);
+            // 世界 PS 按层数遍历，低位控制与模型 EXEC 不通用。未核实的动态路径保留诊断。
+            const bool supported = world_layers ? !(exec & ~0x1d09040u) && !(flags & 0x50200200u)
+                : packed_head
                 ? (exec & ~0x07002b43u) == 0 && !(flags & 0x40000000u) && (!(exec & 2u) || (exec & 1u))
-                : (exec & ~allowed_exec) == 0x1000u && !(flags & 0x50000a00u);
+                : (exec & ~allowed_exec) == 0x1000u && !(flags & (model_detail ? 0x50000200u : 0x50000a00u));
             if (i > 3 || !supported || !words(86u, i, coefficients) || !words(89u, i, uv) || (uv[1] >> 16u) || uv[2] ||
                 uv[3] != 0x3c003c00u) {
                 warning("native_slot_layer_controls",
@@ -720,7 +926,8 @@ namespace qcodex::asset_readers::ff25::native {
             const auto lane = selector == 4u ? i : selector;
             const bool unit =
                 lane >= 4u || (lane == 0u && (prefix[0] & (1u << 27))) || (lane == 1u && (prefix[2] & (1u << 22)));
-            layer.channel = unit ? 4u : (lane + 3u) % 4u;
+            layer.surface_uv = world_layers ? i : 0u;
+            layer.channel = world_layers || unit ? 4u : (lane + 3u) % 4u;
             layer.binary_mask = (flags & 0x800000u) != 0;
             layer.color_mode = flags & 3u;
             layer.normal_mode = (flags >> 2u) & 3u;
@@ -737,6 +944,19 @@ namespace qcodex::asset_readers::ff25::native {
                 target = image;
                 return true;
             };
+            if ((world_layers || model_detail) && (flags & 0x800u)) {
+                // t42 层内 +176 的细节图。EXEC 位 15 选择直接乘，其他情况按 +28 重映射。
+                const auto curve = coefficients[3];
+                layer.detail_curve = {half((curve << 4u) & 32752u), half((curve >> 7u) & 32752u)};
+                if (!texture(75, layer.detail_mask) || (exec & 64u) || !std::isfinite(layer.detail_curve[0]) ||
+                    !std::isfinite(layer.detail_curve[1])) {
+                    warning("native_slot_layer_binding",
+                        "layer_composition",
+                        "Layer detail mask or coordinates unavailable");
+                    break;
+                }
+                layer.multiply_detail = (exec & 0x8000u) != 0u;
+            }
             if (packed_head) {
                 // C91.w 的两个 11 位半精度值同时控制渐变和细节遮罩。
                 const auto pair = [&](std::uint32_t word) {
@@ -777,11 +997,7 @@ namespace qcodex::asset_readers::ff25::native {
                     layer.view_response[1] = half(response[0] >> 16u);
                     layer.view_response[2] = half(response[1]);
                 }
-                const auto finite = [](const auto &values) {
-                    return std::ranges::all_of(values, [](float value) {
-                        return std::isfinite(value);
-                    });
-                };
+
                 if (!finite(layer.view_response) || !finite(layer.transition_curve) || !finite(layer.emission_gain) ||
                     !finite(layer.detail_transform) || !std::isfinite(layer.detail_angle) ||
                     !finite(layer.detail_curve)) {
@@ -810,7 +1026,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             layer.secondary_uv = (flags & 0x200000u) != 0;
-            if (layer.secondary_uv && nog && (layer.channels & 1u)) {
+            if (layer.secondary_uv && nog && (layer.channels & 1u) && !model_frame) {
                 warning("native_slot_secondary_frame", "normal", "Secondary tangent frame unavailable");
                 break;
             }
@@ -820,7 +1036,9 @@ namespace qcodex::asset_readers::ff25::native {
         const bool secondary = std::ranges::any_of(input.layers, [](const auto &layer) {
             return layer.secondary_uv;
         });
-        if (input.diffusion.thickness_gain > 0.f) {
+        if (world_layers && (!input.layers.empty() || (world_coverage && input.camera_coverage))) {
+            input.read_vertex_inputs = read_world_layers;
+        } else if (input.diffusion.thickness_gain > 0.f) {
             // R90 盆景 PS 仅读 SELFVIS1，R86 草叶 PS 可按朝向选择 SELFVIS2。
             if (packed) {
                 input.read_vertex_inputs = secondary ? read_vertex_inputs<true, SelfVisibility::front>
@@ -829,6 +1047,16 @@ namespace qcodex::asset_readers::ff25::native {
                 input.read_vertex_inputs = secondary ? read_vertex_inputs<true, SelfVisibility::sided>
                                                      : read_vertex_inputs<false, SelfVisibility::sided>;
             }
+        } else if (input.irradiance_interface && input.paired_depth && raw.preview_request &&
+            raw.preview_request->geometry == material_evidence::PreviewGeometry::model && color &&
+            color->shaders[1]->self_visibility_components &&
+            color->shaders[0]->self_visibility_components >= color->shaders[1]->self_visibility_components) {
+            input.self_visibility_components = color->shaders[1]->self_visibility_components;
+            warning("native_directional_visibility",
+                "indirect_lighting",
+                "Directional self visibility uses scalar screen visibility without directional screen moments");
+            input.read_vertex_inputs = secondary ? read_vertex_inputs<true, SelfVisibility::directional>
+                                                 : read_vertex_inputs<false, SelfVisibility::directional>;
         } else if (!input.layers.empty()) {
             input.read_vertex_inputs = secondary ? read_vertex_inputs<true> : read_vertex_inputs<false>;
         }
@@ -1109,6 +1337,7 @@ namespace qcodex::asset_readers::ff25::native {
             {},
             {},
             {},
+            0,
             binary(header)};
         return true;
     }
@@ -1241,6 +1470,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 descriptor->stream_state = result.state;
                 descriptor->lighting_signature = std::move(result.lighting_signature);
+                descriptor->self_visibility_components = result.self_visibility_components;
                 descriptor->dxbc_sha256 = result.sha256;
                 descriptor->dxbc_size = result.sha256 ? std::optional{descriptor->bytecode_size} : std::nullopt;
                 if (result.diagnostic) {
@@ -2029,6 +2259,9 @@ namespace qcodex::asset_readers::ff25::native {
             request(input->normal);
             request(input->tint_mask);
             request(input->coverage);
+            if (input->coverage_transition) {
+                request(input->coverage_transition->image);
+            }
             if (input->camera_coverage && input->coverage) {
                 masked_images.insert(*input->coverage);
                 masked_images.insert(input->color);
@@ -2095,7 +2328,9 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             if (auto basic = iw_model::basic_material_preview(input, result.materials[index], result.images)) {
-                if (ordinary_model_materials.contains(index)) {
+                // 世界层同样需要把逐顶点输入与已配对的深度请求交给绘制端。
+                if (ordinary_model_materials.contains(index) ||
+                    (reference_world_materials.contains(index) && input.read_vertex_inputs == read_world_layers)) {
                     vertex_requests.emplace(
                         index, VertexRequest{input.paired_depth, input.sun_depth, input.read_vertex_inputs});
                 }

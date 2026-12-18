@@ -760,7 +760,7 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.octahedra)) {
             return false;
         }
-        return a(failure, v.environment_brdf);
+        return a(failure, v.environment_brdf, v.specular_visibility);
     }
     QCP_FIELDS(asset::SceneGlobalWind,
         v.configuration,
@@ -866,7 +866,18 @@ namespace qcodex::preview::document_detail {
         v.near_offset,
         v.radiance_scale,
         v.camera_fade_start,
-        v.camera_fade_length)
+        v.camera_fade_length,
+        v.center,
+        v.half_extent,
+        v.state_index,
+        v.enabled,
+        v.radial_cone,
+        v.shadow_up,
+        v.shadow_near,
+        v.shadow_filter,
+        v.shadow_bias,
+        v.wide_filter,
+        v.volume_scattering)
     QCP_FIELDS(asset::SceneLocalLightCameraWindow,
         v.fade_in_start,
         v.fade_in_end,
@@ -1089,6 +1100,16 @@ namespace qcodex::preview::document_detail {
         }
         return a(failure, v.camera_phase);
     }
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneExposureCurve>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        return a(failure, v.configuration, v.scene_ev, v.target_ev, v.minimum_ev, v.maximum_ev);
+    }
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneMediumBox>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        return a(failure, v.center, v.half_extent, v.axes, v.extinction, v.fade_distance, v.anisotropy);
+    }
     /** @brief 地图分支在公共 v39 场景字段之后保存的环境输入。 */
     template<class A, class T>
     bool map_environment_fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -1104,7 +1125,7 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.environment_overrides)) {
             return false;
         }
-        if (!a(operation_failure, v.fallback_probes)) {
+        if (!a(operation_failure, v.fallback_probes, v.baked_light_scale, v.medium_boxes, v.exposure_curve)) {
             return false;
         }
         if (!a(operation_failure, v.atmospheric_fog_states)) {

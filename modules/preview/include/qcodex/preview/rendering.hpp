@@ -50,6 +50,14 @@ namespace qcodex::preview {
         std::vector<std::shared_ptr<const struct Snapshot>> scene_sources;
         bool verify_scene_sources(diagnostics::Failure &) const;
         GeometryStatistics statistics;
+        /** @brief 地图初次构图使用的显示空间局部范围，裁剪仍使用完整世界边界。 */
+        struct MapFocus {
+            std::array<float, 3> center{};
+            float radius = 0;
+        };
+        std::optional<MapFocus> map_focus;
+        /// @brief 必需材质输入因索引尚未就绪而无法解析的网格数。
+        std::size_t unindexed_meshes = 0;
     };
     /** @brief 将已冻结的来源装配到同一视图，保留主对象调色板和首个可见来源的显示基准。 */
     bool assemble_scene(const asset::Scene &,

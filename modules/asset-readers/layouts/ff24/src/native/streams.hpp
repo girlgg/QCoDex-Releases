@@ -74,6 +74,8 @@ namespace qcodex::asset_readers::ff24::native {
             std::shared_ptr<const io::ReadOnlyFile> index, data;
             std::shared_ptr<const Index> entries;
             std::uint32_t kind = 0;
+            /// @brief KAPI v23 索引头 +0x14，位置高字中用于选择 XSUB 的位数。
+            std::uint32_t shard_bits = 0;
         };
         static bool read_index(const io::ReadOnlyFile &,
             const std::filesystem::path &,

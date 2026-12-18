@@ -16,6 +16,12 @@ float ff_mask_gain(float2 uv, float factor) {
     return abs(denominator) < 1e-6 ? 1.0 : 1.0 + factor * q / denominator;
 }
 
+// 静态预览缺少原帧增益行。沿用相机的单位系数，越过极点导致非正时保留原遮罩。
+float ff_preview_mask_gain(float2 uv, float factor) {
+    float gain = ff_mask_gain(uv, factor);
+    return gain > 0.0 ? gain : 1.0;
+}
+
 float ff_mask_threshold(float2 p) {
     float2 noise = frac(float2(0.5545496940613, 0.30851700901985) * p) * p + p.yx;
     return clamp(frac(noise.x * noise.y), 1.0 / 255.0, 254.0 / 255.0);

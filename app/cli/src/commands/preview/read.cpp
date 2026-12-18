@@ -1051,6 +1051,19 @@ namespace qcodex::cli {
                     if (light.soft_distance) {
                         const auto &distance = *light.soft_distance;
                         row["soft_distance"] = Json{{"width", distance.width},
+                            {"center", Json::array_t{distance.center[0], distance.center[1], distance.center[2]}},
+                            {"half_extent",
+                                Json::array_t{
+                                    distance.half_extent[0], distance.half_extent[1], distance.half_extent[2]}},
+                            {"state_index", distance.state_index},
+                            {"enabled", distance.enabled},
+                            {"radial_cone", distance.radial_cone},
+                            {"shadow_near", distance.shadow_near},
+                            {"shadow_up",
+                                Json::array_t{distance.shadow_up[0], distance.shadow_up[1], distance.shadow_up[2]}},
+                            {"shadow_filter", distance.shadow_filter},
+                            {"shadow_bias", distance.shadow_bias},
+                            {"wide_filter", distance.wide_filter},
                             {"near_offset", distance.near_offset},
                             {"radiance_scale", distance.radiance_scale},
                             {"camera_fade_start", distance.camera_fade_start},

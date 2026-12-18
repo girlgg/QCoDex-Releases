@@ -216,6 +216,12 @@ namespace qcodex::pipeline {
         /// @brief 有效高度页表单边格数和去重后的物理层数。
         std::optional<std::uint32_t> terrain_page_side, terrain_page_layers;
         /// @brief 实际为放置对象编排的照明区域、采样点及两种接口的绘制数。
+        /// @brief 视图影响盒通过数及按距离紧凑排列的来源局部号，和投影资源编号分离。
+        std::uint32_t local_light_boxes = 0;
+        std::vector<std::uint32_t> local_light_ids;
+        /// @brief 本帧分配的局部投影按物理页记录来源号。零表示空页。
+        std::vector<std::uint32_t> local_shadow_ids;
+        std::uint32_t local_shadow_instances = 0;
         std::uint32_t probe_regions = 0, probe_queries = 0, probe_irradiance_draws = 0, probe_sh_draws = 0;
         std::uint32_t map_reflection_selected = 0, map_reflection_irradiance_limited_selected = 0;
         std::optional<std::uint32_t> map_sky_fallback_region;

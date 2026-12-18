@@ -145,7 +145,7 @@ namespace qcodex::asset_readers::ff25::native {
         std::set<std::uint32_t> reference_world_materials;
         /// @brief 此 reader 的显式武器参考策略；不由 model 槽存在或原生字段推断。
         std::optional<std::string> camo_reference_policy;
-        /// @brief 普通模型的顶点通道和深度配对分别由层需求和实际 pass 决定。
+        /// @brief 模型及世界表面的顶点通道和深度配对分别由层需求和实际 pass 决定。
         struct VertexRequest {
             bool paired_depth;
             std::optional<asset::SunDepth> sun_depth;

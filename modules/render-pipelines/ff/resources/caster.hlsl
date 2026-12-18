@@ -38,6 +38,9 @@ struct FFSunMask {
     float2 uv : TEXCOORD0;
     float weight : TEXCOORD1;
     float4 projected : TEXCOORD2;
+#ifdef QCODEX_TEXTURE_coverage_transition
+    float3 model_position : TEXCOORD3;
+#endif
 };
 
 FFSunMask ff_sun_mask_vertex(VertexInput input, bool weighted) {
@@ -50,6 +53,9 @@ FFSunMask ff_sun_mask_vertex(VertexInput input, bool weighted) {
     output.uv = slot_primary_uv(v.uv);
 #endif
     output.projected = output.position;
+#ifdef QCODEX_TEXTURE_coverage_transition
+    output.model_position = v.model_position;
+#endif
     output.weight = weighted ? v.color.a : 1.0;
     return output;
 }
@@ -87,17 +93,60 @@ void ff_sun_footprint(FFSunMask input) {
 }
 
 void ff_sun_dimension_gain(FFSunMask input) {
+#ifdef QCODEX_TEXTURE_coverage_transition
+    input.weight *= slot_coverage_factor(input.uv, input.model_position);
+#endif
     float red = sample_coverage(ff_shadow_uv(input.uv)).r;
     float threshold = ff_sun_cutoff;
     if (ff_sun.dither != 0u && input.projected.w > 0.0) {
         float2 p = (input.projected.xy / input.projected.w * float2(0.5, -0.5) + 0.5) * ff_sun.extent;
         threshold = ff_mask_threshold(p);
     }
-    ff_sun_test(float(red * ff_mask_gain(input.uv, ff_sun.mip_factor) > ff_sun_cutoff), input.weight, threshold);
+    ff_sun_test(float(red * ff_preview_mask_gain(input.uv, ff_sun.mip_factor) > ff_sun_cutoff), input.weight, threshold);
 }
 
 void ff_sun_clamped_dimension_gain(FFSunMask input) {
     input.uv = saturate(input.uv);
     ff_sun_dimension_gain(input);
 }
+#endif
+
+#ifdef FF_LOCAL_SHADOWS
+struct FFLocalCaster {
+    float4 position : SV_Position;
+    float3 projected : TEXCOORD0;
+    float2 uv : TEXCOORD1;
+    float weight : TEXCOORD2;
+};
+
+FFLocalCaster ff_local_vertex(VertexInput input) {
+    VertexOutput v = engine_vertex_values(input);
+    FFLocalProjection light = ff_projections[input.baked_sample];
+    float4 clip_position = mul(light.clip, float4(v.world_position, 1));
+    FFLocalCaster result;
+    result.projected = clip_position.xyw;
+    float2 center = (ff_tile(light.page) + 0.5) * 2.0 / ff_layout - 1.0;
+    result.position = clip_position;
+    result.position.xy = clip_position.xy / ff_layout + center * float2(1,-1) * clip_position.w;
+    result.uv = v.uv;
+    result.weight = 1.0;
+    return result;
+}
+
+FFLocalCaster ff_local_weighted(VertexInput input) {
+    FFLocalCaster result = ff_local_vertex(input);
+    result.weight = engine_vertex_values(input).color.a;
+    return result;
+}
+
+void ff_local_solid(FFLocalCaster input) {
+    if (any(abs(input.projected.xy) > input.projected.z)) discard;
+}
+#ifdef FF_SLOT_COVERAGE
+void ff_local_threshold(FFLocalCaster input) {
+    ff_local_solid(input);
+    float red = sample_coverage(slot_primary_uv(input.uv)).r;
+    ff_sun_test(float(red >= ff_sun_cutoff), input.weight, ff_sun_cutoff);
+}
+#endif
 #endif

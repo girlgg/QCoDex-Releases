@@ -284,14 +284,15 @@ namespace qcodex::asset_readers::ff24::native {
                                                              : 0u;
             // 云噪声的 BC7 三维 mip 与水面 hg_lut 的 BC4 驻留体均按完整 XY 块切片存储。
             const bool cloud_noise = image.dxgi_format == 98 && flags == 0x1001u;
-            const bool hg_volume = image.dxgi_format == 80 && image.width == 64 && image.height == 64 &&
-                image.depth == 16 && image.mip_count == 1;
+            // 1816 t31 的 gtso_lut 和 hg_lut 均为单级 BC4 体。
+            const bool bc4_table = image.dxgi_format == 80 && (image.width == 64 || image.width == 16) &&
+                image.height == image.width && image.depth == 16 && image.mip_count == 1;
             const bool sky_svd_coefficients =
                 image.dxgi_format == 96 && flags == 0x1003u && image.depth == 8 && image.mip_count == 1;
             // 压缩块图集与有符号系数体均按 Z 切片存储，块图集采用无符号 BC6H 和 16 层深度。
             const bool sky_compressed_block_atlas =
                 image.dxgi_format == 95 && flags == 0x1003u && image.depth == 16 && image.mip_count == 1;
-            const bool compressed = cloud_noise || hg_volume || sky_svd_coefficients || sky_compressed_block_atlas;
+            const bool compressed = cloud_noise || bc4_table || sky_svd_coefficients || sky_compressed_block_atlas;
             if ((flags & (0x10000000u | layout.dimension_mask | layout.streamed_mask)) != layout.volume_dimension ||
                 (!compressed && (!pixel_bytes || image.mip_count != 1)) || !image.depth || image.depth > 16384 ||
                 image.array_layers != 1 || !input.streams.empty()) {

@@ -178,7 +178,8 @@ float3 material_surface_lighting(float3 position, float3 view, MaterialSurfaceRe
         const MapSpotLightGpu light = map_spot_lights[i];
         float3 direction;
         float attenuation, projected_cosine;
-        scene_map_spot_light_sample(light, position, n, direction, attenuation, projected_cosine);
+        float shadow_weight;
+        scene_map_spot_light_sample(light, position, n, direction, attenuation, projected_cosine, shadow_weight);
         if (attenuation > 0.0) {
             float3 light_diffuse, non_diffuse;
             lit += material_surface_brdf(n, view, direction, a, projected_cosine, light_diffuse, non_diffuse) *

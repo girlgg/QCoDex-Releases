@@ -37,13 +37,10 @@ float4 fs_main(CompositeOutput input) : SV_Target0 {
 }
 
 // cs_universal_clut_generate: PQ branch for an authored 32^3 texture with original input/output code values.
-float3 apply_map_color_grade(float3 linear709) {
+float3 map_grade_rec2020(float3 linear709) {
     const float3x3 to_rec2020 = float3x3(0.62741202, 0.32929056, 0.04330172,
         0.06912047, 0.91947850, 0.01140215,
         0.01642301, 0.08804203, 0.89562450);
-    const float3x3 to_rec709 = float3x3(1.6605, -0.5877, -0.0728,
-        -0.1246, 1.1330, -0.0084,
-        -0.0182, -0.1006, 1.1187);
     const float3 linear2020 = saturate(mul(to_rec2020, linear709) / 1024.0);
     const float3 p = pow(linear2020, 0.1593017578125);
     const float3 pq = pow((18.8515625 * p + 0.8359375) / (18.6875 * p + 1.0), 78.84375);
@@ -51,7 +48,13 @@ float3 apply_map_color_grade(float3 linear709) {
     const float3 graded = map_color_grade.SampleLevel(hdr_sampler, uvw, 0).rgb;
     const float3 n = pow(saturate(graded), 0.012683313339948654);
     const float3 unencoded = pow(max(n - 0.8359375, 0.0) / (18.8515625 - 18.6875 * n), 6.277394771575928);
-    return max(mul(to_rec709, unencoded * 1024.0), 0.0);
+    return unencoded * 1024.0;
+}
+float3 apply_map_color_grade(float3 linear709) {
+    const float3x3 to_rec709 = float3x3(1.6605, -0.5877, -0.0728,
+        -0.1246, 1.1330, -0.0084,
+        -0.0182, -0.1006, 1.1187);
+    return max(mul(to_rec709, map_grade_rec2020(linear709)), 0.0);
 }
 float4 fs_map_color_grade(CompositeOutput input) : SV_Target0 {
     const float3 value = hdr_texture.Sample(hdr_sampler, input.uv).rgb * display_exposure();

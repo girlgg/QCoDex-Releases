@@ -17,6 +17,9 @@ namespace qcodex::preview {
             owner_executor = &executor;
         }
     }
+    bool ScenePreparation::idle() const {
+        return (!scope || scope->idle()) && (!validation_scope || validation_scope->idle());
+    }
     void ScenePreparation::cancel() {
         ++preparation_ticket;
         this->task.cancel();

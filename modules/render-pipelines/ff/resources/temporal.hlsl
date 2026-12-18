@@ -10,13 +10,21 @@ struct FFHistory {
 [numthreads(1,1,1)]
 void ff_adapt() {
     float2 value = meter.Load(int3(0,0,0));
-    float mean = value.x / max(value.y, 0.000061);
-    // logaccumfinish 在对数域内趋近目标。预览没有游戏的视觉状态时间曲线。
+    float target = value.x / max(value.y, 0.000061);
+#ifdef FF_EXPOSURE_CURVE
+    target = ff_log_gain(target);
+#endif
+    // logaccumfinish 在对数域内趋近目标。FF24 普通地图使用已核验的帧权重。
+#ifdef FF_MAP_SDR
+    const float adaptation = 0.8;
+#else
+    const float adaptation = 0.125;
+#endif
     if (history.valid.y != 0) {
         float2 prior = adapted[uint2(0,0)];
-        if (prior.y > 0.0) mean = lerp(prior.x, mean, 0.125);
+        if (prior.y > 0.0) target = lerp(prior.x, target, adaptation);
     }
-    adapted[uint2(0,0)] = value.y > 0.0 ? float2(mean, 1.0) : 0.0;
+    adapted[uint2(0,0)] = value.y > 0.0 ? float2(target, 1.0) : 0.0;
 }
 
 struct Camera {

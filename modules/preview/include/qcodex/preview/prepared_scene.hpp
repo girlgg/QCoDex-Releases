@@ -23,6 +23,8 @@ namespace qcodex::preview {
             std::uint32_t frame_slots = 1;
             std::shared_ptr<render::StagingBudget> staging;
             std::shared_ptr<const PreparedScene> previous;
+            /// @brief 可选的本次视图创建进度，不与前一请求复用。
+            std::shared_ptr<render::PassPlan::Progress> progress;
         };
         /** @brief 同步准备同一核心场景；成功后输出完整所有者，来源及发布代次仍由调用端核验。 */
         static bool open(

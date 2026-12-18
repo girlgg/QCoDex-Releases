@@ -6,6 +6,8 @@ struct MaterialSurfaceResponse {
     float4 receiver_source;
     // 接收面漫反射底色与金属度重新组合时保留原有介电反射率。
     float receiver_dielectric_f0;
+    // 掠射高光颜色，零值关闭。角度和逐灯能量由光照程序计算。
+    float3 sheen;
 };
 /** @brief 求同一标准 BRDF 的漫反射系数与独立镜面项，二者均包含投影余弦。 */
 float3 material_surface_brdf(float3 n, float3 v, float3 l, MaterialSurfaceResponse a, float projected_cosine,

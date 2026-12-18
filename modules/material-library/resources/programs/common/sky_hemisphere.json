@@ -1,0 +1,18 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.sky_hemisphere",
+    "version": 1,
+    "name": "Hemisphere radiance",
+    "description": "Direction-dependent radiance on a world sky mesh",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "source": "sky_hemisphere.hlsl",
+    "param": [
+      {"name": "radiance", "type": "f32", "default": 1}
+    ],
+    "texture": [
+      {"name": "atlas", "view": "native", "required": true, "default": [0, 0, 0, 1]}
+    ]
+  }
+}

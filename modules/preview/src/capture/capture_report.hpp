@@ -311,7 +311,15 @@ namespace qcodex::preview::capture_records {
     struct ProbeLighting {
         std::uint32_t regions = 0, queries = 0, irradiance_draws = 0, sh_draws = 0;
     };
+    /// @brief 逐帧影响盒命中及紧凑灯表中的源编号。
+    struct LocalLightSelection {
+        std::vector<std::uint32_t> shadow_ids;
+        std::uint32_t shadow_instances = 0;
+        std::uint32_t boxes = 0;
+        std::vector<std::uint32_t> ids;
+    };
     struct Report {
+        LocalLightSelection local_light_selection;
         ProbeLighting probe_lighting;
         std::string schema = "qcodex.preview-capture-result/1", display_name;
         std::string actual_pipeline, recorded_display, model_format, installation_candidate;
@@ -397,6 +405,8 @@ template<> struct glz::meta<qcodex::preview::capture_records::Report> : qcodex::
         &T::actual_pipeline,
         "recorded_display",
         &T::recorded_display,
+        "local_light_selection",
+        &T::local_light_selection,
         "probe_lighting",
         &T::probe_lighting,
         "camera_prepass_draws",

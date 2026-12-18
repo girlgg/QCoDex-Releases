@@ -403,6 +403,8 @@ namespace qcodex::render {
         PassResource octahedra;
         /// @brief 场景提供的原 GGX 表。材质与水面独立提供能量表的线性八面体路径留空。
         std::optional<PassResource> surface_ggx;
+        /// @brief 场景自身的镜面可见性体，按遮蔽、粗糙度和观察角采样。
+        std::optional<PassResource> specular_visibility;
     };
 
     /** @brief 原天空间接光的静态前向纹理与常量，坐标和距离使用来源单位。 */

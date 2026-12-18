@@ -1318,7 +1318,7 @@ namespace qcodex::asset_readers::ff25::native {
                         return false;
                     }
                     // 实例流的 +0x58 与几何流不共址。先消费几何，防止额外读取使借用的外流字节失效。
-                    if (purpose == ModelAssemblyPurpose::static_reference && (surface_flags & 0x20u)) {
+                    if (surface_flags & 0x20u) {
                         std::uint32_t offset;
                         if (!u32(surface,
                                 surface_profile->surface.at("self_visibility_offset"),

@@ -97,7 +97,7 @@ namespace qcodex::preview::capture_configuration {
         /// @brief FF 视图内主动请求投影的原生锥灯序号，从零开始。
         std::vector<std::uint32_t> spot_shadow_lights;
         /// @brief FF 相机预通道的屏幕空间间接光遮蔽。
-        bool screen_occlusion = false;
+        std::optional<bool> screen_occlusion;
         /// @brief 太阳投影级数，1 至 3 级。
         std::uint32_t sun_cascades = 1;
         /// @brief 在支持的管线中从相机深度补充太阳接触阴影。
@@ -684,7 +684,7 @@ namespace qcodex::preview {
         out.shadow_sample_phase = doc.shadow_sample_phase;
         out.shadow_dither = doc.shadow_dither;
         out.spot_shadow_lights = doc.spot_shadow_lights;
-        out.screen_occlusion = doc.screen_occlusion;
+        out.screen_occlusion = doc.screen_occlusion.value_or(out.pipeline_kind == pipeline::Kind::ff);
         out.sun_cascades = doc.sun_cascades;
         out.sun_contact_shadows = doc.sun_contact_shadows;
         out.map_water_moment_sun_shadow = doc.map_water_moment_sun_shadow;

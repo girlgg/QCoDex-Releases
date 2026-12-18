@@ -15,7 +15,6 @@
 #include <map>
 #include <numbers>
 #include <ranges>
-#include <set>
 #include <cstring>
 
 namespace qcodex::pipeline {
@@ -680,7 +679,7 @@ namespace qcodex::pipeline {
         }
 
         /** @brief 保持原 BC4 体的 Z 切片顺序，解码为设备可采样的线性 R8。 */
-        bool prepare_water_hg_phase(const asset::ImageData &image,
+        bool prepare_bc4_volume(const asset::ImageData &image,
             render::PreparedImageUpload &upload,
             diagnostics::Failure &failure,
             std::stop_token stop) {
@@ -707,7 +706,7 @@ namespace qcodex::pipeline {
                     return false;
                 }
                 if (plane.dxgi_format != 61) {
-                    failure = {"invalid_image", "Water HG surface was not decoded as linear R8"};
+                    failure = {"invalid_image", "BC4 volume slice was not decoded as linear R8"};
                     return false;
                 }
                 red.insert(red.end(), plane.bytes.begin(), plane.bytes.end());
@@ -1446,7 +1445,7 @@ namespace qcodex::pipeline {
             }
             std::ranges::sort(ordered, {}, &asset::SceneReflectionProbe::candidate);
             auto result = std::make_shared<render::MapReflectionLighting>(
-                render::MapReflectionLighting{{}, {"", render::PassImage{}, true}, {}});
+                render::MapReflectionLighting{{}, {"", render::PassImage{}, true}, {}, {}});
             std::vector<const asset::ImageData *> layers;
             std::map<std::uint32_t, std::uint32_t> layer_indices;
             for (const auto *probe : ordered) {
@@ -1518,6 +1517,13 @@ namespace qcodex::pipeline {
             }
             for (auto &row : result->probes) {
                 row.indices[2] = tiles_per_axis;
+            }
+            if (source.specular_visibility) {
+                render::PreparedImageUpload volume;
+                if (!prepare_bc4_volume(source.specular_visibility->image, volume, failure, cancel)) {
+                    return false;
+                }
+                result->specular_visibility = render::PassResource{"", std::move(volume.image), true};
             }
             if (source.environment_brdf) {
                 const auto &ggx = source.environment_brdf->image;
@@ -2021,7 +2027,7 @@ namespace qcodex::pipeline {
                 }
                 if (source.optics->hg_phase) {
                     render::PreparedImageUpload upload;
-                    if (!prepare_water_hg_phase(source.optics->hg_phase->image, upload, failure, cancel)) {
+                    if (!prepare_bc4_volume(source.optics->hg_phase->image, upload, failure, cancel)) {
                         return false;
                     }
                     water.transmission->hg_phase =
@@ -2431,6 +2437,11 @@ namespace qcodex::pipeline {
                 std::uint32_t atlas = 0;
             };
             std::vector<LightmapReceiver> lightmap_receivers;
+            if (scene) {
+                result.baked_light_scale = scene->baked_light_scale;
+                result.medium_boxes = scene->medium_boxes;
+                result.exposure_curve = scene->exposure_curve;
+            }
             if (scene && scene->fallback_probes && !scene->fallback_probes->states.empty()) {
                 const auto &probes = *scene->fallback_probes;
                 for (std::size_t state = 0; state < result.light_state_exponents.size(); ++state) {
@@ -3190,7 +3201,6 @@ namespace qcodex::pipeline {
                 }
                 const auto &faces = refine ? source.subdivision->triangles : source.triangles;
                 const auto first_vertex = refine ? static_cast<std::uint32_t>(source.positions.size()) : 0u;
-                std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
                 mesh.indices.reserve(faces.size() * 3);
                 for (std::size_t i = 0; i < faces.size(); ++i) {
                     if ((i & 1023) == 0) {
@@ -3206,21 +3216,6 @@ namespace qcodex::pipeline {
                     for (auto v : face) {
                         mesh.indices.push_back(v);
                     }
-                    for (std::size_t j = 0; j < 3; ++j) {
-                        const auto a = face[j];
-                        const auto b = face[(j + 1) % 3];
-                        edges.emplace((std::min)(a, b), (std::max)(a, b));
-                    }
-                }
-                if (edges.size() > UINT32_MAX / 2) {
-                    operation_failure = diagnostics::Failure{"resource_limit",
-                        qcodex::localization::message("message.scene-geometry.geometry_wire_index_range_overflow")};
-                    return false;
-                }
-                mesh.wire_indices.reserve(edges.size() * 2);
-                for (const auto &[a, b] : edges) {
-                    mesh.wire_indices.push_back(a);
-                    mesh.wire_indices.push_back(b);
                 }
                 result.meshes.push_back(std::move(mesh));
                 instance_values.push_back(std::move(instances));
@@ -3328,6 +3323,25 @@ namespace qcodex::pipeline {
                         spot.cone_axis_offset * scale};
                     if (spot.soft_distance) {
                         const auto &distance = *spot.soft_distance;
+                        light.inverse_fade_fraction = distance.enabled ? 1.0f / spot.fade_fraction : 0.0f;
+                        light.radial_cone = distance.radial_cone ? 1.0f : 0.0f;
+                        SceneGeometry::LightRegion region;
+                        region.record_id = spot.record_id;
+                        region.enabled = distance.enabled;
+                        region.shadow_up = linear(distance.shadow_up);
+                        region.shadow_near = distance.shadow_near * scale;
+                        region.shadow_filter = distance.shadow_filter;
+                        region.shadow_bias = distance.shadow_bias;
+                        region.wide_filter = distance.wide_filter;
+                        region.volume_scattering = distance.volume_scattering;
+                        region.center = render::transform_point(model, distance.center);
+                        for (unsigned axis = 0; axis < 3; ++axis) {
+                            for (unsigned column = 0; column < 3; ++column) {
+                                region.half_extent[axis] +=
+                                    std::abs(model[4 * column + axis]) * distance.half_extent[column];
+                            }
+                        }
+                        result.light_regions.push_back(region);
                         const float start = distance.camera_fade_start;
                         const float end = start + distance.camera_fade_length;
                         const float minimum = std::min(start, end);

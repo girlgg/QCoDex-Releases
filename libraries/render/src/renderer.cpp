@@ -301,7 +301,15 @@ namespace qcodex::render {
         view.order.resize(plan.passes.passes.size());
         std::iota(view.order.begin(), view.order.end(), 0u);
         const auto started = std::chrono::steady_clock::now();
+        if (plan.passes.progress) {
+            const auto passes = plan.passes.passes.size();
+            plan.passes.progress->total = passes + (passes + plan.passes.resources.size()) * frame_slots;
+        }
         for (const auto &pass : plan.passes.passes) {
+            if (cancel.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
             if (const auto *graphics = std::get_if<PassGraphics>(&pass.value)) {
                 if (qcodex::shader::SharedArtifact validated_value; !prepare_pass_shader(plan.passes,
                         graphics->source,
@@ -333,6 +341,9 @@ namespace qcodex::render {
                         cancel)) {
                     return false;
                 }
+            }
+            if (plan.passes.progress) {
+                plan.passes.progress->completed.fetch_add(1, std::memory_order_relaxed);
             }
         }
         result->statistics.shaders_ms =

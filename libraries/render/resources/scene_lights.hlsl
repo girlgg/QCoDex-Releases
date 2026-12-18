@@ -63,7 +63,8 @@ static const uint map_reflection_linear_sampling = 0x80000000u;
 
 /** @brief 将源坐标反射射线投到原六个盒平面，并修正采样方向及平滑度。 */
 void scene_reflection_parallax(MapReflectionProbeGpu probe, float3 position, float3 direction, float smoothness,
-    out float3 sample_direction, out float mip_smoothness) {
+    out float3 sample_direction, out float mip_smoothness, out float travel) {
+    travel = 131072.0;
     sample_direction = direction;
     mip_smoothness = smoothness;
     if (probe.origin_parallax.w == 0.0) {
@@ -78,6 +79,7 @@ void scene_reflection_parallax(MapReflectionProbeGpu probe, float3 position, flo
             cut = min(cut, abs(dot(position, plane.xyz) - plane.w) / projection);
         }
     }
+    travel = cut;
     const float3 offset = position + cut * direction - probe.origin_parallax.xyz;
     const float squared = dot(offset, offset);
     if (squared > 0.0) {
@@ -105,10 +107,10 @@ float scene_reflection_box_weight(MapReflectionProbeGpu probe, float3 position, 
 
 /** @brief 读取完整六级线性八面体图，保留 FF24 原 256 像素模式的分数 LOD 和边缘缩进。 */
 float3 scene_reflection_linear_radiance(
-    MapReflectionProbeGpu probe, float3 position, float3 direction, float smoothness) {
+    MapReflectionProbeGpu probe, float3 position, float3 direction, float smoothness, out float travel) {
     float3 sample_direction;
     float mip_smoothness;
-    scene_reflection_parallax(probe, position, direction, smoothness, sample_direction, mip_smoothness);
+    scene_reflection_parallax(probe, position, direction, smoothness, sample_direction, mip_smoothness, travel);
     const float2 unfolded = sample_direction.xy / dot(abs(sample_direction), 1.0);
     const float2 folded = (1.0 - abs(unfolded.yx)) *
         float2(unfolded.x < 0.0 ? -1.0 : 1.0, unfolded.y < 0.0 ? -1.0 : 1.0);
@@ -129,7 +131,10 @@ float3 scene_reflection_linear_radiance(
 
 #ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
 /** @brief 原普通不透明受体的探针辐射。由所属材质使用原逐视角能量查找表。 */
-float3 scene_opaque_probe_radiance(float3 world, float3 reflected, float smoothness, float4 vertex_irradiance) {
+float3 scene_opaque_probe_radiance(float3 world, float3 reflected, float smoothness,
+    float4 receiver_irradiance, out float remaining, out float travel) {
+    travel = 0;
+    remaining = 1.0;
     const uint header = map_reflection_probes[0].indices.w;
     if ((header & map_reflection_linear_sampling) == 0u) {
         return 0.0;
@@ -137,13 +142,12 @@ float3 scene_opaque_probe_radiance(float3 world, float3 reflected, float smoothn
     const uint count = header & ~map_reflection_linear_sampling;
     const float3 position = engine_source_position(world);
     const float3 direction = normalize(engine_source_position(engine_column4(frame.model, 3).xyz + reflected));
-    const float irradiance_limit = dot(vertex_irradiance.rgb, float3(0.2126, 0.7152, 0.0722));
+    const float irradiance_limit = dot(receiver_irradiance.rgb, float3(0.2126, 0.7152, 0.0722));
     float3 radiance = 0.0;
-    float remaining = 1.0;
     for (uint i = 0u; i < count && remaining > 0.0; ++i) {
         const MapReflectionProbeGpu probe = map_reflection_probes[i];
         const bool limited = probe.inverse_fade_negative.w != 0.0;
-        if (limited && vertex_irradiance.w == 0.0) {
+        if (limited && receiver_irradiance.w == 0.0) {
             continue;
         }
         // %5892 普通受体为 0。原水下接收分支另有水面高度和折射方向。
@@ -152,7 +156,9 @@ float3 scene_opaque_probe_radiance(float3 world, float3 reflected, float smoothn
             continue;
         }
         const float gain = limited ? min(probe.center_radiance.w, irradiance_limit) : probe.center_radiance.w;
-        radiance += scene_reflection_linear_radiance(probe, position, direction, smoothness) * (weight * gain);
+        float distance;
+        radiance += scene_reflection_linear_radiance(probe, position, direction, smoothness, distance) * (weight * gain);
+        travel += distance * weight;
         remaining -= weight;
     }
     return radiance;
@@ -241,7 +247,8 @@ float3 scene_map_reflection(float3 world, float3 normal, float3 geometric_normal
         }
         float3 sample_direction;
         float mip_roughness;
-        scene_reflection_parallax(probe, source_position, direction, roughness, sample_direction, mip_roughness);
+        float travel;
+        scene_reflection_parallax(probe, source_position, direction, roughness, sample_direction, mip_roughness, travel);
         if (probe.orientation.w < 1.0) {
             const float3 cross_term = 2.0 * cross(probe.orientation.xyz, sample_direction);
             sample_direction += probe.orientation.w * cross_term + cross(probe.orientation.xyz, cross_term);
@@ -276,42 +283,61 @@ uint scene_map_spot_light_count() {
 }
 
 // 带有限宽度的原始中心距离响应。解析覆盖使用来源半径、线段和锥角。
-void scene_map_soft_light_sample(MapSpotLightGpu light, float3 position,
-    out float3 incoming, out float attenuation) {
-    incoming = 0.0;
-    attenuation = 0.0;
+float scene_map_soft_window(MapSpotLightGpu light, float3 position,
+    out float shadow_weight) {
+    shadow_weight = 1.0;
     const float3 delta = light.position_inverse_radius.xyz - position;
     const float distance_squared = dot(delta, delta);
     if (distance_squared == 0.0) {
-        return;
+        return 0.0;
     }
     const float3 segment = light.segment_cone_bias.xyz;
     const float segment_squared = dot(segment, segment);
     const float along_segment = segment_squared > 0.0
         ? clamp(dot(-delta, segment) / segment_squared, -1.0, 1.0) : 0.0;
     const float3 nearest = delta + along_segment * segment;
-    if (length(nearest) * light.position_inverse_radius.w >= 1.0) {
-        return;
+    const float radial = saturate((1.0 - length(nearest) * light.position_inverse_radius.w) * light.point_parameters.z);
+    if (radial <= 0.0) {
+        return 0.0;
     }
     float cone = 1.0;
     if (light.direction_cone_scale.w > 0.0) {
         const float3 axis = light.direction_cone_scale.xyz;
-        const float3 cone_delta = nearest + axis * light.radiance_cone_offset.w;
+        const bool radial_cone = light.point_parameters.w != 0.0;
+        if (radial_cone && dot(axis, nearest) <= 0.0) {
+            return 0.0;
+        }
+        const float3 cone_delta = radial_cone ? nearest + axis * light.radiance_cone_offset.w : nearest;
         const float cone_length_squared = dot(cone_delta, cone_delta);
         if (cone_length_squared == 0.0) {
-            return;
+            return 0.0;
         }
         const float cosine = dot(axis, cone_delta) * rsqrt(cone_length_squared);
         const float weight = saturate(cosine * light.direction_cone_scale.w + light.segment_cone_bias.w);
-        cone = weight * weight * (3.0 - 2.0 * weight);
+        cone = radial_cone ? weight : 1.0;
+        shadow_weight = radial_cone ? 1.0 : weight;
     }
+    const float window = radial * cone;
+    return window * window * (3.0 - 2.0 * window);
+}
+
+// 可见页已经包含径向和锥窗口，相机淡出与发光体宽度只在着色时计算。
+float scene_map_camera_fade(MapSpotLightGpu light) {
     const float signed_camera_distance =
         length(light.position_inverse_radius.xyz - frame.camera_exposure.xyz) * sign(light.falloff.w);
     const float fade = saturate((signed_camera_distance - light.falloff.x) * abs(light.falloff.w));
+    return 1.0 - fade * fade * (3.0 - 2.0 * fade);
+}
+
+float scene_map_soft_radiance(MapSpotLightGpu light, float3 position, out float3 incoming) {
+    const float3 delta = light.position_inverse_radius.xyz - position;
+    const float distance_squared = dot(delta, delta);
+    incoming = 0.0;
+    if (distance_squared == 0.0) return 0.0;
     const float luminous_distance = sqrt(distance_squared);
     const float ratio = light.falloff.y / (luminous_distance + light.falloff.z);
     incoming = delta / luminous_distance;
-    attenuation = saturate(ratio * ratio) * cone * (1.0 - fade * fade * (3.0 - 2.0 * fade));
+    return saturate(ratio * ratio) * scene_map_camera_fade(light);
 }
 
 /** @brief 按原相机距离端点做三次平滑插值，零跨度取阶跃。 */
@@ -322,7 +348,8 @@ float scene_map_camera_window_ramp(float distance, float start, float end) {
 }
 
 void scene_map_spot_light_sample(MapSpotLightGpu light, float3 position, float3 normal,
-    out float3 incoming, out float attenuation, out float projected_cosine) {
+    out float3 incoming, out float attenuation, out float projected_cosine, out float shadow_weight) {
+    shadow_weight = 1.0;
     incoming = 0.0;
     attenuation = 0.0;
     projected_cosine = -1.0;
@@ -365,7 +392,9 @@ void scene_map_spot_light_sample(MapSpotLightGpu light, float3 position, float3 
         }
     }
     if (light.falloff.y > 0.0) {
-        scene_map_soft_light_sample(light, position, incoming, attenuation);
+        float window = scene_map_soft_window(light, position, shadow_weight);
+        if (window <= 0.0) return;
+        attenuation = window * scene_map_soft_radiance(light, position, incoming);
         attenuation *= camera_weight;
         return;
     }
@@ -558,11 +587,13 @@ float3 scene_baked_irradiance(uint index, float3 position, float3 normal) {
 }
 
 /** @brief 求同一原始表面三图的方向性照度分量，并转换为场景线性单位。 */
-float3 scene_surface_lightmap_irradiance(uint index, float2 uv, float3 n, float3 geometric_normal,
-    float4 tangent) {
-    if (index != 0x80000000u || (uint(frame.map_environment.w) & 2u) == 0u) {
-        return 0.0;
-    }
+// 三图共用一次取样，材质决定是否同时求反射方向的响应。
+struct SceneLightmap {
+    float3 lighting, direction;
+    float weight, axial;
+};
+
+SceneLightmap scene_read_lightmap(float2 uv, float3 geometric_normal, float4 tangent) {
     const float weight = map_lightmap_weight.SampleLevel(map_baked_sampler, uv, 0.0);
     const float3 lighting = map_lightmap_lighting.SampleLevel(map_baked_sampler, uv, 0.0);
     const float2 encoded = map_lightmap_direction.SampleLevel(map_baked_sampler, uv, 0.0) * 2.0 - 1.0;
@@ -573,10 +604,20 @@ float3 scene_surface_lightmap_irradiance(uint index, float2 uv, float3 n, float3
     const float3 b = cross(geometric_normal, t) * tangent.w;
     const float3 direction = normalize(t * local_direction.x + b * local_direction.y +
         geometric_normal * local_direction.z);
+    SceneLightmap value = {lighting * frame.map_environment_gain.y, direction, weight, local_direction.z};
+    return value;
+}
+
+float3 scene_surface_lightmap_irradiance(uint index, float2 uv, float3 n, float3 geometric_normal,
+    float4 tangent) {
+    if (index != 0x80000000u || (uint(frame.map_environment.w) & 2u) == 0u) {
+        return 0.0;
+    }
+    const SceneLightmap value = scene_read_lightmap(uv, geometric_normal, tangent);
     const float normal_response = 0.5 + 0.5 * dot(n, geometric_normal);
-    const float directional_response = saturate(dot(n, direction)) * (1.0 - weight) / local_direction.z;
+    const float directional_response = saturate(dot(n, value.direction)) * (1.0 - value.weight) / value.axial;
     // MP %10538–10545 / SP %10271–10278。在场景线性域使用 .w 的二进制尺度，曝光在合成时处理。
-    return lighting * (normal_response * weight + directional_response) * frame.map_environment_gain.y;
+    return value.lighting * (normal_response * value.weight + directional_response);
 }
 
 #if defined(QCODEX_MAP_SURFACE_LIGHTMAP) || defined(QCODEX_MAP_BAKED_VOLUME_SKY) || \
