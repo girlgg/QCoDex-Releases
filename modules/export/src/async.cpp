@@ -143,34 +143,39 @@ namespace qcodex::exporting {
         auto operation = promise.task();
         tasks.manage(operation.view());
         promise.waiting(jobs::WaitReason::dependency);
-        export_progress(promise.context(), invocation.progress)({"options", {}, 0, inspection.groups.size(), "groups"});
+        export_progress(promise.context(), invocation.progress)(
+            {"options", {}, 0, inspection.groups.size() * request.targets.size(), "groups"});
         struct Choice {
+            std::size_t target;
             std::string binding, exporter;
         };
         std::vector<Choice> choices;
         std::vector<jobs::Task<exporting::Options>> pending;
-        for (const auto &group : inspection.groups) {
-            const auto found =
-                std::ranges::find(request.selections, group.binding.id, &exporting::Selection::binding_id);
-            const auto id = found == request.selections.end() ? group.binding.default_exporter : found->exporter_id;
-            std::unique_ptr<qcodex::exporting::Exporter> instance_value;
-            if (diagnostics::Failure instance_failure; !service.create(id, instance_value, instance_failure)) {
-                promise.resolve(instance_failure);
-                return operation;
-            }
-            exporting::Options selected_options;
-            diagnostics::Failure options_failure;
-            if (found == request.selections.end()) {
-                if (!service.default_settings(id, selected_options, options_failure)) {
-                    promise.resolve(options_failure);
+        for (std::size_t index = 0; index < request.targets.size(); ++index) {
+            auto &selections = request.targets[index].selections;
+            for (const auto &group : inspection.groups) {
+                const auto found = std::ranges::find(selections, group.binding.id, &exporting::Selection::binding_id);
+                const auto id = found == selections.end() ? group.binding.default_exporter : found->exporter_id;
+                std::unique_ptr<qcodex::exporting::Exporter> instance_value;
+                if (diagnostics::Failure instance_failure; !service.create(id, instance_value, instance_failure)) {
+                    promise.resolve(instance_failure);
                     return operation;
                 }
-            } else {
-                selected_options = found->configuration;
+                exporting::Options selected_options;
+                diagnostics::Failure options_failure;
+                if (found == selections.end()) {
+                    if (!service.default_settings(id, selected_options, options_failure)) {
+                        promise.resolve(options_failure);
+                        return operation;
+                    }
+                } else {
+                    selected_options = found->configuration;
+                }
+                choices.push_back({index, group.binding.id, id});
+                pending.push_back(
+                    configure_export(std::move(instance_value), group.sample, std::move(selected_options), invocation));
             }
-            choices.push_back({group.binding.id, id});
-            pending.push_back(
-                configure_export(std::move(instance_value), group.sample, std::move(selected_options), invocation));
+            selections.clear();
         }
         auto configured = jobs::all(std::move(pending));
         promise.on_cancel([promise, configured] {
@@ -197,9 +202,9 @@ namespace qcodex::exporting {
                 promise.resolve(options.error());
                 return;
             }
-            request.selections.clear();
             for (std::size_t i = 0; i < choices.size(); ++i) {
-                request.selections.push_back({choices[i].binding, choices[i].exporter, std::move(options.value()[i])});
+                request.targets[choices[i].target].selections.push_back(
+                    {choices[i].binding, choices[i].exporter, std::move(options.value()[i])});
             }
             launch_export(executor, service, std::move(request), promise, std::move(progress));
         });

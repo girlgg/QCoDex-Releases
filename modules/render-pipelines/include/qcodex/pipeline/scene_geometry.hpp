@@ -85,7 +85,13 @@ namespace qcodex::pipeline {
         /// @brief 请求内稳定的场景实例身份，0 表示未显式装配。
         std::uint64_t object_id = 0;
         bool object_highlighted = false;
+        /// @brief 由放置对象指定的主视图前景身份，不能根据材质或与相机的距离推断。
+        bool object_foreground = false;
+        /// @brief 本次放置的时域分类，不能随共享材质在实例之间复用。
+        std::uint32_t object_temporal_class = 0;
         bool placed_model = false;
+        /// @brief 非零时复用模型顶点和子面材质，由管线写入本帧有效实例前缀。
+        std::uint32_t dynamic_capacity = 0;
         std::shared_ptr<const materials::Instance> material;
         /// @brief 借用已验证的曲面帧输入及其来源所有者，空值沿用逐顶点蒙皮。
         std::shared_ptr<const asset::SkinWeights> frame_deformation;
@@ -95,6 +101,8 @@ namespace qcodex::pipeline {
         std::optional<std::uint32_t> visibility_bone;
         /// @brief 真实来源与原始材质槽，仅用于定位；组装重编号保留该来源。
         std::optional<asset::AssetRef> source;
+        /// @brief 来自 MeshData 的来源表面序号，保留场景合并前的局部编号。
+        std::uint32_t surface_index = 0;
         std::uint32_t material_slot = 0;
         std::string material_key;
         /// @brief 保留原生准备诊断及算法支持；执行占位不得提升这些结论。
@@ -118,6 +126,10 @@ namespace qcodex::pipeline {
         std::vector<asset::Vec2> lightmap_coordinates;
         /// @brief 已准备的本 mesh 不可变原始 shader 源字节；实际 pass 单独绑定，不跨文档共享可变状态。
         std::vector<std::uint8_t> source_buffer;
+        /// @brief 原始软件顶点流到组合参考空间的变换。通用顶点已在组合时应用，独立读取原始流的管线在放置前应用。
+        render::Matrix source_to_reference = render::identity_matrix;
+        /// @brief 刚性组件的控制根，索引当前帧关节矩阵。没有根时仅应用参考变换。
+        std::optional<std::uint32_t> source_control_root;
     };
     /** @brief 当前活动天气行的区域原始帧输入，尚未乘表面的空间权重。 */
     struct SceneRegionalRainSample {
@@ -170,12 +182,44 @@ namespace qcodex::pipeline {
         std::uint64_t mask;
         std::shared_ptr<const render::MapSkyIrradiance> resources;
     };
+    /// @brief 管线私有的场景播放数据。仅在同一来源换档、发布新场景前接续时间线。
+    struct SceneEffects {
+        /// @brief 独立特效在来源空间的固定估算取景范围。地图放置不覆盖场景取景。
+        std::optional<std::array<render::Point3, 2>> preview_bounds;
+        /// @brief 根组件的原始序号，供视图隔离显示。
+        std::vector<std::uint32_t> preview_components;
+        virtual ~SceneEffects() = default;
+        virtual void inherit_playback(const SceneEffects &previous) = 0;
+    };
+
     /**
      * @brief 场景几何、骨架显示与参考关节的共享准备结果。
      */
     struct SceneGeometry {
         /// @brief 初次准备前选定，编辑和视图重建沿用同一实现。
         std::shared_ptr<const class Pipeline> pipeline;
+        /// @brief 由材质预览构造的基本体，没有资产网格的独立区段。
+        bool material_primitive = false;
+        /// @brief 仅保留所选材质的绘制时，排除独立场景效果对最终视图的写入。
+        bool material_isolated = false;
+        /// @brief 场景级着色输入，与原始外观共享所有权。组合视图使用主场景的环境。
+        std::shared_ptr<const asset::ProviderPayload> shading_environment;
+        /// @brief 独立模型绑定的效果参数，按来源借用，时钟和粒子状态由所属管线的视图维护。
+        std::shared_ptr<const asset::ProviderPayload> model_effect;
+        /// @brief 地图默认启动的效果实例，由所属管线解释各自的变换、参数和时钟。
+        std::shared_ptr<const asset::ProviderPayload> world_effect;
+        /// @brief 地图效果引用的体积贴花几何、材质和时钟关联，布局由提供方解释。
+        std::shared_ptr<const asset::ProviderPayload> world_volumes;
+        /// @brief 提供方计算的来源空间初始效果范围，用于默认取景与阴影视图，不改变网格或导出。
+        std::optional<render::SpatialBounds> effect_bounds;
+        /// @brief 主场景冻结的调色数据，由所属管线核对格式并生成显示查找表。
+        std::shared_ptr<const asset::ProviderPayload> color_correction;
+        /// @brief 主场景冻结的辉光参数，具体采样曲线由所属管线解释。
+        std::shared_ptr<const asset::ProviderPayload> bloom;
+        /// @brief 水面共用的静态顶点与拼接索引，借用原场景文档。
+        std::shared_ptr<const asset::ProviderPayload> ocean_patch;
+        /// @brief 各水体的分块参数与初始谱，槽位与频域布局由提供方解析。
+        std::vector<std::shared_ptr<const asset::ProviderPayload>> ocean_sources;
         /// @brief 只在视图计划中选择的内置材质，不替换 meshes 的原生准备。
         std::shared_ptr<const materials::Instance> diagnostic_material, inspection_material;
         std::shared_ptr<const materials::Instance> wire_material, facing_material;
@@ -197,8 +241,10 @@ namespace qcodex::pipeline {
         std::vector<PreparedDirectionalLightSelection> map_directional_light_rows;
         /// @brief 选择相机所在的普通环境行，0 为默认行。
         [[nodiscard]] std::uint32_t map_environment_row(const std::array<float, 3> &display_eye) const;
-        /// @brief 借用已准备的原主光，作者关闭或未绑定的行返回空。
-        /// @brief 在有已准备的地图主光时更新帧灯光及原水面太阳参数，保留曝光及环境设置。
+        /// @brief 按场景所有权选择照明。EV 补偿独立于预览灯组，空区域表示关闭地图方向光。
+        [[nodiscard]] render::SceneLighting view_lighting(
+            std::optional<std::uint32_t> row, const render::SceneLighting &preview, float compensation) const;
+        /// @brief 使用当前区域的原方向光及水面太阳参数，无绑定时返回 false。
         bool apply_map_directional_light(std::uint32_t row, render::SceneLighting &) const;
         std::vector<render::MapSpotLight> map_spot_lights;
         /** @brief 与地图灯一一对应的显示空间影响盒。未提供影响盒的来源保留空表。 */
@@ -306,6 +352,8 @@ namespace qcodex::pipeline {
         std::vector<std::shared_ptr<const render::BakedVolumeLighting>> baked_volumes;
         /// @brief 别名持有原始场景的空间光照来源，组合场景不重复复制分区数据。
         std::shared_ptr<const std::vector<asset::ProviderPayload>> illumination_fields;
+        /// @brief 场景共享播放时间线，帧槽独立持有上传数据。
+        std::shared_ptr<SceneEffects> effects;
         /// @brief 别名持有地图的只读地形输入，随原场景释放。
         std::shared_ptr<const asset::SceneTerrainTextureBindings> terrain;
         /// @brief 地图的虚拟纹理四叉树，借用同一冻结来源。
@@ -327,7 +375,13 @@ namespace qcodex::pipeline {
         /// @brief 由场景文档准备的地图使用原始场景光照作为默认值。
         bool map_scene = false;
         bool model_slots = false;
-        /// @brief 单模型的读取器来源线索，缺失时由报告标为未知。
+        /// @brief 地图或已有原生光照资源的场景独占照明，不随可见灯数变化。
+        [[nodiscard]] bool owns_lighting() const {
+            return map_scene || map_directional_light || !map_directional_light_rows.empty() ||
+                !map_spot_lights.empty() || map_area_lighting || map_reflection_lighting || map_sky_irradiance ||
+                !map_sky_irradiance_variants.empty() || !baked_volumes.empty() || !surface_lightmaps.empty();
+        }
+        /// @brief 几何根来源线索，缺失时由报告标为未知。
         std::string model_format, installation_candidate;
         std::optional<std::uint32_t> effective_changelist;
         /// @brief 已核验来源尺度；0 表示未知，显示矩阵不修改原始资产单位。
@@ -340,6 +394,34 @@ namespace qcodex::pipeline {
         }
         /// @note Render 刚体调色板：顶部三行为 current-world × inverse-reference，末行为原符号 xyzw 旋转。
         std::vector<render::Matrix> reference_joints;
+        /// @brief 独立线性蒙皮模型中每个关节影响的参考空间范围。未使用的关节不参与取景。
+        std::vector<std::optional<render::SpatialBounds>> joint_bounds;
+
+        /** @brief 正权重和为一时，变换后各关节包围盒的并集外框覆盖线性混合结果。 */
+        std::optional<render::DisplayNormalization> pose_fit(std::span<const render::Matrix> joints) const {
+            if (joint_bounds.empty() || joint_bounds.size() != joints.size()) {
+                return {};
+            }
+            std::optional<render::SpatialBounds> bounds;
+            for (size_t n = 0; n < joints.size(); ++n) {
+                if (!joint_bounds[n]) {
+                    continue;
+                }
+                auto transform = joints[n];
+                transform[3] = transform[7] = transform[11] = 0;
+                transform[15] = 1;
+                const auto box = render::placement_bounds(*joint_bounds[n], transform);
+                if (!bounds) {
+                    bounds = box;
+                    continue;
+                }
+                for (size_t axis = 0; axis < 3; ++axis) {
+                    bounds->min[axis] = (std::min)(bounds->min[axis], box.min[axis]);
+                    bounds->max[axis] = (std::max)(bounds->max[axis], box.max[axis]);
+                }
+            }
+            return bounds ? render::display_normalization(*bounds) : std::nullopt;
+        }
         SkeletonDisplay skeleton;
         std::shared_ptr<const CollisionDisplay> collision;
         /// @note 仅作显示归一化，每个顶点保留来源坐标。

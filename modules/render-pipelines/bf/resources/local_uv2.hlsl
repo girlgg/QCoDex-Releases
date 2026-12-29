@@ -1,0 +1,2 @@
+#define BF_COLOUR_UV2 1
+#define BF_COLOUR_DETAIL 1

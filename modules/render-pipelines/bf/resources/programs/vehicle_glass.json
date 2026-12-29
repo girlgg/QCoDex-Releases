@@ -1,0 +1,183 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.vehicle_glass",
+    "version": 1,
+    "name": "BF vehicle glass",
+    "description": "Frostbite dual-source transparent surface",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "vehicle_glass.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "skinVehicleGlass",
+    "fragment_entry": "vehicleGlassForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 13
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "detail_uv_scale",
+        "type": "vec2f",
+        "required": true,
+        "editable": true,
+        "default": [
+          1,
+          1
+        ]
+      },
+      {
+        "name": "grime_uv_scale",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "finish_enabled",
+        "type": "u32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "glass_layout",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "finish_uv_scale",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      }
+    ],
+    "program_variants": [
+      {
+        "key": "rigid_vehicle_glass",
+        "when_u32": {
+          "glass_layout": 1
+        },
+        "vertex_entry": "rigidVehicleGlass"
+      },
+      {
+        "key": "skin_compact_glass",
+        "when_u32": {
+          "glass_layout": 2
+        },
+        "vertex_entry": "skinCompactGlass"
+      },
+      {
+        "key": "matrix_vehicle_glass",
+        "when_u32": {
+          "glass_layout": 3
+        },
+        "vertex_entry": "matrixVehicleGlass"
+      },
+      {
+        "key": "static_vehicle_glass",
+        "when_u32": {
+          "glass_layout": 4
+        },
+        "vertex_entry": "staticVehicleGlass"
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t36",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t37",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.gated_opaque",
+    "version": 1,
+    "name": "BF gated opaque",
+    "description": "Native position gate for half-precision position streams",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "source": "gated_opaque.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "gatedOpaque",
+    "param": [
+      {
+        "name": "gate_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false,
+    "fragment_entry": "exposureProduct",
+    "deforms_vertices": false
+  }
+}

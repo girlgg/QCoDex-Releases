@@ -48,6 +48,8 @@ namespace qcodex::composition {
         std::optional<asset::DataDiagnostic> diagnostic;
         RosterEvidence evidence = RosterEvidence::proven_body;
         std::string provenance;
+        /// @brief 非空表示有序别名候选。reference 保留模型键，同槽同别名按来源行序存放。
+        std::optional<std::uint64_t> alias_key;
     };
     /**
      * @brief 标准预览明确选定的头身及可选附加模型资产标识。
@@ -130,6 +132,11 @@ namespace qcodex::composition {
     class ICharacters {
     public:
         virtual ~ICharacters() = default;
+        /// @brief 对一次新预览按提供方规则选择已核验的候选，返回值由调用方冻结。恢复文档时不重选。
+        virtual CharacterPair next_preview(
+            const asset::AssetRef &, const CharacterSkin &, const CharacterPair &pair) const {
+            return pair;
+        }
         virtual bool supports(const source::FormatIdentity &) const = 0;
         virtual std::vector<std::string> root_types(const source::FormatIdentity &) const = 0;
         /// @brief 汇总真实安装成员的根类型，不把导航代表解释为统一格式。

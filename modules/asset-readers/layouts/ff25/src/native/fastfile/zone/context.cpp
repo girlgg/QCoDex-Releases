@@ -134,8 +134,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         const localization::Text *&reason,
         diagnostics::Failure &operation_failure,
         std::optional<std::uint32_t> registry_kind) const {
+        auto limit = data.state_key_gaps.size();
+        if (space == StateKeySpace::names) {
+            if (const auto registered = data.name_gap_limits.find(token); registered != data.name_gap_limits.end()) {
+                limit = registered->second;
+            }
+        }
         auto &proof = gap_proofs[{space, token, first, registry_kind}];
-        if (proof.gap_count >= first && proof.gap_count <= data.state_key_gaps.size() &&
+        if (proof.gap_count >= first && proof.gap_count <= limit &&
             (!proof.gap_count || data.state_key_gaps[proof.gap_count - 1] == proof.tail.lock())) {
             if (proof.affected) {
                 reason = &data.state_key_gaps[proof.gap_count - 1]->reason;
@@ -143,9 +149,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             first = proof.gap_count;
         }
-        for (std::size_t n = first; n < data.state_key_gaps.size(); ++n) {
+        auto block = std::ranges::lower_bound(gap_blocks, first, {}, &GapBlock::first);
+        for (std::size_t n = first; n < limit; ++n) {
             if (!check(operation_failure)) {
                 return false;
+            }
+            if (block != gap_blocks.end() && block->first == n) {
+                const auto &group = *block++;
+                if (group.filter->excludes(token)) {
+                    n += GapFilter::width - 1;
+                    continue;
+                }
             }
             const auto &gap = data.state_key_gaps[n];
             if (gap->contains(token, space, registry_kind)) {
@@ -154,9 +168,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return true;
             }
         }
-        proof = {data.state_key_gaps.size(),
-            data.state_key_gaps.empty() ? std::weak_ptr<const StateKeyGap>{} : data.state_key_gaps.back(),
-            false};
+        proof = {limit, limit ? data.state_key_gaps[limit - 1] : std::weak_ptr<const StateKeyGap>{}, false};
         reason = nullptr;
         return true;
     }
@@ -206,7 +218,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     }
                 }
                 if (owned && immutable) {
-                    if (data.registry_unbounded_gap) {
+                    if (data.registry_unbounded_gap && !data.name_gap_limits.contains(token)) {
                         operation_failure = unresolved(*data.registry_unbounded_gap);
                         return false;
                     }
@@ -260,7 +272,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool local_names,
         std::optional<ByteSpan> serialized,
         std::uint64_t root_key,
-        std::optional<std::pair<std::uint32_t, std::uint64_t>> root_registration) {
+        std::optional<std::pair<std::uint32_t, std::uint64_t>> root_registration,
+        std::shared_ptr<const StateKeyGap> replay) {
         QCODEX_MEASURE_SCOPE(Ff25::Native::PreserveStateEvidence);
         if (local_names && !data.name_gap) {
             data.name_gap = reason;
@@ -269,7 +282,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             data.state_gap = reason;
         }
         if (!data.shared_unbounded_gap || !data.registry_unbounded_gap) {
-            if (!serialized) {
+            // 仅同一名称闭包、同一目录序号可传入旧证据。重新执行屏障和计费，不继承登记状态。
+            if (replay && replay->retained_bytes() <= max_session - allocated) {
+                allocated += replay->retained_bytes();
+                data.state_key_gaps.push_back(std::move(replay));
+            } else if (!serialized) {
                 if (!data.shared_unbounded_gap) {
                     data.shared_unbounded_gap = reason;
                 }
@@ -281,9 +298,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 // 负筛只排除不可能的 token，命中仍以原始窗口和各自掩码精确比较。
                 const auto bytes = *serialized;
                 const auto windows = bytes.size() >= 8 ? bytes.size() - 7 : 0;
-                // 名称闭包只有实际所需的少量键；完整大区间直接精确扫描，避免先为每个
-                // 字节窗口构造随机写负筛。临时 gap 不发布原生图，原常规 Session 仍保留负筛。
-                const bool eager_filter = !source_request_names;
+                // 名称闭包中的原生 walker 会先后查询大量共享、注册和名称键。
+                // 在 BODY 三倍工作区内复用同一负筛；大型输入仍保留原来的精确扫描路径。
+                const bool eager_filter = !source_request_names || input.size() <= max_session / 3;
                 const auto filter_bytes =
                     eager_filter ? std::bit_ceil(std::max(std::size_t{4}, (windows + 7) / 8)) * 8 : 0;
                 const auto cost = sizeof(StateKeyGap) + bytes.size() + filter_bytes;
@@ -354,10 +371,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     void Context::commit_unit() {
         this->transaction = false;
         if (capture_fields) {
-            data.observed_fields = std::move(unit_fields);
-            data.observed_structures = std::move(unit_structures);
-            data.observed_layouts = std::move(unit_layouts);
-            data.observed_initializations = std::move(unit_initializations);
+            data.observed_fields.merge(unit_fields);
+            data.observed_structures.merge(unit_structures);
+            // 共享父视图可在不同读取单元中补充不同偏移，保留先前已经提交的字段。
+            for (auto &[parent, fields] : unit_structures) {
+                data.observed_structures.at(parent).merge(fields);
+            }
+            data.observed_layouts.merge(unit_layouts);
+            data.observed_initializations.merge(unit_initializations);
         }
         undo.clear();
         registry_undo.clear();
@@ -1254,6 +1275,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         operation_output = *ref.materialized;
         return true;
     }
+    void Context::register_name(std::uint64_t token, View view) {
+        edit(data.name_pool, token) = view;
+        if (!data.registry_unbounded_gap && !data.verified_names.contains(token)) {
+            edit(data.name_gap_limits, token) = data.state_key_gaps.size();
+        }
+    }
     bool Context::finish_reference(Reference &ref, diagnostics::Failure &operation_failure) {
         if (!check(operation_failure)) {
             return false;
@@ -1273,10 +1300,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 if (ByteSpan validated_bytes; !bytes(*ref.materialized, validated_bytes, operation_failure)) {
                     return false;
                 }
-                edit(data.name_pool, key) = *ref.materialized;
                 if (!data.name_gap && !data.unverified_names.contains(key)) {
                     edit(data.verified_names, key) = true;
                 }
+                register_name(key, *ref.materialized);
             }
         }
         capture_binding(ref);
@@ -1445,6 +1472,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     ref.unresolved = asset::DataDiagnostic{target_failure.code, target_failure.message};
                 } else if (target_value) {
                     edit(data.bindings, slot) = {*target_value};
+                } else if (data.state_gap && (target_kind == 7 || target_kind == 8)) {
+                    ref.verified_miss = true;
                 }
             }
             edit(data.asset_references, slot) = ref;

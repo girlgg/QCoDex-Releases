@@ -1,0 +1,168 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.pane_layer",
+    "version": 1,
+    "name": "BF layered panes",
+    "description": "Premultiplied transparent surface",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": true,
+    "source": "pane_layer.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rigidPaneLayer",
+    "fragment_entry": "paneLayerForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 16
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "overlay_color",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "opacity_bias",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "static_surface",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t36",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t37",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ],
+    "program_variants": [
+      {
+        "key": "matrix_pane_layer",
+        "when_u32": {
+          "static_surface": 2
+        },
+        "vertex_entry": "matrixPaneLayer"
+      },
+      {
+        "key": "static_pane_layer",
+        "when_u32": {
+          "static_surface": 1
+        },
+        "vertex_entry": "staticPaneLayer"
+      }
+    ]
+  }
+}

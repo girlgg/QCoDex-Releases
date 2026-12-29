@@ -1,0 +1,312 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.masked_character",
+    "version": 1,
+    "name": "BF masked character",
+    "description": "Frostbite indexed two-sided character surface and shared depth coverage",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "masked_character.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "skinMaskedCharacter",
+    "fragment_entry": "maskedCharacterGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 7
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "character_words",
+        "type": {
+          "vec4u_array": 4
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 14
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "mask_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "detail_uv_scale",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 1
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "gradient_low",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "noise_frequency",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "gradient_mid",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "noise_strength",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "gradient_high",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "gradient_selector",
+        "type": "u32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "layer_position_offset",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "gradient_strength",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "gradient_start",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "gradient_end",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "layer_offset_enabled",
+        "type": "u32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "layers_enabled",
+        "type": "u32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t1",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t36",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t37",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1",
+        "dimension": "d2_array"
+      },
+      {
+        "name": "t38",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t39",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t40",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t41",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t42",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      },
+      {
+        "name": "t43",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t1"
+      }
+    ]
+  }
+}

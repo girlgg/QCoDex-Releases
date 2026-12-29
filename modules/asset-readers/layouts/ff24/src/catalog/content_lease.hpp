@@ -11,6 +11,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         std::vector<std::shared_ptr<const asset::ISourceLease>> sources;
         std::shared_ptr<const native::Streams> streams;
         std::vector<std::shared_ptr<const io::ReadOnlyFile>> caches;
+        bool relation_inputs(asset::RelationInputs &inputs) const override {
+            if (streams) {
+                return false;
+            }
+            for (const auto &file : caches) {
+                inputs.files.insert(file->path());
+            }
+            for (const auto &source : sources) {
+                if (!inputs.collect(source)) {
+                    return false;
+                }
+            }
+            return true;
+        }
         bool verify(diagnostics::Failure &operation_failure) const override {
             for (const auto &source : sources) {
                 if (!source->verify(operation_failure)) {

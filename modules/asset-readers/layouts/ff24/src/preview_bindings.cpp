@@ -31,6 +31,11 @@ namespace qcodex::asset_readers::ff24 {
             }
             assigned.insert(assigned.end(), native_types.begin(), native_types.end());
         };
+        add("data", {0x0000003eu});
+        result.back().id = "ff24.preview.particle";
+        result.back().name = "particle";
+        result.back().contracts.push_back({"qcodex.preview.input.record", 1});
+        result.back().previewers.push_back("builtin.preview.record");
         add("scene", {0x00000032u});
         result.back().contracts.push_back({"qcodex.preview.input.record", 1});
         result.back().previewers.push_back("builtin.preview.record");

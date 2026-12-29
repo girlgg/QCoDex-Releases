@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.wind_part_depth",
+    "version": 1,
+    "name": "BF wind part depth",
+    "description": "Frostbite position, part and wind streams for OpaqueZOnly",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "wind_layer.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "windPartDepth",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false
+  }
+}

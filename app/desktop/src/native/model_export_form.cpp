@@ -9,9 +9,8 @@
 
 namespace qcodex::desktop {
     namespace {
-        constexpr std::array<std::string_view, 3> model_ids{
-            "builtin.model.fbx", "builtin.model.cast", "builtin.model.gltf"};
-        constexpr std::array model_labels{"FBX", "CAST", "glTF"};
+        constexpr std::array<std::string_view, 5> model_ids{"fbx", "cast", "gltf", "blender", "unreal"};
+        constexpr std::array model_labels{"FBX", "CAST", "glTF", "Blender", "Unreal Connect"};
         constexpr std::string_view original_id = "builtin.model.original";
         constexpr std::array quality_labels{"message.configuration.highest_local_quality",
             "message.configuration.highest_quality_may_require_downloading",
@@ -20,7 +19,8 @@ namespace qcodex::desktop {
 
     void ExportPane::load_model_form() {
         for (std::size_t index = 0; index < model_ids.size(); ++index) {
-            const auto id = model_ids[index];
+            const auto id = std::string(request.assembly ? "builtin.composition." : "builtin.model.") +
+                std::string(model_ids[index]);
             const auto &first = inspection->groups.front();
             const auto format = std::ranges::find(first.exporters, id, &exporting::ExporterInfo::id);
             if (format == first.exporters.end() || !std::ranges::all_of(inspection->groups, [id](const auto &group) {
@@ -49,8 +49,10 @@ namespace qcodex::desktop {
         }
         model_format = static_cast<std::size_t>(selected - model_drafts.begin());
         reading_lods = tasks.launch("desktop.model-export-lods",
-            [catalog = &catalog, installation = request.installation, samples = inspection->model_output_samples](
-                jobs::TaskContext &task) -> tasks::Result<std::vector<ModelLods>> {
+            [catalog = &catalog,
+                installation = request.installation,
+                samples = inspection->model_output_samples,
+                assembly = request.assembly](jobs::TaskContext &task) -> tasks::Result<std::vector<ModelLods>> {
             std::vector<ModelLods> results;
             results.reserve(samples.size());
             for (const auto &sample : samples) {
@@ -58,10 +60,41 @@ namespace qcodex::desktop {
                     return diagnostics::cancellation_failure();
                 }
                 auto &result = results.emplace_back();
-                asset::SourceModel source;
-                if (catalog->model(installation, sample.ref, source, result.failure, {}, task.stop_token())) {
-                    result.levels = std::move(source.model.lods);
+                const auto read = [&](const asset::AssetRef &ref, bool first) {
+                    asset::SourceModel source;
+                    if (!catalog->model(installation, ref, source, result.failure, {}, task.stop_token())) {
+                        result.levels.clear();
+                        return false;
+                    }
+                    if (first) {
+                        result.levels = std::move(source.model.lods);
+                    } else {
+                        std::erase_if(result.levels, [&](const auto &level) {
+                            return std::ranges::none_of(source.model.lods, [&](const auto &other) {
+                                return other.index == level.index && !other.unavailable_reason;
+                            });
+                        });
+                    }
+                    return true;
+                };
+                if (!assembly) {
+                    read(sample.ref, true);
+                    continue;
                 }
+                bool first = true;
+                for (const auto &ref : assembly->resolved_assets) {
+                    if (std::ranges::any_of(assembly->nodes, [&](const auto &node) {
+                        return node.role == composition::GraphRole::geometry && node.asset_id == ref.asset_id;
+                    })) {
+                        if (!read(ref, first)) {
+                            break;
+                        }
+                        first = false;
+                    }
+                }
+                std::erase_if(result.levels, [](const auto &level) {
+                    return level.unavailable_reason.has_value();
+                });
             }
             return results;
         });
@@ -125,7 +158,7 @@ namespace qcodex::desktop {
         draw_model_textures(options);
     }
 
-    void ExportPane::draw_cast_options(exporting::ModelConfiguration &options) {
+    void ExportPane::draw_linear_skinning_options(exporting::ModelConfiguration &options) {
         draw_model_geometry(options);
         ImGui::SeparatorText(text("ui.ModelExport.skinning").c_str());
         ImGui::TextWrapped("%s", text("ui.ModelExport.cast_linear").c_str());
@@ -175,6 +208,11 @@ namespace qcodex::desktop {
             return localization::render(localization::message(id, {value}), language);
         };
         ImGui::SeparatorText(text("ui.ModelExport.output").c_str());
+        if (live_project && (format.format == "qcue" || format.format == "blend")) {
+            ImGui::TextWrapped("%s",
+                text(format.format == "blend" ? "ui.ModelExport.live_blender" : "ui.ModelExport.live_unreal").c_str());
+            return true;
+        }
         ImGui::TextWrapped(
             "%s", text(format.numbered_lods ? "ui.ModelExport.gltf_layout" : "ui.ModelExport.single_layout").c_str());
         const auto &samples = inspection->model_output_samples;
@@ -232,7 +270,7 @@ namespace qcodex::desktop {
             ImGui::TextDisabled(
                 "%s", localized("ui.ModelExport.more_models", inspection->total - samples.size()).c_str());
         }
-        if (options.textures || format.format == "cast") {
+        if (options.textures || format.format == "cast" || format.format == "blend" || format.format == "qcue") {
             ImGui::SeparatorText(text("ui.ModelExport.companions").c_str());
         }
         if (options.textures) {
@@ -245,6 +283,9 @@ namespace qcodex::desktop {
                 ImGui::TextDisabled(
                     "%s", text(quality_labels[static_cast<std::size_t>(options.image.quality)]).c_str());
             }
+        }
+        if (format.format == "blend" || format.format == "qcue") {
+            ImGui::TextUnformatted(format.format == "qcue" ? "*.sources.json + *.qcgeo" : "*.sources.json");
         }
         if (format.format == "cast") {
             ImGui::TextWrapped("%s", text("ui.ModelExport.cast_mapping_pattern").c_str());
@@ -282,7 +323,7 @@ namespace qcodex::desktop {
             if (format_button(model_labels[index], !original_model && index == model_format)) {
                 model_format = index;
                 original_model = false;
-                request.individual_directories = false;
+                request.targets.front().individual_directories = false;
             }
             ImGui::EndDisabled();
         }
@@ -303,13 +344,17 @@ namespace qcodex::desktop {
         const auto option_width = available * 0.46F;
         if (ImGui::BeginChild("##model-options", {option_width, height}, ImGuiChildFlags_Borders)) {
             ImGui::PushID(draft.format->id.c_str());
+            if (!original_model && (draft.format->format == "qcue" || draft.format->format == "blend")) {
+                ImGui::Checkbox("Live Connect", &live_project);
+            }
             if (original_model) {
-                ImGui::Checkbox(text("ui.Workspace.export_separate_folders").c_str(), &request.individual_directories);
+                ImGui::Checkbox(text("ui.Workspace.export_separate_folders").c_str(),
+                    &request.targets.front().individual_directories);
                 ImGui::TextWrapped("%s", text("ui.ExportDialog.native_source").c_str());
             } else if (model_format == 0) {
                 draw_fbx_options(draft.options);
-            } else if (model_format == 1) {
-                draw_cast_options(draft.options);
+            } else if (model_format == 1 || model_format >= 3) {
+                draw_linear_skinning_options(draft.options);
             } else {
                 draw_gltf_options(draft.options);
             }

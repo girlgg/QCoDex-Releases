@@ -11,6 +11,10 @@ namespace qcodex::render {
                 diagnostics::Failure{"invalid_render_input", "Buffer has both owned and streamed initial data"};
             return false;
         }
+        if (source && !source->contiguous().empty() && source->contiguous().size() != source->size()) {
+            operation_failure = {"invalid_render_input", "Contiguous buffer size differs from declared source"};
+            return false;
+        }
         operation_output = source ? source->size() : initial.size();
         return true;
     }
@@ -52,9 +56,10 @@ namespace qcodex::render {
         if (!initial_size(count, operation_failure)) {
             return false;
         }
-        if (!source) {
+        const auto contiguous = source ? source->contiguous() : std::span<const std::byte>(initial);
+        if (!source || !contiguous.empty()) {
             std::string hash_value;
-            if (!crypto::sha256(initial, hash_value, operation_failure, stop)) {
+            if (!crypto::sha256(contiguous, hash_value, operation_failure, stop)) {
                 return false;
             }
             operation_output = std::move(hash_value);
@@ -151,9 +156,9 @@ namespace qcodex::render {
                 integer(key, upload.mip);
                 integer(key, upload.first_layer);
                 integer(key, upload.layer_count);
-                integer(key, upload.data.size());
+                integer(key, upload.bytes().size());
                 std::string read_2;
-                if (!crypto::sha256(upload.data, read_2, operation_failure, stop)) {
+                if (!crypto::sha256(upload.bytes(), read_2, operation_failure, stop)) {
                     return false;
                 }
                 key += std::move(read_2);

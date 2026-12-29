@@ -20,7 +20,7 @@ namespace qcodex::names {
             std::uint64_t rows = 0;
         };
         using CsvRow = std::function<bool(std::vector<std::string>, diagnostics::Failure &)>;
-        using NameRow = std::function<bool(std::string_view, diagnostics::Failure &)>;
+        using NameRow = std::function<bool(std::string_view, std::uint64_t, diagnostics::Failure &)>;
         /// @brief 读取 Saluki CDB 的名称序列；名称借用至回调返回，原始键区仅作结构校验。
         bool read_cdb(const io::ReadOnlyFile &,
             const std::shared_ptr<memory::Budget> &,

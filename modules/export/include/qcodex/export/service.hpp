@@ -107,6 +107,8 @@ namespace qcodex::exporting {
             const Options &,
             const asset::AssetRef &sample,
             diagnostics::Failure &operation_failure) const;
+        /// @brief 按完整组装合同列出单个模型可用的导出器。
+        bool inspect_assembly(const composition::GraphSnapshot &, Inspection &, diagnostics::Failure &) const;
         bool inspect(const source::SourceContext &,
             const Scope &,
             Inspection &operation_output,

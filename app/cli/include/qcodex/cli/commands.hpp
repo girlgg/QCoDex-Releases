@@ -116,6 +116,9 @@ namespace qcodex::cli {
     struct GraphArguments {
         composition::GraphRequest request;
         std::filesystem::path export_directory;
+        exporting::ModelConfiguration model;
+        bool live = false;
+        std::vector<std::string> formats;
         std::string customization_profile, viewhands, character_head, character_body;
         std::vector<std::string> weapon_models;
     };
@@ -231,12 +234,14 @@ namespace qcodex::cli {
         std::vector<std::string> dependency_assets;
         bool materials = false;
         bool shaders = false;
+        bool implementation = false;
         bool images = false, all_images = false;
         std::string resource_id;
         bool retry_failed = false;
         bool recovery_gpu = false;
         bool force_refresh = false;
         bool refresh_definitions = false;
+        bool assembly_only = false;
         std::optional<std::uint32_t> catalog_page;
         std::optional<std::uint64_t> catalog_generation;
         /// @note 仅选中的命令组保存其强类型参数。

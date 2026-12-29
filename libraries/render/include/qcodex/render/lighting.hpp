@@ -78,6 +78,13 @@ namespace qcodex::render {
         std::array<SceneLight, max_scene_lights> lights{};
         std::uint32_t count = 0, material_view = 0;
         float exposure = 0, environment_rotation = 0, environment_strength = 1;
+        /// @brief 独立资产灯架，漫反射和镜面倍率叠加在环境总强度上，背景独立计量。
+        float diffuse_gain = 1, specular_gain = 1, background_gain = 1;
+        bool follow_camera = false, y_up = false, asset_meter = false;
+        /// @brief 0 为不绘制底色，1 为纯色，2 为垂直渐变。颜色为线性 RGB。
+        int backdrop = 0;
+        std::array<float, 3> background_top{}, background_bottom{};
+        int studio = 0;
         bool environment_enabled = false, environment_background = false, environment_illumination = true;
         /// @brief 第一条灯光来自本帧选中的原地图方向光。
         bool map_directional_lighting = false;

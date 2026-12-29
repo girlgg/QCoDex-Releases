@@ -21,6 +21,9 @@
 #include <utility>
 #include <tuple>
 
+namespace qcodex::asset {
+    struct RecordBatch;
+}
 namespace qcodex::asset_readers::iw_fastfile {
     struct SourceWord;
 }
@@ -101,6 +104,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         };
         mutable std::mutex proof_mutex;
         mutable std::vector<Proof> proofs;
+    };
+    /// @brief 同一冻结目录连续未读记录的联合负筛。阳性仍按原序核验独立证据。
+    struct GapFilter {
+        static constexpr std::size_t width = 128;
+        std::vector<std::uint64_t> bits;
+        bool build(std::span<const std::shared_ptr<const StateKeyGap>>, std::stop_token);
+        bool excludes(std::uint64_t token) const;
     };
     enum class ReferenceEffects {
         value,
@@ -184,6 +194,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         vehicle_components,
         /// @brief MP vehicle 的 13,712 B 根及扩展处理段。
         vehicle_root13712,
+        vehicle_root13768,
+        gametype_root1040,
+        nameplate_root1120,
+        suit_animation_row1224,
+        suit_root10016,
         suit_fields,
         postfx_nvt_image,
         chatter_event_buffer,
@@ -365,6 +380,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::size_t before = 0;
         std::optional<std::uint32_t> address_query;
         std::optional<asset::DataDiagnostic> unresolved;
+        /// @brief 有界缺口已排除目标注册，外部提供者仍须独立核验。
+        bool verified_miss = false;
     };
     struct Record {
         std::size_t ordinal = 0;
@@ -473,7 +490,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::map<BindingKey, std::vector<View>> bindings;
         /// @brief 字段使用已提交的模型原生视图坐标，重试仅保留成功读取的分支。
         std::map<BindingKey, iw_fastfile::ModelFieldRead> model_fields;
-        /// @brief 仅保存目标发生项读取单元成功提交的字段位置和编码。
+        /// @brief 按视图保存已成功提交的目标读取单元的字段位置和编码。
         ObservedFields observed_fields;
         ObservedStructures observed_structures;
         /// @brief 已读取的结构及其布局字段，借用本会话固定的输入配置。
@@ -495,6 +512,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::map<std::uint64_t, SharedEntry> shared_cache;
         std::vector<std::shared_ptr<const StateKeyGap>> state_key_gaps;
         std::optional<localization::Text> shared_unbounded_gap, registry_unbounded_gap;
+        /// @brief 名称首次登记时已存在的有界缺口数，此前有无界缺口时不记录。
+        std::map<std::uint64_t, std::size_t> name_gap_limits;
         std::map<std::uint64_t, bool> verified_names, verified_shared;
         std::map<std::uint64_t, std::string> unverified_names;
         std::map<std::pair<std::uint64_t, std::size_t>, bool> unverified_allocations;
@@ -578,6 +597,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::optional<std::size_t> last_ordinal;
         /// @brief 仅为所选发生项记录字段与原始位置；继续使用普通的范围读取和依赖完成边界。
         bool observe_fields = false;
+        /// @brief 仅在同步读取期间借用，禁止写入返回的会话。
+        asset::RecordBatch *batch = nullptr;
+
+        /// @brief ScriptBundle 按独立分配的根视图记录字段，允许一次有序读取覆盖包内同类型发生项。
+        bool observe_type() const {
+            return batch && mode == Mode::available && observe_fields && type_hash == 0xc8f5d7e2 && !capture &&
+                isolate_failures && !previous_unprepared && !last_ordinal && additional_types.empty();
+        }
     };
     /** @brief 验证模型名称字符串的终止、长度和 UTF-8；空字符串不输出名称。 */
     bool model_name_text(ByteSpan, std::optional<std::string> &, diagnostics::Failure &);
@@ -657,7 +684,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             std::uint64_t);
         /** @brief 按元数据投影模型身份和name+8；仅未决字段共用一次有序前缀。
          * @param[in] prepared_directory 同一已核验输入的目录准备，本次调用只恢复一次。
-         * @param[in] prepare_ordered 独立Context销毁后，仅在需要有序前缀时同步调用一次的工作集准入。
+         * @param[in] prepare_ordered 独立Context销毁后，仅在需要有序前缀时同步请求覆盖指定末序号的原生会话。
          * @param[out] operation_output 成功时替换为非空名称；失败不发布部分结果。
          * @note 独立字段的临时unit始终回滚，不产生可复用的完整记录或前缀状态。
          */
@@ -668,7 +695,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             diagnostics::Failure &operation_failure,
             std::stop_token,
             std::shared_ptr<const RegistryDefaults> defaults,
-            const std::function<bool(diagnostics::Failure &)> &prepare_ordered);
+            const std::function<bool(std::size_t, std::shared_ptr<const Session> &, diagnostics::Failure &)> &
+                prepare_ordered);
+        /// @brief 有序类型投影的完成边界（末记录之后的序号），含原生附加注册类型，不含显式截断。
+        static std::size_t ordered_end(std::span<const Record>, const Scope &);
         static bool parse(WireInput,
             const AssetDirectory &,
             std::shared_ptr<const Session> &operation_output,
@@ -953,6 +983,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             bool consumes_pooled_value = true,
             ReferenceEffects effects = ReferenceEffects::nested);
         bool bind_reference(Reference &, View, View &operation_output, diagnostics::Failure &operation_failure);
+        /// @brief 将首次登记的名称与当时的缺口范围一同纳入回滚。
+        void register_name(std::uint64_t token, View view);
         bool finish_reference(Reference &, diagnostics::Failure &operation_failure);
         bool asset_pointer(
             View, std::size_t, std::uint32_t kind, std::uint32_t rva, diagnostics::Failure &operation_failure);
@@ -975,7 +1007,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             bool local_names = true,
             std::optional<ByteSpan> serialized = {},
             std::uint64_t root_key = 0,
-            std::optional<std::pair<std::uint32_t, std::uint64_t>> root_registration = {});
+            std::optional<std::pair<std::uint32_t, std::uint64_t>> root_registration = {},
+            std::shared_ptr<const StateKeyGap> replay = {});
         bool require_state(std::string_view name_space,
             std::uint64_t token,
             diagnostics::Failure &operation_failure,
@@ -1081,6 +1114,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         ObservedStructures unit_structures;
         ObservedLayouts unit_layouts;
         std::set<std::size_t> unit_initializations;
+        /// @brief 借用本轮闭包外层的负筛，只索引在原生 unit 事务之外追加的完整区间。
+        struct GapBlock {
+            std::size_t first;
+            const GapFilter *filter;
+        };
+        std::vector<GapBlock> gap_blocks;
         struct PoolGapProof {
             std::size_t gap_count = 0;
             std::weak_ptr<const StateKeyGap> tail;

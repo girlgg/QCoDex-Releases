@@ -17,6 +17,8 @@ read_order = ["records", "auxiliary"]
 [struct.StringTable.fields]
 registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
 record_count = { at = 8, width = 4, encoding = "u32 LE" }
+# COD25 0xa8bf710 / COD26 0xade0440: signed bounds, +0x10 dictionary index.
+row_count = { at = 12, width = 4, encoding = "i32 LE" }
 auxiliary_count = { at = 16, width = 4, encoding = "i32 LE" }
 records = { at = 24, width = 8, encoding = "record[] token", hexadecimal = true, count = "record_count" }
 auxiliary = { at = 32, width = 8, encoding = "8 B record[] token", hexadecimal = true, count = "auxiliary_count" }

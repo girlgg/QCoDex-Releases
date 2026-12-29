@@ -496,10 +496,15 @@ namespace qcodex::asset_readers::ff25::graph {
                     const bool native_weapon = weapon &&
                         (!request.weapon || root.name == request.weapon ||
                             (root.ref.native_key && weapon_key && hash_literal(*root.ref.native_key) == weapon_key));
-                    if ((character || native_weapon) && (!request.blueprint || request.blueprint->input.empty())) {
-                        if (!(character ? character_graph(
-                                              installation, view, root.ref, request, out, operation_failure, stop)
-                                        : weapon_graph(installation, root, request, out, operation_failure, stop))) {
+                    const bool selected_family =
+                        weapon && request.require_assembly && request.blueprint && request.weapon;
+                    if ((character || native_weapon || selected_family) &&
+                        (!request.blueprint || request.blueprint->input.empty())) {
+                        if (!(character
+                                    ? character_graph(
+                                          installation, view, root.ref, request, out, operation_failure, stop)
+                                    : weapon_graph(
+                                          installation, root, request, out, operation_failure, stop, !native_weapon))) {
                             return false;
                         }
                         out.counts.nodes = static_cast<std::uint32_t>(out.nodes.size());
@@ -994,10 +999,12 @@ namespace qcodex::asset_readers::ff25::graph {
                         (!request.character_head || request.character_head->asset_id == pair->head_asset_id) &&
                         (!request.character_body || request.character_body->asset_id == pair->body_asset_id);
                 };
-                const bool standard = matches(skin->previews.standard);
-                const bool explicit_parts = request.character_head || request.character_body;
+                const bool standard =
+                    request.character_kind != CharacterKind::variant && matches(skin->previews.standard);
+                const bool allow_variant = request.character_kind ? *request.character_kind == CharacterKind::variant
+                                                                  : request.character_head || request.character_body;
                 const auto &pair = standard ? skin->previews.standard : skin->previews.variant;
-                if (!pair || (!standard && (!explicit_parts || !matches(pair)))) {
+                if (!pair || (!standard && (!allow_variant || !matches(pair)))) {
                     failure = {"character_parts_unresolved",
                         "The native skin has no verified head and body for this selection"};
                     return false;
@@ -1041,7 +1048,8 @@ namespace qcodex::asset_readers::ff25::graph {
                 const GraphRequest &request,
                 GraphSnapshot &out,
                 diagnostics::Failure &failure,
-                std::stop_token stop) const {
+                std::stop_token stop,
+                bool check_family) const {
                 if (request.operator_ref || request.skin || request.camo || request.dual_wield ||
                     request.character_head || request.character_body || request.character_customization.profile ||
                     request.character_customization.viewhands) {
@@ -1054,7 +1062,7 @@ namespace qcodex::asset_readers::ff25::graph {
                     return false;
                 }
                 const auto weapon = std::ranges::find(roster.weapons, root.ref, &Weapon::asset);
-                if (weapon == roster.weapons.end()) {
+                if (weapon == roster.weapons.end() || (check_family && weapon->family != request.weapon)) {
                     failure = {"weapon_unavailable", "The selected weapon root was not published by its provider"};
                     return false;
                 }

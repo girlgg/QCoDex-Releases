@@ -1,4 +1,4 @@
-#include <qcodex/preview/rendering.hpp>
+#include "part_skin.hpp"
 #include <qcodex/animation/skinning.hpp>
 #include <algorithm>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -154,6 +154,18 @@ namespace qcodex::preview {
         if (!prepare_skeleton_pose(playback.scene->skeleton, workspace.worlds(), *pose, operation_failure)) {
             return false;
         }
+        PartSkin skin;
+        for (const auto &rig : playback.scene->objects) {
+            const auto &model = *playback.scene->sources[rig.source].model;
+            for (const auto &part : model.parts) {
+                if (!skin.append(model, part, &rig, workspace.worlds().size(), operation_failure)) {
+                    return false;
+                }
+            }
+        }
+        if (!skin.extend(workspace.worlds(), pose->joints, operation_failure)) {
+            return false;
+        }
         const auto hidden = workspace.hidden_bone_roots();
         if (!hidden.empty()) {
             for (const auto target : playback.visibility_targets) {
@@ -169,6 +181,7 @@ namespace qcodex::preview {
         return true;
     }
     static bool animation_bounds(const asset::ModelGeometry &model,
+        const PartSkin &skin,
         const asset::SourceAnimation &source,
         const animation::Binding &binding,
         asset::AnimPlaybackMode mode,
@@ -206,7 +219,8 @@ namespace qcodex::preview {
             return false;
         }
         render::SpatialBounds out{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
-        const auto bind = reference(skeleton);
+        auto bind = reference(skeleton);
+        bind.insert(bind.end(), skin.bind.begin(), skin.bind.end());
         const auto include = [&](asset::Vec3 p, diagnostics::Failure &operation_failure) -> bool {
             for (std::size_t a = 0; a < 3; ++a) {
                 if (!std::isfinite(p[a])) {
@@ -221,7 +235,7 @@ namespace qcodex::preview {
             return true;
         };
         for (const auto &mesh : model.meshes) {
-            if (mesh.skin && !mesh.skin->validate(mesh.positions.size(), skeleton.bones.size(), operation_failure)) {
+            if (mesh.skin && !mesh.skin->validate(mesh.positions.size(), bind.size(), operation_failure)) {
                 return false;
             }
             if (mesh.skin && mesh.skin->reference_pose_only) {
@@ -246,6 +260,10 @@ namespace qcodex::preview {
                 return false;
             }
             qcodex::animation::SkinningPalette palette;
+            evaluated.worlds.reserve(bind.size());
+            for (const auto owner : skin.owners) {
+                evaluated.worlds.push_back(evaluated.worlds[owner]);
+            }
             if (!animation::SkinningPalette::open(bind, evaluated.worlds, palette, operation_failure)) {
                 return false;
             }
@@ -304,7 +322,7 @@ namespace qcodex::preview {
             return false;
         }
         render::SpatialBounds bounds;
-        if (!animation_bounds(model.model, source, binding, mode, bounds, failure, stop) ||
+        if (!animation_bounds(model.model, {}, source, binding, mode, bounds, failure, stop) ||
             !model.lease->verify(failure)) {
             return false;
         }
@@ -355,7 +373,14 @@ namespace qcodex::preview {
             }
         }
         auto pose = std::make_shared<pipeline::GeometryPose>();
-        if (!prepare_skeleton_pose(*model.skeleton, evaluated.worlds, *pose, failure, stop) || !model.verify(failure) ||
+        PartSkin skin;
+        for (const auto &part : model.parts) {
+            if (!skin.append(model, part, nullptr, evaluated.worlds.size(), failure)) {
+                return false;
+            }
+        }
+        if (!prepare_skeleton_pose(*model.skeleton, evaluated.worlds, *pose, failure, stop) ||
+            !skin.extend(evaluated.worlds, pose->joints, failure) || !model.verify(failure) ||
             !source.lease->verify(failure)) {
             return false;
         }
@@ -379,7 +404,15 @@ namespace qcodex::preview {
         }
         asset::ModelGeometry geometry;
         geometry.skeleton = model.skeleton;
+        PartSkin skin;
         for (const auto &part : model.parts) {
+            if (part.placement_error) {
+                continue;
+            }
+            const auto first = skin.bind.size();
+            if (!skin.append(model, part, nullptr, model.skeleton->bones.size(), failure)) {
+                return false;
+            }
             for (const auto &original : part.meshes()) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
@@ -402,7 +435,9 @@ namespace qcodex::preview {
                                 failure = {"invalid_bone_map", "配置的蒙皮骨骼映射超出已核验范围"};
                                 return false;
                             }
-                            joint = static_cast<std::uint16_t>(part.bone_map[joint]);
+                            joint = static_cast<std::uint16_t>(first == skin.bind.size()
+                                    ? part.bone_map[joint]
+                                    : model.skeleton->bones.size() + first + joint);
                         }
                     }
                 } else if (model.rigid_parts_follow_roots && !part.bone_map.empty()) {
@@ -415,7 +450,7 @@ namespace qcodex::preview {
             }
         }
         render::SpatialBounds bounds;
-        if (!animation_bounds(geometry, source, binding, mode, bounds, failure, stop) || !model.verify(failure)) {
+        if (!animation_bounds(geometry, skin, source, binding, mode, bounds, failure, stop) || !model.verify(failure)) {
             return false;
         }
         output = bounds;

@@ -60,6 +60,70 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
+        /// @brief 借用同源 VirtualCutoutMap 的目录与位页，验证两者与地形基础格对齐。
+        bool cutout_pages(const ff::PackageGraph &graph,
+            ff::zone::View header,
+            unsigned columns,
+            ff::ByteSpan &roots,
+            ff::ByteSpan &blocks,
+            diagnostics::Failure &failure) {
+            const auto *profile = graph.model_layouts(header, failure);
+            if (!profile) {
+                return false;
+            }
+            const auto *layout = profile->features.root_for_extent(390, header.size);
+            if (!layout) {
+                failure = {"unsupported_layout", "FF25 terrain cutout map layout is unverified"};
+                return false;
+            }
+            ff::ByteSpan bytes;
+            if (!graph.bytes(header, bytes, failure)) {
+                return false;
+            }
+            const auto number = [&](const char *key) {
+                return ff::zone::decode<unsigned>(bytes.subspan(layout->wire.at(key), 4));
+            };
+            const auto pages = number("page_count");
+            if (number("page_side") != 256 || number("columns") != columns || pages > columns * columns) {
+                failure = {"unsupported_layout", "FF25 cutout pages do not match the terrain grid"};
+                return false;
+            }
+            const auto read = [&](const char *name, size_t count, ff::ByteSpan &result) {
+                const auto &field = *layout->child(name);
+                std::optional<ff::zone::View> view;
+                if (!graph.resolve(header, field.offset, view, failure)) {
+                    return false;
+                }
+                if (ff::zone::decode<unsigned>(bytes.subspan(field.count_offset, 4)) != count ||
+                    (view ? view->size : 0) != count * field.stride) {
+                    failure = {"invalid_content", "FF25 cutout map table differs from its declared extent"};
+                    return false;
+                }
+                return !view || graph.bytes(*view, result, failure);
+            };
+            return read("array_20", columns * columns, roots) && read("array_30", pages * 2048, blocks);
+        }
+
+        /// @brief 每个 256² 页按 8×4 位组成小端字，重排为公共地形裁切使用的 32 行。
+        bool cutout_mask(ff::ByteSpan blocks, unsigned index, unsigned x, unsigned y, Mask &mask) {
+            if (index >= 0xfffe) {
+                mask.fill(index == 0xffff ? UINT32_MAX : 0u);
+                return true;
+            }
+            constexpr unsigned page_bytes = 256 * 256 / 8;
+            if (index >= blocks.size() / page_bytes) {
+                return false;
+            }
+            const auto page = blocks.subspan(index * page_bytes, page_bytes);
+            for (unsigned row = 0; row < cells; ++row) {
+                const auto offset = ((y * cells + row) / 4 * 32 + x * 4) * 4 + row % 4;
+                for (unsigned column = 0; column < 4; ++column) {
+                    mask[row] |= unsigned(page[offset + 4 * column]) << (column * 8);
+                }
+            }
+            return true;
+        }
+
         /// @brief MP 08367ACD、08368828。两级偏移分别以 16 和 4 字节为单位。
         bool coverage(
             ff::ByteSpan blocks, unsigned index, unsigned depth, unsigned x, unsigned y, Mask &mask, Mask &special) {
@@ -89,14 +153,25 @@ namespace qcodex::asset_readers::ff25::native {
         }
     }
 
+    bool terrain_cutout_directory(const fastfile::PackageGraph &graph,
+        fastfile::zone::View header,
+        unsigned columns,
+        fastfile::ByteSpan &directory,
+        diagnostics::Failure &failure) {
+        fastfile::ByteSpan blocks;
+        return cutout_pages(graph, header, columns, directory, blocks, failure);
+    }
+
     bool freeze_world_terrain(const fastfile::PackageGraph &graph,
         fastfile::zone::View header,
+        const FeatureRecord &root,
+        const fastfile::PackageGraph *cutout_graph,
+        fastfile::zone::View cutout_header,
         asset::SceneTerrainTextureBindings &terrain,
         diagnostics::Failure &failure,
         std::stop_token stop) {
         namespace ff = fastfile;
-        const auto *root = graph.model_layouts().features.root_for_extent(117, header.size);
-        const auto *chunks = root ? root->child("chunks") : nullptr;
+        const auto *chunks = root.child("chunks");
         if (!chunks || !chunks->element || !terrain.height_source || !terrain.high_lod_topology) {
             failure = {"unsupported_layout", "FF25 terrain requires a grid and height source"};
             return false;
@@ -121,14 +196,20 @@ namespace qcodex::asset_readers::ff25::native {
         const auto scalar = [&](const char *name) {
             return ff::zone::decode<float>(data.subspan(wire.at(name), 4));
         };
-        const auto levels = integer("terrain_levels"), depth = integer("coverage_depth"),
-                   columns = integer("coverage_columns");
+        const auto levels = integer("terrain_levels");
+        if (levels < 4 || levels > 11) {
+            failure = {"unsupported_layout", "FF25 terrain level count is outside the supported domain"};
+            return false;
+        }
+        // 紧凑网格从独立裁切页读取每个基础格的占用，不含内联细分层。
+        const bool masked = layout.child("field_88") != nullptr;
+        const auto depth = masked ? integer("coverage_depth") : 0u;
+        const auto columns = 1u << (levels - 4);
         const auto half = scalar("terrain_half_x"), cx = scalar("terrain_center_x"), cy = scalar("terrain_center_y");
         const auto &bank = source.banks.front();
-        if (levels < 4 || levels > 11 || depth > 5 || columns != (1u << (levels - 4)) ||
-            half != scalar("terrain_half_y") || cx != source.bounds_midpoint[0] || cy != source.bounds_midpoint[1] ||
-            half != source.bounds_half_size[0] || half != source.bounds_half_size[1] || bank.extent[0] != 2 * half ||
-            bank.extent[1] != 2 * half) {
+        if (depth > 5 || (masked && columns != integer("coverage_columns")) || half != scalar("terrain_half_y") ||
+            cx != source.bounds_midpoint[0] || cy != source.bounds_midpoint[1] || half != source.bounds_half_size[0] ||
+            half != source.bounds_half_size[1] || bank.extent[0] != 2 * half || bank.extent[1] != 2 * half) {
             failure = {
                 "unsupported_layout", "FF25 terrain coverage grid or VHM domain differs from supported terrain LODs"};
             return false;
@@ -147,10 +228,14 @@ namespace qcodex::asset_readers::ff25::native {
             return !view || graph.bytes(*view, out, failure);
         };
         ff::ByteSpan roots, blocks;
-        if (!table("field_88", roots) || !table("field_98", blocks)) {
+        if (masked) {
+            if (!table("field_88", roots) || !table("field_98", blocks)) {
+                return false;
+            }
+        } else if (cutout_graph && !cutout_pages(*cutout_graph, cutout_header, columns, roots, blocks, failure)) {
             return false;
         }
-        if (roots.size() != columns * columns * 2) {
+        if ((masked || cutout_graph) && roots.size() != columns * columns * 2) {
             failure = {"invalid_content", "FF25 terrain coverage root grid has invalid dimensions"};
             return false;
         }
@@ -158,7 +243,7 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<unsigned> words(2 + side * side);
         words[0] = side;
         words[1] = depth;
-        for (unsigned y = 0; y < side; ++y) {
+        for (unsigned y = 0; !roots.empty() && y < side; ++y) {
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
@@ -167,7 +252,9 @@ namespace qcodex::asset_readers::ff25::native {
                 const auto region = (y / 8) * columns + x / 8;
                 const auto index = ff::zone::decode<std::uint16_t>(roots.subspan(region * 2, 2));
                 Mask mask{}, special{};
-                if (!coverage(blocks, index, depth, x % 8, y % 8, mask, special)) {
+                const bool valid = masked ? coverage(blocks, index, depth, x % 8, y % 8, mask, special)
+                                          : cutout_mask(blocks, index, x % 8, y % 8, mask);
+                if (!valid) {
                     failure = {
                         "invalid_content", "FF25 terrain contains an invalid coverage node or unsupported quadrant"};
                     return false;
@@ -190,11 +277,11 @@ namespace qcodex::asset_readers::ff25::native {
         if (!table("meshes", layers)) {
             return false;
         }
-        if (stride != 584 || terrain.layers.size() > layers.size() / stride) {
+        if ((stride != 584 && stride != 568) || terrain.layers.size() > layers.size() / stride) {
             failure = {"unsupported_layout", "FF terrain surface parameter block is unavailable"};
             return false;
         }
-        const auto *images = root->child("images");
+        const auto *images = root.child("images");
         std::optional<ff::zone::View> image_table;
         if (!graph.resolve(header, images->offset, image_table, failure)) {
             return false;
@@ -222,7 +309,9 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         };
         for (std::size_t i = 0; i < terrain.layers.size(); ++i) {
-            const auto row = layers.subspan(i * stride + 0x44, iw_fastfile::terrain_layer_words * 4);
+            // 紧凑行仅复制已核验的 UV 变换，扩展行保留完整常量块。
+            const auto size = stride == 568 ? 10 * sizeof(unsigned) : iw_fastfile::terrain_layer_words * 4;
+            const auto row = layers.subspan(i * stride + 0x44, size);
             auto *layer = words.data() + start + i * iw_fastfile::terrain_layer_words;
             std::memcpy(layer, row.data(), row.size());
             // AVT 上传在复制后从图像头补入 NOG 和颜色的量化控制字。

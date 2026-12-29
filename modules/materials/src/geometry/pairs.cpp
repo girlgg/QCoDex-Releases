@@ -35,7 +35,7 @@ namespace qcodex::materials::geometry {
         };
         bool disk(const Candidate &candidate, Disk &operation_output, diagnostics::Failure &operation_failure) {
             const auto &mesh = *candidate.mesh;
-            if (!mesh.uvs || !mesh.tangents) {
+            if (!mesh.primary_uvs() || !mesh.tangents) {
                 operation_failure = fail(qcodex::localization::message("message.pairs.disk_attributes_missing"));
                 return false;
             }
@@ -47,7 +47,7 @@ namespace qcodex::materials::geometry {
                 for (std::size_t n = 0; n < 3; ++n) {
                     ++edges[edge(ids[n], ids[(n + 1) % 3])];
                 }
-                const auto &uvs = *mesh.uvs;
+                const auto &uvs = *mesh.primary_uvs();
                 const auto a = uvs[ids[0]];
                 const auto b = uvs[ids[1]];
                 const auto c = uvs[ids[2]];

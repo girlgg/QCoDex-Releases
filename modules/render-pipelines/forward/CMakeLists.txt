@@ -1,5 +1,6 @@
 add_library(qcodex_forward_model STATIC
     src/model.cpp
+    src/primitive_geometry.cpp
     src/reference.cpp
     src/irradiance.cpp
     src/scene_geometry.cpp

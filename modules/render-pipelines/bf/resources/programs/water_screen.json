@@ -1,0 +1,48 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.water_screen",
+    "version": 1,
+    "name": "BF water screen plane",
+    "description": "Waterline transmission and full-resolution distortion",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "water_screen.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "waterScreenVertex",
+    "fragment_entry": "waterScreenForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "distortion_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "screen_word",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": []
+  }
+}

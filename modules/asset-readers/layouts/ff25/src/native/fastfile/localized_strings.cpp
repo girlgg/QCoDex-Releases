@@ -78,6 +78,10 @@ namespace qcodex::asset_readers::ff25::native::strings {
             operation_output = Codec::mp_46198;
             return true;
         }
+        if (value == "cod25-29648188") {
+            operation_output = Codec::cod25_29648188;
+            return true;
+        }
         operation_failure = diagnostics::Failure{"unsupported_string_encoding",
             qcodex::localization::message("message.localized-strings.unsupported_encoding", {std::string(value)})};
         return false;
@@ -92,6 +96,8 @@ namespace qcodex::asset_readers::ff25::native::strings {
             return "mp-2.0.452.46198";
         case Codec::sp_46199:
             return "sp-2.0.452.46199";
+        case Codec::cod25_29648188:
+            return "cod25-29648188";
         }
         return {};
     }

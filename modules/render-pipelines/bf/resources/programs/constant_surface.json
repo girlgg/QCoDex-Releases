@@ -1,0 +1,40 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.constant_surface",
+    "version": 1,
+    "name": "BF constant surface",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "constant_surface.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "constantVertex",
+    "fragment_entry": "constantGBuffer",
+    "deforms_vertices": false,
+    "program_variants": [
+      {
+        "key": "matrix_constant",
+        "when_u32": {
+          "layer_program": 16
+        },
+        "vertex_entry": "matrixConstant"
+      }
+    ],
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "layer_program",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ]
+  }
+}

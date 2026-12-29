@@ -1,4 +1,5 @@
 #include "frame.hpp"
+#include "particles.hpp"
 #include <qcodex/asset_readers/iw_fastfile/probe_field.hpp>
 #include <qcodex/forward/scene_techniques.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -152,7 +153,6 @@ namespace qcodex::pipeline::ff {
                     true);
             };
             buffer(names[0], atlas.samples);
-            buffer(names[0] + "/field", atlas.data);
             buffer(names[0] + "/queries", atlas.queries);
             for (unsigned i = 1; i <= 2; ++i) {
                 vulkan::ImageDescription desc{i == 1 ? VkExtent2D{64, 64} : VkExtent2D{128, 192},
@@ -182,12 +182,14 @@ namespace qcodex::pipeline::ff {
     }
 
     bool append_probe_fields(ModelDraws &model,
+        const QuadDraws &quads,
         std::string_view shader,
         std::vector<VkDispatchIndirectCommand> &dispatches,
         diagnostics::Failure &failure) {
         auto &draft = model.draft;
         const auto &scene = *draft.source;
-        if (!scene.illumination_fields || !std::ranges::any_of(scene.meshes, &PreparedMeshGeometry::placed_model)) {
+        if (!scene.illumination_fields ||
+            (!quads.has_color && !std::ranges::any_of(scene.meshes, &PreparedMeshGeometry::placed_model))) {
             return true;
         }
         const auto state = draft.frame.map_environment_replay ? draft.frame.map_environment_replay->light_state : 0;
@@ -219,8 +221,8 @@ namespace qcodex::pipeline::ff {
             }
         }
         // 无实例密度覆盖时的预览估计。FF24 实测 78.75 单点、160 两点、224 三点，不能唯一反推间距。
-        const bool ff24 = scene.model_format == "native/fastfile/24";
-        const float spacing = ff24 ? 96.f : 16.f;
+        const bool linear = renderer(draft.frame).linear_probes;
+        const float spacing = linear ? 96.f : 16.f;
         std::map<std::uint32_t, std::uint32_t> selections;
         auto &stats = draft.result.updates->observations;
         const auto first = static_cast<std::uint32_t>(scene.baked_volumes.size() + 1);
@@ -241,7 +243,7 @@ namespace qcodex::pipeline::ff {
             if (!region.sample) {
                 for (unsigned i = 0; i < atlases.size(); ++i) {
                     if (atlases[i].accepts(region.bounds)) {
-                        region.sample = atlases[i].allocate(region.bounds, spacing, ff24 ? .1f : 0.f);
+                        region.sample = atlases[i].allocate(region.bounds, spacing, linear ? .1f : 0.f);
                         if (region.sample) {
                             region.volume = first + i;
                             ++stats.probe_regions;
@@ -269,6 +271,34 @@ namespace qcodex::pipeline::ff {
             if (model.cancel.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
+            }
+            const auto &atlas = atlases[i];
+            if (atlas.queries.empty() && !quads.has_color) {
+                continue;
+            }
+            const auto field = volume_resources(draft.prefix, first + i)[0] + "/field";
+            const auto bytes = std::as_bytes(std::span(atlas.data));
+            model.plan.resources.emplace_back(field,
+                PassBuffer{bytes.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, {bytes.begin(), bytes.end()}},
+                true);
+            if (quads.has_color) {
+                auto code = std::make_shared<std::string>("#define FF_QUAD_PROBES 1\n#define FF_NETWORK_STRIDE " +
+                    std::to_string(atlas.network_stride) + "\n");
+                if (atlas.header.ranges[9].size) {
+                    code->append("#define FF_SEPARATE_PROBES 1\n");
+                }
+                code->append(shader);
+                for (const auto &[index, batch] : quads.batches) {
+                    if (batch.material.displacement != UINT32_MAX) {
+                        continue;
+                    }
+                    PassCompute pass{{"ff-probe-field.hlsl", code},
+                        "cs_probe_field",
+                        {1, 1, 1},
+                        {{0, 0, field}, {0, 1, batch.records}, {0, 2, batch.records + "/dc"}}};
+                    pass.indirect = {batch.records + "/dispatch", 0};
+                    model.plan.passes.push_back({field + "/quads/" + std::to_string(index), std::move(pass)});
+                }
             }
             if (!atlases[i].queries.empty()) {
                 stats.probe_queries += static_cast<std::uint32_t>(atlases[i].queries.size());

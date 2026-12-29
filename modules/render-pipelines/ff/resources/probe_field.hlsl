@@ -1,8 +1,13 @@
 // FF 分区表与分派点都是不可变输入。每个线程只拥有一个低频纹素及其六个高频纹素。
 [[vk::binding(0, 0)]] ByteAddressBuffer field;
+#ifdef FF_QUAD_PROBES
+[[vk::binding(1,0)]] ByteAddressBuffer quadRecords;
+[[vk::binding(2,0)]] RWStructuredBuffer<float4> quadDC;
+#else
 [[vk::binding(1, 0)]] StructuredBuffer<uint4> queries;
 [[vk::binding(2, 0), vk::image_format("rgba16f")]] RWTexture3D<float4> irradiance;
 [[vk::binding(3, 0), vk::image_format("rgba16f")]] RWTexture3D<float4> bands;
+#endif
 
 uint start_of(uint t) { return field.Load(48 + 8 * t); }
 uint length_of(uint t) { return field.Load(52 + 8 * t); }
@@ -110,6 +115,11 @@ float4 unpack_bytes(uint v) {
     return float4(uint4(v, v >> 8, v >> 16, v >> 24) & 255) / 127.0 - 1.0;
 }
 
+#ifdef FF_QUAD_PROBES
+[numthreads(1,1,1)]
+void cs_probe_field(uint3 tid : SV_DispatchThreadID) {
+    const float3 position = asfloat(quadRecords.Load3(tid.x * 60));
+#else
 [numthreads(64, 1, 1)]
 void cs_probe_field(uint3 tid : SV_DispatchThreadID) {
     uint count, stride;
@@ -118,6 +128,7 @@ void cs_probe_field(uint3 tid : SV_DispatchThreadID) {
     const uint4 query = queries[tid.x];
     const uint3 at = uint3(query.w & 63, (query.w >> 6) & 63, query.w >> 12);
     const float3 position = asfloat(query.xyz);
+#endif
     uint ids[8];
     float sum = 0.0;
     float3 dc = 0.0;
@@ -153,6 +164,9 @@ void cs_probe_field(uint3 tid : SV_DispatchThreadID) {
         }
     }
     const bool valid = sum > 1e-5 && all(isfinite(dc));
+#ifdef FF_QUAD_PROBES
+    if (valid) quadDC[tid.x] = float4(dc / sum, 1);
+#else
     irradiance[at] = valid ? float4(dc / sum, 1.0) : 0.0;
     const float3 factor = select(dc > 0.0, 0.5 / max(dc, 1e-30), 0.0.xxx);
     [unroll] for (uint band = 0; band < 8; ++band) sh[band] = saturate(0.5 + sh[band] * factor);
@@ -162,4 +176,5 @@ void cs_probe_field(uint3 tid : SV_DispatchThreadID) {
     bands[at + uint3(64,64,0)] = float4(sh[6], sh[4].r);
     bands[at + uint3(0,128,0)] = float4(sh[4].gb, sh[7].rg);
     bands[at + uint3(64,128,0)] = float4(sh[7].b, sh[3]);
+#endif
 }

@@ -42,9 +42,7 @@ namespace qcodex::asset_readers::ff24::native {
     } // namespace
     bool model_export_source(const serialization::Memory &memory,
         std::size_t at,
-        const asset::ModelGeometry &model,
-        const asset::AppearanceData &appearance,
-        asset::ModelSourceData &operation_output,
+        asset::ModelGeometry &model,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         if ((stop).stop_requested()) {
@@ -60,26 +58,26 @@ namespace qcodex::asset_readers::ff24::native {
         if (!memory.bytes(at, root.size, header, operation_failure)) {
             return false;
         }
-        asset::ModelSourceData result;
-        result.properties.push_back({"header", copied(header)});
+        model.source_properties.push_back({"header", copied(header)});
         ModelBlendShapes blend_shapes;
         if (!read_model_blend_shapes(memory, at, blend_shapes, operation_failure, stop)) {
             return false;
         }
         if (blend_shapes.present) {
-            result.properties.push_back({"blend_shape_header", std::move(blend_shapes.header)});
-            result.properties.push_back({"blend_shape_identifiers", std::move(blend_shapes.identifier_bytes)});
-            result.properties.push_back({"blend_shape_mappings", std::move(blend_shapes.mapping_bytes)});
+            model.source_properties.push_back({"blend_shape_header", std::move(blend_shapes.header)});
+            model.source_properties.push_back({"blend_shape_identifiers", std::move(blend_shapes.identifier_bytes)});
+            model.source_properties.push_back({"blend_shape_mappings", std::move(blend_shapes.mapping_bytes)});
         }
         ModelScalarChannels scalar_channels;
         if (!read_model_scalar_channels(memory, at, scalar_channels, operation_failure, stop)) {
             return false;
         }
         if (scalar_channels.present) {
-            result.properties.push_back({"scalar_channel_header", std::move(scalar_channels.header)});
-            result.properties.push_back({"scalar_channel_identifiers", std::move(scalar_channels.identifier_bytes)});
-            result.properties.push_back({"scalar_channel_values", std::move(scalar_channels.value_bytes)});
-            result.properties.push_back({"scalar_channel_matrix", std::move(scalar_channels.matrix_bytes)});
+            model.source_properties.push_back({"scalar_channel_header", std::move(scalar_channels.header)});
+            model.source_properties.push_back(
+                {"scalar_channel_identifiers", std::move(scalar_channels.identifier_bytes)});
+            model.source_properties.push_back({"scalar_channel_values", std::move(scalar_channels.value_bytes)});
+            model.source_properties.push_back({"scalar_channel_matrix", std::move(scalar_channels.matrix_bytes)});
         }
         if (header[root.count_at("lods")]) {
             qcodex::asset_readers::ff24::native::Bytes lods_input_value;
@@ -95,7 +93,7 @@ namespace qcodex::asset_readers::ff24::native {
             if (!range(lods, std::size_t(model.selected_lod) * lod_stride, lod_stride, read_1, operation_failure)) {
                 return false;
             }
-            result.properties.push_back({"lods", copied(std::move(read_1))});
+            model.source_properties.push_back({"lods", copied(std::move(read_1))});
         }
         qcodex::asset_readers::ff24::native::Bytes read_2_input_value;
         if (!material_array(memory,
@@ -106,7 +104,7 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         auto read_2 = std::move(read_2_input_value);
-        result.properties.push_back({"material_handles", std::move(read_2)});
+        model.source_properties.push_back({"material_handles", std::move(read_2)});
         if (model.skeleton) {
             std::optional<std::size_t> bone_at;
             if (!memory.resolve(at + root.at("skeleton"), skeletal.size, bone_at, operation_failure)) {
@@ -122,29 +120,32 @@ namespace qcodex::asset_readers::ff24::native {
             if (!memory.bytes(*bone_at, skeletal.size, read_3, operation_failure)) {
                 return false;
             }
-            result.skeleton_properties.push_back({"header", copied(std::move(read_3))});
+            model.skeleton->source_properties.push_back({"header", copied(std::move(read_3))});
             const auto &skeleton = *model.skeleton;
             ReferenceSkeletonSnapshot skeleton_snapshot;
             if (!decode_reference_skeleton(skeleton.payload.bytes, skeleton_snapshot, operation_failure)) {
                 return false;
             }
-            result.skeleton_properties.push_back({"translation_scale_bits", skeleton_snapshot.translation_scale_bits});
-            result.skeleton_properties.push_back({"attachment_bones", skeleton_snapshot.attachment_bones});
-            result.skeleton_properties.push_back(
+            model.skeleton->source_properties.push_back(
+                {"translation_scale_bits", skeleton_snapshot.translation_scale_bits});
+            model.skeleton->source_properties.push_back({"attachment_bones", skeleton_snapshot.attachment_bones});
+            model.skeleton->source_properties.push_back(
                 {"attachment_translations", skeleton_snapshot.attachment_translations});
-            result.skeleton_properties.push_back({"attachment_rotations", skeleton_snapshot.attachment_rotations});
-            result.skeleton_properties.push_back({"attachment_identifiers", skeleton_snapshot.attachment_identifiers});
+            model.skeleton->source_properties.push_back(
+                {"attachment_rotations", skeleton_snapshot.attachment_rotations});
+            model.skeleton->source_properties.push_back(
+                {"attachment_identifiers", skeleton_snapshot.attachment_identifiers});
             for (const auto &auxiliary : skeleton_snapshot.auxiliary) {
                 const auto prefix = "auxiliary_" + std::to_string(auxiliary.kind) + "_" + auxiliary.key;
-                result.skeleton_properties.push_back({prefix + "_header", auxiliary.header});
+                model.skeleton->source_properties.push_back({prefix + "_header", auxiliary.header});
                 for (std::size_t array = 0; array < auxiliary.arrays.size(); ++array) {
-                    result.skeleton_properties.push_back(
+                    model.skeleton->source_properties.push_back(
                         {prefix + "_array_" + std::to_string(array), auxiliary.arrays[array]});
                 }
                 if (auxiliary.response_points) {
                     for (const auto &points : *auxiliary.response_points) {
-                        result.skeleton_properties.push_back({prefix + "_response_row_" + std::to_string(points.row) +
-                                "_channel_" + std::to_string(points.channel),
+                        model.skeleton->source_properties.push_back({prefix + "_response_row_" +
+                                std::to_string(points.row) + "_channel_" + std::to_string(points.channel),
                             points.values});
                     }
                 }
@@ -154,7 +155,7 @@ namespace qcodex::asset_readers::ff24::native {
                         operation_failure = {"invalid_content", glz::format_error(error, wire)};
                         return false;
                     }
-                    result.skeleton_properties.push_back({prefix + "_cloth_source", std::move(wire)});
+                    model.skeleton->source_properties.push_back({prefix + "_cloth_source", std::move(wire)});
                 }
             }
             const auto count = skeleton.bones.size();
@@ -227,10 +228,10 @@ namespace qcodex::asset_readers::ff24::native {
                     }
                     fields.push_back({"translations", copied(std::move(read_8))});
                 }
-                result.bone_properties.push_back(std::move(fields));
+                model.skeleton->bones[n].source_properties = std::move(fields);
             }
         }
-        for (const auto &mesh : model.meshes) {
+        for (auto &mesh : model.meshes) {
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
                 return false;
@@ -242,58 +243,47 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto &h = record.header;
             const auto &wire = snapshot_layout(record);
-            bool condition_read_13 = static_cast<bool>(!mesh.skin);
-            if (condition_read_13) {
-                bool condition_read_12 = static_cast<bool>(h[0x12]);
-                if (!condition_read_12) {
-                    std::uint32_t read_11;
-                    if (!u32(h, 0x34, read_11, operation_failure)) {
-                        return false;
-                    }
-                    condition_read_12 = static_cast<bool>(read_11);
+            if (!mesh.skin) {
+                std::uint32_t skin_bytes;
+                if (!u32(h, wire.skin_bytes, skin_bytes, operation_failure)) {
+                    return false;
                 }
-                condition_read_13 = static_cast<bool>(condition_read_12);
-            }
-            if (condition_read_13) {
-                operation_failure = diagnostics::Failure{"missing_dependency",
-                    qcodex::localization::message(
-                        "message.model-export.iw_ff24_surface_declares_skin_but_complete_native_skeleton_membership_is_unavailable")};
-                return false;
+                if (h[wire.rigid_count] || skin_bytes) {
+                    operation_failure = diagnostics::Failure{"missing_dependency",
+                        localization::message(
+                            "message.model-export.iw_ff24_surface_declares_skin_but_complete_native_skeleton_membership_is_unavailable")};
+                    return false;
+                }
             }
 
-            asset::MeshSourceData data;
-            data.properties.push_back({"header", copied(h)});
+            mesh.source_properties.push_back({"header", copied(h)});
             const auto &colors = record.colors;
-            std::uint32_t read_17;
-            if (!u32(h, 0x58, read_17, operation_failure)) {
-                return false;
-            }
-            if (read_17 != UINT32_MAX) {
+            if (!colors.empty()) {
                 std::vector<std::uint32_t> layer;
                 layer.reserve(mesh.positions.size());
                 for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
-                    std::uint32_t read_16;
-                    if (!u32(colors, i * 4, read_16, operation_failure)) {
+                    std::uint32_t packed_color;
+                    if (!u32(colors, i * 4, packed_color, operation_failure)) {
                         return false;
                     }
-                    layer.push_back(read_16);
+                    layer.push_back(packed_color);
                 }
-                data.color_layers.push_back(std::move(layer));
+                mesh.color_layers.push_back(std::move(layer));
             }
 
-            data.properties.push_back({"rigid", copied(record.rigid)});
+            mesh.source_properties.push_back({"rigid", std::move(record.rigid)});
             if (record.blend_shapes) {
-                data.properties.push_back({"blend_shapes.header", record.blend_shapes->header});
-                data.properties.push_back({"blend_shapes.controls", record.blend_shapes->controls});
-                data.properties.push_back({"blend_shapes.shared_data", record.blend_shapes->shared_data});
+                mesh.source_properties.push_back({"blend_shapes.header", record.blend_shapes->header});
+                mesh.source_properties.push_back({"blend_shapes.controls", record.blend_shapes->controls});
+                mesh.source_properties.push_back({"blend_shapes.shared_data", record.blend_shapes->shared_data});
             }
-            data.properties.push_back({"complex_skin", copied(record.influences)});
-            if (mesh.tangents) {
-                data.properties.push_back({"tangents", *mesh.tangents});
-            }
-            result.meshes.push_back(std::move(data));
+            mesh.source_properties.push_back({"complex_skin", std::move(record.influences)});
         }
-        for (const auto &material : appearance.materials) {
+        return model.validate(operation_failure);
+    }
+    bool material_export_fields(
+        asset::AppearanceData &appearance, diagnostics::Failure &operation_failure, std::stop_token stop) {
+        for (auto &material : appearance.materials) {
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
                 return false;
@@ -345,8 +335,23 @@ namespace qcodex::asset_readers::ff24::native {
                 }
                 values.push_back(hex(bytes));
             }
-            asset::MaterialSourceData data;
-            data.name = material.logical_key;
+            auto &data = material.native_fields.emplace();
+            for (const auto entry : raw.table_28) {
+                const auto index = unsigned(entry >> 8);
+                if (index < material.texture_slots.size()) {
+                    material.texture_slots[index].resources.push_back(entry & 255u);
+                }
+            }
+            for (const auto entry : raw.table_38) {
+                const auto index = unsigned(entry >> 8);
+                if (!(entry & 255u) && index < raw.values.size()) {
+                    Bytes bytes;
+                    if (!byte_values(raw.values[index], bytes)) {
+                        return false;
+                    }
+                    material.constants.push_back({0, index, std::move(bytes)});
+                }
+            }
             for (const auto &slot : material.texture_slots) {
                 std::optional<std::string> texture;
                 if (slot.image) {
@@ -358,17 +363,19 @@ namespace qcodex::asset_readers::ff24::native {
                     texture = appearance.images[*slot.image].description.logical_key;
                 }
                 textures.push_back(std::move(texture));
-                data.texture_slots.push_back({slot.index, slot.image, {}});
+                data.bindings.push_back({slot.index, slot.index});
             }
             std::optional<std::string> techset_key;
             if (raw.techset) {
                 techset_key = raw.techset->key;
             }
             const auto name = localization::render(material.logical_key, "en");
+            // glz::obj 借用字符串，十六进制正文必须存活到写入结束。
+            const auto header_hex = hex(h);
             const auto fields = glz::obj{"name",
                 name,
                 "header",
-                hex(h),
+                header_hex,
                 "techset",
                 techset_key,
                 "table_28",
@@ -384,15 +391,7 @@ namespace qcodex::asset_readers::ff24::native {
                 operation_failure = {"invalid_content", glz::format_error(write_error, data.fields_json)};
                 return false;
             }
-            for (const auto &slot : data.texture_slots) {
-                data.bindings.push_back({slot.index, slot.index});
-            }
-            result.materials.push_back(std::move(data));
         }
-        if (!result.validate(model, appearance, operation_failure)) {
-            return false;
-        }
-        operation_output = std::move(result);
-        return true;
+        return appearance.validate_native_fields(operation_failure);
     }
 } // namespace qcodex::asset_readers::ff24::native

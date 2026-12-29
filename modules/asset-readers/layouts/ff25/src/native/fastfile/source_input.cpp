@@ -58,7 +58,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             explicit Lease(std::vector<std::shared_ptr<const io::ReadOnlyFile>> sources,
                 std::shared_ptr<const asset::ISourceLease> parent = {})
                 : sources(std::move(sources)), parent(std::move(parent)) {}
-            bool verify(diagnostics::Failure &operation_failure) const override {
+            bool relation_inputs(asset::RelationInputs &inputs) const override {
+            for (const auto &source : sources) {
+                inputs.files.insert(source->path());
+            }
+            return !parent || inputs.collect(parent);
+        }
+        bool verify(diagnostics::Failure &operation_failure) const override {
                 if (this->parent) {
                     if (!this->parent->verify(operation_failure)) {
                         return false;
@@ -80,7 +86,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         public:
             DecoderLease(std::shared_ptr<const asset::ISourceLease> inputs, std::shared_ptr<const Oodle> decoder)
                 : inputs(std::move(inputs)), decoder(std::move(decoder)) {}
-            bool verify(diagnostics::Failure &operation_failure) const override {
+            bool relation_inputs(asset::RelationInputs &inputs) const override {
+            inputs.decoder = true;
+            return inputs.collect(this->inputs);
+        }
+        bool verify(diagnostics::Failure &operation_failure) const override {
                 if (!this->inputs->verify(operation_failure)) {
                     return false;
                 }
@@ -96,7 +106,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         public:
             std::shared_ptr<const asset::ISourceLease> parent;
             std::vector<asset::SourcePathState> paths;
-            bool verify(diagnostics::Failure &operation_failure) const override {
+            bool relation_inputs(asset::RelationInputs &inputs) const override {
+            for (const auto &state : paths) {
+                if (!state.exists) {
+                    inputs.absent.insert(state.path);
+                } else {
+                    inputs.files.insert(state.path);
+                }
+            }
+            return inputs.collect(parent);
+        }
+        bool verify(diagnostics::Failure &operation_failure) const override {
                 if (!parent->verify(operation_failure)) {
                     return false;
                 }
@@ -358,6 +378,39 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     namespace {
         std::size_t range_cost(const RangedSource &source) {
             return sizeof(RangedSource) + 4096 + (source.blocks ? sizeof(iw_fastfile::Blocks) + 65536 : 0);
+        }
+
+        /// @brief 范围目录只依赖实际 FF/FP 与嵌入区，不使用整个调用图的输入戳。
+        bool range_key(const source::SourceContext &installation,
+            const std::filesystem::path &path,
+            const std::string &revision,
+            const std::optional<EmbeddedRegion> &embedded,
+            std::string &key,
+            diagnostics::Failure &failure) {
+            std::string encoded;
+            io::FieldWriter fields;
+            if (!append_reader_context(fields, installation, failure) ||
+                !io::encode_path(io::path_key(path), encoded, failure)) {
+                return false;
+            }
+            fields.text("ff25.range-source/4");
+            fields.text(revision);
+            fields.text(encoded);
+            fields.flag(embedded.has_value());
+            if (embedded) {
+                fields.number(embedded->ordinal);
+                fields.number(embedded->key);
+                fields.number(embedded->offset);
+                fields.number(embedded->size);
+            }
+            key.assign(fields.bytes.begin(), fields.bytes.end());
+            return true;
+        }
+
+        std::uint64_t retention_cost(const RangedSource &value) {
+            return range_cost(value) + (value.blocks ? 256 * 1024 : 0) + value.input.payload.header.capacity() +
+                value.input.payload.metadata.capacity() + value.input.payload.body.capacity() +
+                value.input.directory_memory.bytes();
         }
 
         bool reserve_directory(SourceInput &input, diagnostics::Failure &failure) {
@@ -625,16 +678,32 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         diagnostics::Failure &failure,
         std::stop_token stop,
         const asset::SourceProgressSink &progress) const {
+        const auto scope = iw_fastfile::input_scope(installation.dependency_root);
+        const auto epoch = cache->generation(scope);
         PhysicalSource physical;
         auto value = std::make_shared<RangedSource>();
         if (!freeze(installation, path, {}, physical, failure, stop) ||
             !load(physical, value->input, failure, stop, progress, LoadMode::ranged)) {
             return false;
         }
-        if (std::ranges::find(value->input.directory.assets, 0xddc67364u, &AssetRange::type_hash) !=
-                value->input.directory.assets.end() &&
-            !prepare_range(value, failure, stop)) {
-            return false;
+        // 目录扫描始终读取本次输入。只有后续需要原生字段的来源才保留前缀及块索引。
+        const auto &assets = value->input.directory.assets;
+        if (std::ranges::any_of(assets, [](const auto &entry) {
+            return entry.type_hash == 0xddc67364u || entry.type_hash == 0x29c39002u || entry.type_hash == 0x8b3aa710u ||
+                entry.type_hash == 0xfbd4eefdu || entry.type_hash == 0x6f332041u || entry.type_hash == 0x2f640f0au ||
+                entry.type_hash == 0xad8ae19du || entry.type_hash == 0x02dbd7a1u;
+        })) {
+            if (!prepare_range(value, failure, stop)) {
+                return false;
+            }
+            if (physical.observation) {
+                std::string key;
+                if (!range_key(installation, physical.path, *physical.observation, {}, key, failure)) {
+                    return false;
+                }
+                cache->retain(key, value, retention_cost(*value), epoch, scope);
+                QCODEX_MEASURE_COUNT(Ff25::IndexedRangePrepared, 1);
+            }
         }
         output = std::move(value);
         return true;
@@ -723,10 +792,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
         const auto scope = iw_fastfile::input_scope(installation.dependency_root);
         const auto epoch = cache->generation(scope);
-        std::string encoded_path;
-        if (!io::encode_path(path, encoded_path, failure)) {
-            return false;
-        }
         PhysicalSource physical;
         if (input_identity.empty() && !freeze(installation, path, embedded, physical, failure, stop)) {
             return false;
@@ -735,16 +800,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             failure = {"source_changed", "Physical inputs have no stable observation"};
             return false;
         }
-        io::FieldWriter fields;
-        if (!append_reader_context(fields, installation, failure)) {
+        std::string key;
+        if (!range_key(installation,
+                path,
+                input_identity.empty() ? *physical.observation : input_identity,
+                embedded,
+                key,
+                failure)) {
             return false;
         }
-        fields.text(std::format("ff25.range-source/3:{}:{}:{}",
-            input_identity.empty() ? *physical.observation : input_identity,
-            encoded_path,
-            embedded ? std::format("{}:{}:{}:{}", embedded->ordinal, embedded->key, embedded->offset, embedded->size)
-                     : ""));
-        const std::string key(fields.bytes.begin(), fields.bytes.end());
         ReadBuilds::Read<RangedSource> build(builds, key, epoch, stop, true);
         if (!build.can_read(failure)) {
             return false;
@@ -753,6 +817,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!cached->input.receipt.lease->verify(failure)) {
                 return false;
             }
+            QCODEX_MEASURE_COUNT(Ff25::RangeSourceReused, 1);
             output = std::move(cached);
             if (reused) {
                 *reused = true;
@@ -770,14 +835,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!prepare_range(value, failure, stop)) {
             return false;
         }
-        const auto cost = range_cost(*value);
-        cache->retain(key,
-            value,
-            cost + (value->blocks ? 256 * 1024 : 0) + value->input.payload.header.capacity() +
-                value->input.payload.metadata.capacity() + value->input.payload.body.capacity() +
-                value->input.directory_memory.bytes(),
-            epoch,
-            scope);
+        cache->retain(key, value, retention_cost(*value), epoch, scope);
         output = std::move(value);
         build.publish(output);
         return true;
@@ -875,6 +933,25 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             build.publish(value);
             output = std::move(value);
             return true;
+        }
+        // 后续完整正文读取也消费首次扫描留下的范围目录。缓存未命中才重新载入物理封装。
+        if (!prepared && !embedded) {
+            std::string indexed_key;
+            if (!range_key(installation, path, *observed, embedded, indexed_key, failure)) {
+                return false;
+            }
+            if (auto indexed = cache->get<RangedSource>(indexed_key, scope)) {
+                if (indexed->input.receipt.path != path || indexed->input.receipt.observation_key != observed ||
+                    indexed->input.embedded != embedded || indexed->input.receipt.patched != patched) {
+                    failure = {"source_changed", "Indexed range differs from the current physical input"};
+                    return false;
+                }
+                if (!indexed->input.receipt.lease->verify(failure)) {
+                    return false;
+                }
+                prepared = std::move(indexed);
+                QCODEX_MEASURE_COUNT(Ff25::IndexedDirectoryReused, 1);
+            }
         }
         auto value = std::make_shared<SourceInput>();
         if (prepared) {

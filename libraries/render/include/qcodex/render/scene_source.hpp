@@ -3,6 +3,11 @@
 #include <string_view>
 namespace qcodex::render {
     std::string_view scene_shader_source(bool dual = false);
+    /// @brief 静态和动态贴花共用的表面解码函数，不含资源声明。
+    std::string_view decal_surface_source();
+    /// @brief 为已知公共入口选择仅包含所需声明的编译单元，其他程序保留完整源码。
+    std::shared_ptr<const std::string> scene_entry_source(
+        const std::shared_ptr<const std::string> &, std::string_view, shader::Stage);
     /**
      * @brief 内置帧处理 HLSL 资源的明确选择，不包含来源游戏 shader 解释。
      */

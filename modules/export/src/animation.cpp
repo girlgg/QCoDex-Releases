@@ -1,3 +1,4 @@
+#include "export_inputs.hpp"
 #include <qcodex/localization/message.hpp>
 #include "animation.hpp"
 #include "codec.hpp"
@@ -74,7 +75,7 @@ namespace qcodex::exporting::detail {
             }
             return true;
         };
-        if (!check(source, operation_failure)) {
+        if (!check(*source, operation_failure)) {
             return false;
         }
 
@@ -88,7 +89,7 @@ namespace qcodex::exporting::detail {
     }
     bool AnimationExport::inputs(std::string &output, diagnostics::Failure &failure) const {
         animation_input::Record animation;
-        if (!input(source, source.asset, source.data.animation.payload, animation, failure)) {
+        if (!input(*source, source->asset, source->data.animation.payload, animation, failure)) {
             return false;
         }
         std::vector<animation_input::Record> records;
@@ -102,23 +103,25 @@ namespace qcodex::exporting::detail {
         }
         return encode_json_record(records, output, failure);
     }
-    bool prepare_animation(const SourceData &source_data,
-        const ExecuteRequest &request,
+    bool prepare_animation(const PrepareRequest &input,
         const AnimationConfiguration &config,
         AnimationExport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
+        const auto &source_data = input.source;
         const auto &catalog = source_data.catalog;
         const auto &ref = source_data.ref;
         AnimationExport out;
-        asset::AnimationReadOptions options;
-
-        asset::SourceAnimation read_1;
-        if (!catalog.animation(source_data.installation, ref, read_1, operation_failure, options, stop)) {
-            return false;
+        input.inputs.record(bool(input.inputs.animation));
+        if (input.inputs.animation) {
+            out.source = input.inputs.animation;
+        } else {
+            if (!catalog.animation_shared(source_data.installation, ref, out.source, operation_failure, {}, stop)) {
+                return false;
+            }
+            input.inputs.animation = out.source;
         }
-        out.source = std::move(read_1);
-        const auto &doc = out.source.data.animation;
+        const auto &doc = out.source->data.animation;
         if (!doc.numframes ||
             std::ranges::find(doc.capabilities.playback_modes, asset::AnimPlaybackMode::lerp_to_target) ==
                 doc.capabilities.playback_modes.end()) {
@@ -135,15 +138,26 @@ namespace qcodex::exporting::detail {
             return false;
         }
         if (config.bind_model) {
-            if (!protect(source_data.installation, config.bind_model->source_path, request.output, operation_failure)) {
+            if (!protect(
+                    source_data.installation, config.bind_model->source_path, input.target.output, operation_failure)) {
                 return false;
             }
 
-            asset::SourceSkeleton read_2;
-            if (!catalog.skeleton(source_data.installation, *config.bind_model, read_2, operation_failure, stop)) {
-                return false;
+            auto &skeletons = input.inputs.skeletons;
+            const auto found = std::ranges::find_if(skeletons, [&](const auto &value) {
+                return value->asset == *config.bind_model;
+            });
+            input.inputs.record(found != skeletons.end());
+            if (found != skeletons.end()) {
+                out.bound = *found;
+            } else {
+                auto source = std::make_shared<asset::SourceSkeleton>();
+                if (!catalog.skeleton(source_data.installation, *config.bind_model, *source, operation_failure, stop)) {
+                    return false;
+                }
+                out.bound = std::move(source);
+                skeletons.push_back(out.bound);
             }
-            out.bound = std::move(read_2);
             const auto &skeleton = out.bound->skeleton;
             if (!skeleton.bind_pose_verified) {
                 operation_failure = invalid(
@@ -155,8 +169,8 @@ namespace qcodex::exporting::detail {
                     diagnostics::Failure{"reference_pose_only", out.bound->reference_pose_only->message};
                 return false;
             }
-            if (out.source.name_dictionary && out.bound->name_dictionary &&
-                out.source.name_dictionary->identity != out.bound->name_dictionary->identity) {
+            if (out.source->name_dictionary && out.bound->name_dictionary &&
+                out.source->name_dictionary->identity != out.bound->name_dictionary->identity) {
                 operation_failure = diagnostics::Failure{"name_dictionary_changed",
                     qcodex::localization::message(
                         "message.animation.animation_and_skeleton_use_different_name_snapshots_retry_export")};
@@ -221,7 +235,7 @@ namespace qcodex::exporting::detail {
         Transaction &transaction,
         const std::filesystem::path &file,
         diagnostics::Failure &operation_failure) {
-        const auto &doc = prepared.source.data.animation;
+        const auto &doc = prepared.source->data.animation;
         return transaction.record(file,
             "primary",
             operation_failure,
@@ -233,7 +247,7 @@ namespace qcodex::exporting::detail {
                 localization::render(
                     localization::message("message.animation.every_frame_0_numframes_1_lerp_to_target"), "en"),
                 "bound",
-                prepared.bound.has_value(),
+                bool(prepared.bound),
                 "identifier_hits",
                 prepared.binding.identifier_hits});
     }

@@ -101,6 +101,8 @@ namespace qcodex::preview::raw_evidence {
         std::uint32_t binding = 0;
         std::string kind = "sampler";
         std::array<std::uint32_t, 3> address{}, filter{};
+        /// @brief 材质绑定请求的各向异性上限，1 表示关闭。
+        std::uint32_t max_anisotropy = 1;
     };
     struct StencilFace {
         std::uint32_t compare = 0, fail = 0, depth_fail = 0, pass = 0;
@@ -197,8 +199,9 @@ template<> struct glz::meta<qcodex::preview::raw_evidence::Resource> {
     template<class T> static constexpr bool skip_if(const T &value, std::string_view, const glz::meta_context &) {
         if constexpr (requires { value.has_value(); }) {
             return !value;
+        } else {
+            return false;
         }
-        return false;
     }
 };
 template<>

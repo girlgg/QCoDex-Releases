@@ -1,0 +1,108 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.selector_alpha",
+    "version": 1,
+    "name": "BF selector transparency",
+    "description": "Frostbite premultiplied forward output",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "selector_alpha.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "selectorAlpha",
+    "fragment_entry": "selectorForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 8
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 8
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "selector_weights",
+        "type": "vec4f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "selector_layout",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "program_variants": [
+      {
+        "key": "skin_selector",
+        "when_u32": {
+          "selector_layout": 1
+        },
+        "vertex_entry": "skinSelector"
+      },
+      {
+        "key": "static_selector",
+        "when_u32": {
+          "selector_layout": 2
+        },
+        "vertex_entry": "staticSelector"
+      },
+      {
+        "key": "compact_skin_selector",
+        "when_u32": {
+          "selector_layout": 3
+        },
+        "vertex_entry": "skinCompactSelector"
+      },
+      {
+        "key": "matrix_selector",
+        "when_u32": {
+          "selector_layout": 4
+        },
+        "vertex_entry": "matrixSelector"
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

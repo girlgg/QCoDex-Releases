@@ -1,0 +1,105 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.masked_glass",
+    "version": 1,
+    "name": "BF masked glass",
+    "description": "Frostbite dual-source transparent surface",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "masked_glass.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "skinMaskedGlass",
+    "fragment_entry": "maskedGlassForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 3
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "transmission_color",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "base_opacity",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "mask_scale",
+        "type": "vec2f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "uv_scale",
+        "type": "vec2f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "gloss",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

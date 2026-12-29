@@ -25,9 +25,22 @@ namespace qcodex::asset_readers::ff25::native {
         class PackageGraph;
     }
     struct FeatureField;
+    struct FeatureRecord;
+    /// @brief 依据地形自身的来源构建和根长度选择表布局，返回值借用包图。
+    const FeatureRecord *terrain_layout(
+        const fastfile::PackageGraph &graph, fastfile::zone::View header, diagnostics::Failure &failure);
+    /// @brief 校验独立裁切图并借用页目录，目录单边必须与高度叶层一致。
+    bool terrain_cutout_directory(const fastfile::PackageGraph &graph,
+        fastfile::zone::View header,
+        unsigned columns,
+        fastfile::ByteSpan &directory,
+        diagnostics::Failure &failure);
     /// @brief 冻结经校验的地形覆盖，仅在完整读取后发布。
     bool freeze_world_terrain(const fastfile::PackageGraph &graph,
         fastfile::zone::View header,
+        const FeatureRecord &root,
+        const fastfile::PackageGraph *cutout_graph,
+        fastfile::zone::View cutout_header,
         asset::SceneTerrainTextureBindings &terrain,
         diagnostics::Failure &failure,
         std::stop_token stop);
@@ -236,6 +249,17 @@ namespace qcodex::asset_readers::ff25::native {
         asset::SceneVirtualTextureSource &,
         diagnostics::Failure &,
         std::stop_token);
+    /// @brief 普通放置的颜色标量来源，独立于地形几何与 AVT 层。
+    struct WorldColorDistribution {
+        float value = -1;
+        std::array<float, 4> mapping{};
+        std::uint32_t dimension = 0;
+        std::optional<fastfile::zone::View> image;
+    };
+    /// @brief 无运行时强制值时，按文件常量、分布图、禁用的顺序选择。
+    bool read_world_color_distribution(
+        const fastfile::PackageGraph &, fastfile::zone::View, WorldColorDistribution &, diagnostics::Failure &);
+
     /// @brief AVT 地形合成使用的原图像表及重排后的层索引。图像表借用输入图，引用标记按原图像表索引保存。
     struct WorldTerrainTextureBindings {
         bool enabled = false;

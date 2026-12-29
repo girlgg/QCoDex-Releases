@@ -9,8 +9,9 @@ add_custom_command(OUTPUT "${energy_table}"
     COMMAND qcodex_ff_energy "${energy_table}"
     DEPENDS qcodex_ff_energy
     VERBATIM)
-add_library(qcodex_ff_pipeline STATIC src/ff.cpp src/terrain.cpp src/terrain_surface.cpp src/sun.cpp src/frame.cpp src/light_grid.cpp src/local_shadows.cpp src/probe_field.cpp "${energy_table}")
+add_library(qcodex_ff_pipeline STATIC src/ff.cpp src/particle_runtime.cpp src/particle_marks.cpp src/particles.cpp src/terrain.cpp src/terrain_surface.cpp src/sun.cpp src/frame.cpp src/light_grid.cpp src/local_shadows.cpp src/probe_field.cpp "${energy_table}")
+target_link_libraries(qcodex_ff_pipeline PRIVATE QCoDex::Serialization)
 target_include_directories(qcodex_ff_pipeline PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_library(QCoDex::FFPipeline ALIAS qcodex_ff_pipeline)
 target_include_directories(qcodex_ff_pipeline PUBLIC include)
-target_link_libraries(qcodex_ff_pipeline PUBLIC QCoDex::PipelineContracts PRIVATE QCoDex::ForwardModel QCoDex::MaterialSurfaceShaders QCoDex::Image qcodex_iw_fastfile)
+target_link_libraries(qcodex_ff_pipeline PUBLIC QCoDex::PipelineContracts PRIVATE QCoDex::ForwardModel QCoDex::MaterialSurfaceShaders QCoDex::MaterialLibrary QCoDex::Image qcodex_iw_fastfile)

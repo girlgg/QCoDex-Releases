@@ -23,6 +23,17 @@ namespace qcodex::pipeline {
         frame.environment[1] = has_environment && lighting.environment_enabled ? lighting.environment_strength : 0;
         frame.environment[2] =
             has_environment && lighting.environment_enabled && lighting.environment_background ? 1.f : 0.f;
+        // 球谐系数只用 xyz。w 保存灯架的三个独立增益、背景上下端线性颜色。
+        frame.diffuse_sh[0][3] = lighting.diffuse_gain;
+        frame.diffuse_sh[1][3] = lighting.specular_gain;
+        frame.diffuse_sh[2][3] = lighting.background_gain;
+        if (lighting.backdrop != 0) {
+            frame.environment[2] = lighting.backdrop == 1 ? 2.f : 3.f;
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            frame.diffuse_sh[3 + i][3] = lighting.background_top[i];
+            frame.diffuse_sh[6 + i][3] = lighting.background_bottom[i];
+        }
         frame.viewport[3] = static_cast<std::uint32_t>(mode) | (lighting.environment_illumination ? 0u : 256u);
         frame.frame_sequence = {static_cast<std::uint32_t>(frame_ordinal),
             static_cast<std::uint32_t>(frame_ordinal >> 32),

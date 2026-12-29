@@ -395,7 +395,8 @@ namespace qcodex::asset_readers::ff25::native {
     bool Streams::open_images(const source::SourceContext &installation,
         Streams &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token cancel) {
+        std::stop_token cancel,
+        cache::ICache *indices) {
         Paths roots;
         if (!stream_roots(installation, roots, operation_failure)) {
             return false;
@@ -427,13 +428,14 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         Streams result;
-        if (!result.initialize(std::move(roots), operation_failure, cancel)) {
+        if (!result.initialize(std::move(roots), operation_failure, cancel, indices)) {
             return false;
         }
         operation_output = std::move(result);
         return true;
     }
-    bool Streams::initialize(Paths roots, diagnostics::Failure &operation_failure, std::stop_token cancel) {
+    bool Streams::initialize(
+        Paths roots, diagnostics::Failure &operation_failure, std::stop_token cancel, cache::ICache *indices) {
         QCODEX_MEASURE_SCOPE(Ff25::OpenStreams);
         Paths paths;
         auto membership = std::make_shared<MembershipLease>();
@@ -452,6 +454,24 @@ namespace qcodex::asset_readers::ff25::native {
             }
             auto file = std::make_shared<io::ReadOnlyFile>(std::move(read_1));
             const auto size = file->opened_observation().size;
+            const auto scope = io::path_scope(path.parent_path());
+            const auto epoch = indices ? indices->generation(scope) : 0;
+            std::string key;
+            const auto revision = file->opened_observation().revision_key();
+            if (indices && revision) {
+                key = "ff25.xsub/1:" + io::path_scope(path) + "|" + *revision;
+                if (auto hit = indices->get<std::vector<Entry>>(key, scope)) {
+                    if (cancel.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    if (!file->verify(operation_failure)) {
+                        return false;
+                    }
+                    packages.push_back({std::move(file), std::move(hit)});
+                    continue;
+                }
+            }
             if (size < 0x7e8) {
                 operation_failure = invalid(qcodex::localization::message("message.streams.xsub_header_is_truncated"));
                 return false;
@@ -498,8 +518,8 @@ namespace qcodex::asset_readers::ff25::native {
             if (!read_bytes(*file, at, static_cast<std::size_t>(count) * 20, raw, operation_failure, cancel)) {
                 return false;
             }
-            Package p{std::move(file), {}};
-            p.entries.reserve(static_cast<std::size_t>(count));
+            auto entries = std::make_shared<std::vector<Entry>>();
+            entries->reserve(static_cast<std::size_t>(count));
             for (std::size_t n = 0; n < count; ++n) {
                 if ((n & 4095) == 0) {
                     if ((cancel).stop_requested()) {
@@ -515,14 +535,21 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!u64(raw, n * 20 + 8, read_3, operation_failure)) {
                     return false;
                 }
-                p.entries.push_back({read_2, read_3});
+                entries->push_back({read_2, read_3});
             }
-            std::ranges::sort(p.entries, {}, &Entry::key);
-            if (!p.file->verify(operation_failure)) {
+            std::ranges::sort(*entries, {}, &Entry::key);
+            if (!file->verify(operation_failure)) {
                 return false;
             }
 
-            packages.push_back(std::move(p));
+            if (indices && revision) {
+                const auto bytes = sizeof(*entries) + entries->capacity() * sizeof(Entry);
+                if (!indices->manage(entries, bytes, operation_failure)) {
+                    return false;
+                }
+                indices->retain(std::move(key), entries, bytes, epoch, scope);
+            }
+            packages.push_back({std::move(file), std::move(entries)});
         }
         if (!membership->verify(operation_failure)) {
             return false;
@@ -549,8 +576,8 @@ namespace qcodex::asset_readers::ff25::native {
         }
         std::optional<StreamData> found;
         for (const auto &p : packages) {
-            auto it = std::ranges::lower_bound(p.entries, key, {}, &Entry::key);
-            for (; it != p.entries.end() && it->key == key; ++it) {
+            auto it = std::ranges::lower_bound(*p.entries, key, {}, &Entry::key);
+            for (; it != p.entries->end() && it->key == key; ++it) {
                 if ((cancel).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
@@ -635,8 +662,8 @@ namespace qcodex::asset_readers::ff25::native {
         }
         std::optional<StreamData> found;
         for (const auto &p : packages) {
-            auto it = std::ranges::lower_bound(p.entries, key, {}, &Entry::key);
-            for (; it != p.entries.end() && it->key == key; ++it) {
+            auto it = std::ranges::lower_bound(*p.entries, key, {}, &Entry::key);
+            for (; it != p.entries->end() && it->key == key; ++it) {
                 if ((cancel).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;

@@ -1,0 +1,24 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.part_mask_depth_uv4",
+    "version": 1,
+    "name": "BF part masked camera depth t4",
+    "description": "Frostbite independent coverage stream and texture",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {"bias_constant": 0, "bias_slope": 0},
+    "source": "mask.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "partMaskDepthUV4",
+    "fragment_entry": "maskCoverage",
+    "param": [{"name": "draw_flags", "type": "u32", "required": true, "default": 0}],
+    "texture": [{
+      "name": "t32",
+      "required": true,
+      "view": "native",
+      "default": [0, 0, 0, 0],
+      "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}
+    }]
+  }
+}

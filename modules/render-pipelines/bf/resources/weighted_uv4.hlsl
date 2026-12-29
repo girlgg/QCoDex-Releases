@@ -1,0 +1,1 @@
+#define BF_WEIGHTED_UV4 1

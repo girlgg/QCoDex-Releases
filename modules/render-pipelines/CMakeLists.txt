@@ -10,3 +10,4 @@ target_link_libraries(qcodex_pipeline_geometry PUBLIC QCoDex::PipelineContracts 
 add_subdirectory(forward)
 add_subdirectory(qcodex)
 add_subdirectory(ff)
+add_subdirectory(bf)

@@ -23,6 +23,9 @@ float terrain_sample(float2 p, uint layer) {
     int2 a = int2(clamp(p, 0.0, terrain.height.z - 1));
     int2 b = min(a + 1, int(terrain.height.z) - 1);
     float2 f = saturate(p - a);
+    a.y += int(layer >> 16);
+    b.y += int(layer >> 16);
+    layer &= 65535u;
     float l = lerp(heights.Load(int4(a,layer,0)), heights.Load(int4(b.x,a.y,layer,0)), f.x);
     float r = lerp(heights.Load(int4(a.x,b.y,layer,0)), heights.Load(int4(b,layer,0)), f.x);
     return terrain.height.x + terrain.height.y * lerp(l, r, f.y);
@@ -48,6 +51,18 @@ TerrainVertex terrain_vertex(uint vertex : SV_VertexID, uint instance : SV_Insta
     uint side = uint(terrain.domain.w);
     uint2 cell = min(uint2(uv * side), side - 1);
     uint layer = pages[cell.y * side + cell.x];
+    // 在整页裁掉的边界，保留相邻有效页最外一行顶点。内部片元由同一覆盖表丢弃。
+    if (layer == 0xffffffffu) {
+        uint2 origin = cell;
+        [unroll] for (uint i = 1; i <= 3; ++i) {
+            uint2 delta = uint2(i & 1, i >> 1);
+            if (layer == 0xffffffffu && all(origin >= delta) && all((uv * side - origin) * delta == 0)) {
+                cell = origin - delta;
+                layer = pages[cell.y * side + cell.x];
+            }
+        }
+        if (layer == 0xffffffffu) layer = 0;
+    }
     float2 p = side == 1 ? uv * (terrain.height.z - 1) : saturate(uv * side - cell) * 256.0 + 2.0;
     precise float z = terrain_sample(p, layer);
     float spacing = terrain.domain.z / (side == 1 ? terrain.height.z - 1 : 256.0 * side);
@@ -194,7 +209,7 @@ void terrain_surface(float2 xy, inout float3 base, inout float3 normal, inout fl
         uint2 offset = uint2(i&1,i>>1);
         float2 weights = lerp(1-f,f,float2(offset));
         float weight = weights.x*weights.y;
-        int4 address = int4(int2(texel)+offset,layer,0);
+        int4 address = int4(int2(texel)+offset+uint2(0,layer >> 16),layer & 65535u,0);
         uint id = uint(page_ids.Load(address)*255+0.5);
         if (id == 255) id = 0;
         if (id >= surface[5] || weight == 0) continue;

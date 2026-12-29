@@ -264,6 +264,7 @@ asset_4a8 = { at = 0x4a8, width = 8, encoding = "FastFile token", action = "asse
 
 [root."82"]
 record = "SuitAnimationPackage"
+alternatives = [{ wire = "suit_animation_row1224", record = "SuitAnimationPackage1224" }]
 
 [struct.SuitAnimationPackage]
 size = 56
@@ -277,3 +278,106 @@ asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset"
 asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x1dccd90 }
 asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x1dccd90 }
 asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x1dccd90 }
+
+# 30138022 / SuitAnimationPackage1224
+[struct.SuitAnimationPackageRow1224]
+size = 1224
+read_order = ["rows_0", "rows_8", "rows_10", "asset_18", "asset_20", "pair_28", "pair_40", "pair_58", "pair_70", "pair_88", "pair_a0", "pair_b8", "pair_d0", "pair_e8", "pair_100", "pair_118", "pair_130", "pair_148", "pair_160", "pair_178", "pair_190", "pair_1a8", "pair_1c0", "pair_1d8", "rows_1f0", "rows_200", "rows_210", "rows_220", "rows_230", "rows_240", "rows_250", "rows_260", "rows_270", "rows_280", "rows_290", "rows_2a0", "rows_2b0", "rows_2c0", "rows_2d0", "rows_2e0", "rows_2f0", "rows_300", "rows_310", "rows_320", "rows_330", "rows_340", "pair_350", "pair_368", "pair_380", "pair_398", "pair_3b0", "pair_3c8", "pair_3e0", "pair_3f8", "pair_410", "pair_428", "pair_440", "asset_4b0", "asset_4b8", "asset_4c0"]
+[struct.SuitAnimationPackageRow1224.fields]
+count_458 = { at = 0x458, width = 4, encoding = "u32 LE" }
+rows_0 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = true, count = "count_458", count_width = 4, element = "SuitAnimationSlot", deferred_count = true }
+count_460 = { at = 0x460, width = 4, encoding = "u32 LE" }
+rows_8 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = true, count = "count_460", count_width = 4, element = "SuitGestureSlot", deferred_count = true }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = true, count = "count_460", count_width = 4, stride = 1, deferred_count = true }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x2120b00 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 121, rva = 0x2120b00 }
+pair_28 = { at = 0x28, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_70 = { at = 0x70, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_88 = { at = 0x88, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_a0 = { at = 0xa0, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_b8 = { at = 0xb8, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_d0 = { at = 0xd0, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_e8 = { at = 0xe8, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_100 = { at = 0x100, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_118 = { at = 0x118, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_130 = { at = 0x130, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_148 = { at = 0x148, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_160 = { at = 0x160, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_178 = { at = 0x178, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_190 = { at = 0x190, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_1a8 = { at = 0x1a8, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_1c0 = { at = 0x1c0, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_1d8 = { at = 0x1d8, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+count_1fc = { at = 0x1fc, width = 2, encoding = "u16 LE" }
+rows_1f0 = { at = 0x1f0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_1fc", count_width = 2, stride = 8, deferred_count = true }
+count_20c = { at = 0x20c, width = 2, encoding = "u16 LE" }
+rows_200 = { at = 0x200, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_20c", count_width = 2, stride = 8, deferred_count = true }
+count_21c = { at = 0x21c, width = 2, encoding = "u16 LE" }
+rows_210 = { at = 0x210, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_21c", count_width = 2, stride = 8, deferred_count = true }
+count_22c = { at = 0x22c, width = 2, encoding = "u16 LE" }
+rows_220 = { at = 0x220, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_22c", count_width = 2, stride = 8, deferred_count = true }
+count_23c = { at = 0x23c, width = 2, encoding = "u16 LE" }
+rows_230 = { at = 0x230, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_23c", count_width = 2, stride = 8, deferred_count = true }
+count_24c = { at = 0x24c, width = 2, encoding = "u16 LE" }
+rows_240 = { at = 0x240, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_24c", count_width = 2, stride = 8, deferred_count = true }
+count_25c = { at = 0x25c, width = 2, encoding = "u16 LE" }
+rows_250 = { at = 0x250, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_25c", count_width = 2, stride = 8, deferred_count = true }
+count_26c = { at = 0x26c, width = 2, encoding = "u16 LE" }
+rows_260 = { at = 0x260, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_26c", count_width = 2, stride = 8, deferred_count = true }
+count_27c = { at = 0x27c, width = 2, encoding = "u16 LE" }
+rows_270 = { at = 0x270, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_27c", count_width = 2, stride = 8, deferred_count = true }
+count_28c = { at = 0x28c, width = 2, encoding = "u16 LE" }
+rows_280 = { at = 0x280, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_28c", count_width = 2, stride = 8, deferred_count = true }
+count_29c = { at = 0x29c, width = 2, encoding = "u16 LE" }
+rows_290 = { at = 0x290, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_29c", count_width = 2, stride = 8, deferred_count = true }
+count_2ac = { at = 0x2ac, width = 2, encoding = "u16 LE" }
+rows_2a0 = { at = 0x2a0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_2ac", count_width = 2, stride = 8, deferred_count = true }
+count_2bc = { at = 0x2bc, width = 2, encoding = "u16 LE" }
+rows_2b0 = { at = 0x2b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_2bc", count_width = 2, stride = 8, deferred_count = true }
+count_2cc = { at = 0x2cc, width = 2, encoding = "u16 LE" }
+rows_2c0 = { at = 0x2c0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_2cc", count_width = 2, stride = 8, deferred_count = true }
+count_2dc = { at = 0x2dc, width = 2, encoding = "u16 LE" }
+rows_2d0 = { at = 0x2d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_2dc", count_width = 2, stride = 8, deferred_count = true }
+count_2ec = { at = 0x2ec, width = 2, encoding = "u16 LE" }
+rows_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_2ec", count_width = 2, stride = 8, deferred_count = true }
+count_2fc = { at = 0x2fc, width = 2, encoding = "u16 LE" }
+rows_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_2fc", count_width = 2, stride = 8, deferred_count = true }
+count_30c = { at = 0x30c, width = 2, encoding = "u16 LE" }
+rows_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_30c", count_width = 2, stride = 8, deferred_count = true }
+count_31c = { at = 0x31c, width = 2, encoding = "u16 LE" }
+rows_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_31c", count_width = 2, stride = 8, deferred_count = true }
+count_32c = { at = 0x32c, width = 2, encoding = "u16 LE" }
+rows_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_32c", count_width = 2, stride = 8, deferred_count = true }
+count_33c = { at = 0x33c, width = 2, encoding = "u16 LE" }
+rows_330 = { at = 0x330, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_33c", count_width = 2, stride = 8, deferred_count = true }
+count_34c = { at = 0x34c, width = 2, encoding = "u16 LE" }
+rows_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "array", rva = 0x2120b00, alignment = 1, gated = false, count = "count_34c", count_width = 2, stride = 8, deferred_count = true }
+pair_350 = { at = 0x350, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_368 = { at = 0x368, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_380 = { at = 0x380, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_398 = { at = 0x398, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_3b0 = { at = 0x3b0, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_3c8 = { at = 0x3c8, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_3e0 = { at = 0x3e0, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_3f8 = { at = 0x3f8, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_410 = { at = 0x410, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_428 = { at = 0x428, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+pair_440 = { at = 0x440, encoding = "embedded record", action = "embedded", record = "SuitAnimationPair", rva = 0x2120b00 }
+asset_4b0 = { at = 0x4b0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2120b00 }
+asset_4b8 = { at = 0x4b8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2120b00 }
+asset_4c0 = { at = 0x4c0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2120b00 }
+
+[struct.SuitAnimationPackage1224]
+size = 56
+child_stream = 15
+read_order = ["rows", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30"]
+[struct.SuitAnimationPackage1224.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", element = "SuitAnimationPackageRow1224", fixed_count = 8, alignment = 1, gated = true, rva = 0x21204e0, deferred_count = true }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x21204e0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x21204e0 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x21204e0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x21204e0 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x21204e0 }

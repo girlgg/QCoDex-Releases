@@ -220,7 +220,8 @@ namespace qcodex::shader {
 
         if (FAILED(status)) {
             operation_failure = diagnostics::Failure{"invalid_hlsl",
-                errors ? std::string(errors->GetStringPointer(), errors->GetStringLength())
+                errors ? std::string(request.entry_point) + " " +
+                        std::string(errors->GetStringPointer(), errors->GetStringLength())
                        : qcodex::localization::message("message.hlsl.dxc_compilation_failed")};
             return false;
         }
@@ -324,6 +325,10 @@ namespace qcodex::shader {
         }
         artifact.source_sha256 = prepared.source->sha256;
         artifact.key = prepared.key;
+        if (!crypto::sha256(
+                std::as_bytes(std::span(artifact.spirv)), artifact.module_hash, operation_failure, cancel)) {
+            return false;
+        }
         artifact.compiler = compiler_revision();
         if ((cancel).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();

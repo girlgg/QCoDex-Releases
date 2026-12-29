@@ -1,0 +1,1 @@
+#define BF_WEIGHTED_CATEGORY_UV4 1

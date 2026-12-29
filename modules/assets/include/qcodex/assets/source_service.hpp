@@ -160,7 +160,8 @@ namespace qcodex::assets {
             diagnostics::Failure &operation_failure,
             std::stop_token cancel = {},
             const catalog::IReferences *references = nullptr,
-            bool include_body = false) const;
+            asset::RecordProjection projection = asset::RecordProjection::data,
+            asset::RecordBatch *batch = nullptr) const;
         bool text(const source::SourceContext &,
             const asset::AssetRef &,
             asset::SourceText &operation_output,
@@ -352,7 +353,7 @@ namespace qcodex::assets {
             diagnostics::Failure &operation_failure) const;
         bool preview(const asset::SourceReceipt &,
             const asset::AppearanceData *,
-            std::span<const asset::MeshData>,
+            asset::MeshView,
             const asset::SceneGeometry *,
             std::uint32_t,
             const material::InstanceDesc &,

@@ -11,7 +11,9 @@
 namespace qcodex::asset_readers::ff24::catalog_detail {
     enum class MaterialReadPurpose {
         preview,
-        export_fields
+        export_fields,
+        /// @brief 地图保留缺少贴图的原始槽和局部诊断。
+        map_fields
     };
     // One source request owns the appearance, shared image identities and readers.
     class MaterialReader {
@@ -41,7 +43,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         };
         bool sky_inputs(std::shared_ptr<const LoadedSource>, std::size_t, bool, SkyInputs &, diagnostics::Failure &);
         bool prepare(diagnostics::Failure &operation_failure);
-        bool prepare_meshes(std::span<const asset::MeshData>,
+        bool prepare_meshes(asset::MeshView,
             diagnostics::Failure &operation_failure,
             const material::IProgramInputsResolver *resolver,
             const asset::SceneGeometry *scene = nullptr);

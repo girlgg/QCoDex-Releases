@@ -1,0 +1,102 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.pane",
+    "version": 1,
+    "name": "BF scalar transmission",
+    "description": "Frostbite dual-source transparent surface",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": true,
+    "source": "pane.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rigidPane",
+    "fragment_entry": "paneForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 5
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "glass_color",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "opacity_scale",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ]
+  }
+}

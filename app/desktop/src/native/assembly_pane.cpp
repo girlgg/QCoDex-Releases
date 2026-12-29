@@ -4,6 +4,8 @@
 #include <qcodex/localization/catalog.hpp>
 #include <imgui.h>
 #include <algorithm>
+#include <format>
+#include <qcodex/application/notification.hpp>
 
 namespace qcodex::desktop {
     namespace {
@@ -38,6 +40,15 @@ namespace qcodex::desktop {
             return result;
         }
 
+        bool export_menu(std::string_view language) {
+            if (!ImGui::BeginPopupContextItem()) {
+                return false;
+            }
+            const bool chosen = ImGui::MenuItem(localization::translate("ui.ModelExport.submit", language).c_str());
+            ImGui::EndPopup();
+            return chosen;
+        }
+
         struct TreeRow {
             bool open = false;
             bool activate = false;
@@ -49,7 +60,8 @@ namespace qcodex::desktop {
             float height,
             unsigned &selected,
             bool branch,
-            const std::function<void()> &menu = {}) {
+            const std::function<void()> &menu = {},
+            const std::string &detail = {}) {
             ImGui::TableNextRow(ImGuiTableRowFlags_None, height);
             ImGui::TableSetColumnIndex(0);
             ImGui::AlignTextToFramePadding();
@@ -68,16 +80,48 @@ namespace qcodex::desktop {
             if (menu) {
                 menu();
             }
-            ImGui::SetItemTooltip("%s", name.c_str());
+            ImGui::SetItemTooltip("%s", detail.empty() ? name.c_str() : detail.c_str());
             ImGui::TableSetColumnIndex(1);
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("%s", type.c_str());
             return {branch && open, activate};
         }
+
+        /// @brief 仅显示原生配置的部件。名称只用于显示，打开时始终传递完整的冻结资产引用。
+        void draw_part(const auto &part,
+            std::string key,
+            const std::string &type,
+            std::string_view language,
+            float height,
+            unsigned &selected,
+            const std::function<void(const asset::AssetRef &)> &open) {
+            if (key.empty() && part.asset) {
+                key = part.asset->native_key.value_or("");
+            }
+            if (!part.asset && (key.empty() || key == "0000000000000000" || key == "0x0000000000000000")) {
+                return;
+            }
+            const auto label = asset::display_name(part.name && !part.name->empty() ? *part.name : key);
+            const auto issue = part.asset ? localization::Text{}
+                : part.diagnostic         ? part.diagnostic->message
+                                          : localization::message("ui.AssemblyPane.unresolved_part");
+            const auto detail = part.asset ? std::string{} : label + "\n" + localization::render(issue, language);
+            ImGui::PushID(&part);
+            const auto row = tree_row("##part", label, type, height, selected, false, {}, detail);
+            ImGui::PopID();
+            if (row.activate) {
+                if (part.asset) {
+                    open(*part.asset);
+                } else {
+                    application::NotificationCenter::post(application::NotificationLevel::error, issue);
+                }
+            }
+        }
     }
 
-    AssemblyPane::AssemblyPane(const Services &services, Publish publish)
-        : services(services), publish(std::move(publish)), jobs(services.jobs, jobs::Lane::io) {}
+    AssemblyPane::AssemblyPane(const Services &services, Publish publish, Export export_model)
+        : services(services), publish(std::move(publish)), export_model(std::move(export_model)),
+          jobs(services.jobs, jobs::Lane::io) {}
 
     bool AssemblyPane::supports(const asset::AssetRef &ref) const {
         return is_character(ref) || matches(services.workspace.weapons.root_types(ref.identity), ref);
@@ -92,8 +136,6 @@ namespace qcodex::desktop {
         naming.cancel();
         naming = {};
         opened_ref = ref;
-        previewing.cancel();
-        previewing = {};
         standalone_roster.reset();
         failure = {};
         registration = std::move(source);
@@ -103,83 +145,45 @@ namespace qcodex::desktop {
     jobs::Task<AssemblyPane::Roster> AssemblyPane::start_read(
         const source::Registration &source, const asset::AssetRef &ref, bool character) {
         return jobs.launch("desktop.read-assembly",
-            [services = services.workspace, source = source.installation, ref, character](
+            [catalog = &services.workspace.catalog, source = source.installation, ref, character](
                 jobs::TaskContext &task) -> tasks::Result<Roster> {
             diagnostics::Failure failure;
-            const auto stop = task.stop_token();
+            composition::BrowserPage page;
+            if (!composition::read_browser_page(
+                    *catalog, source, std::span(&ref, 1), page, failure, task.stop_token())) {
+                return failure;
+            }
+            if (page.empty()) {
+                return diagnostics::Failure{
+                    "assembly_pending", localization::message("message.catalog-controller.preparing_assembly_rosters")};
+            }
+            auto &item = page.front();
+            if (!item.error_code.empty()) {
+                return diagnostics::Failure{item.error_code, item.error};
+            }
             if (character) {
-                composition::Characters result;
-                if (!services.characters.read_asset(source, ref, result, failure, stop)) {
-                    return failure;
-                }
-                asset::SourceDisplayNames names;
-                names.sources = result.name_sources;
-                names.lookups = result.name_lookups;
-                names.sources.push_back(static_cast<const asset::SourceReceipt &>(result));
-                for (const auto &entry : result.characters) {
-                    names.entries.push_back({entry.asset, entry.names});
-                }
-                bool changed;
-                if (!services.catalog.publish_display_names(source, names, changed, failure, stop)) {
-                    return failure;
-                }
-                return Roster(std::move(result));
+                composition::Characters value;
+                value.characters = std::move(item.characters);
+                value.customization = std::move(item.customization);
+                return Roster(std::move(value));
             }
-            composition::Weapons result;
-            if (!services.weapons.read_asset(source, ref, result, failure, stop)) {
-                return failure;
-            }
-            asset::SourceDisplayNames names;
-            names.sources = result.sources;
-            names.lookups = result.name_lookups;
-            for (const auto &entry : result.weapons) {
-                names.entries.push_back({entry.asset, entry.names});
-            }
-            bool changed;
-            if (!services.catalog.publish_display_names(source, names, changed, failure, stop)) {
-                return failure;
-            }
-            return Roster(std::move(result));
+            composition::Weapons value;
+            value.weapons = std::move(item.weapons);
+            return Roster(std::move(value));
         });
     }
 
     void AssemblyPane::prepare(composition::ModelSource selection) {
-        previewing.cancel();
         failure = {};
-        previewing = start_preview(*registration, std::move(selection));
+        publish(*registration, std::move(selection), failure);
     }
 
     void AssemblyPane::prepare_browser(const source::Registration &source, composition::ModelSource selection) {
-        browser_preview.cancel();
-        browser_error = {};
-        browser_preview = start_preview(source, std::move(selection));
-    }
-
-    jobs::Task<preview::Session> AssemblyPane::start_preview(
-        const source::Registration &source, composition::ModelSource selection) {
-        return jobs.launch("desktop.prepare-assembly",
-            [services = services.workspace, source, selection = std::move(selection)](
-                jobs::TaskContext &task) -> tasks::Result<preview::Session> {
-            preview::Request request;
-            request.inspect_materials = true;
-            request.configuration.values["decode_images"] = true;
-            preview::Session session;
-            diagnostics::Failure failure;
-            if (!application::open_composition(services.previews,
-                    services.characters,
-                    services.weapons,
-                    source.id,
-                    source.installation,
-                    selection,
-                    std::move(request),
-                    session,
-                    failure,
-                    task.stop_token(),
-                    true)) {
-                return failure;
-            }
-            return session;
-        });
+        diagnostics::Failure issue;
+        publish(source, std::move(selection), issue);
+        if (!issue.code.empty() && issue.kind != diagnostics::FailureKind::cancelled) {
+            application::NotificationCenter::post(application::NotificationLevel::error, issue.message);
+        }
     }
 
     void AssemblyPane::poll() {
@@ -201,33 +205,12 @@ namespace qcodex::desktop {
                 failure = result.error();
             }
         }
-        for (auto &[id, root] : browser_rows) {
-            if (root.naming.valid() && root.naming.ready()) {
-                auto result = root.naming.get();
-                root.naming = {};
-                if (result && root.roster) {
-                    merge_names(*root.roster, result.value());
-                } else if (!result) {
-                    root.error = result.error();
-                }
-            }
-        }
-        poll_preview(previewing, failure);
-        poll_preview(browser_preview, browser_error);
     }
 
-    void AssemblyPane::refresh_names(const source::Registration *browser_source) {
+    void AssemblyPane::refresh_names(const source::Registration *) {
         if (standalone_roster && registration && opened_ref && !reading.valid()) {
             naming.cancel();
             naming = start_read(*registration, *opened_ref, is_character(*opened_ref));
-        }
-        if (browser_source) {
-            for (auto &[id, root] : browser_rows) {
-                if (root.roster && !root.task.valid()) {
-                    root.naming.cancel();
-                    root.naming = start_read(*browser_source, root.ref, is_character(root.ref));
-                }
-            }
         }
     }
 
@@ -304,18 +287,6 @@ namespace qcodex::desktop {
         }, target);
     }
 
-    void AssemblyPane::poll_preview(jobs::Task<preview::Session> &task, diagnostics::Failure &error) {
-        if (task.valid() && task.ready()) {
-            auto resolved = task.get();
-            task = {};
-            if (resolved) {
-                publish(std::move(resolved).value());
-            } else {
-                error = resolved.error();
-            }
-        }
-    }
-
     void AssemblyPane::draw_characters(const composition::Characters &roster, std::string_view language) {
         for (const auto &entry : roster.characters) {
             const auto caption =
@@ -328,7 +299,8 @@ namespace qcodex::desktop {
                         asset::preferred_display_name(skin.names, skin.name.value_or(skin.identity), language);
                     ImGui::TextUnformatted(name.c_str());
                     const auto choose = [&](const composition::CharacterPair &pair, composition::CharacterKind kind) {
-                        prepare(character_selection(roster, entry, skin, pair, kind, name));
+                        const auto chosen = services.workspace.characters.next_preview(entry.asset, skin, pair);
+                        prepare(character_selection(roster, entry, skin, chosen, kind, name));
                     };
                     if (skin.previews.standard) {
                         if (ImGui::SmallButton(
@@ -385,29 +357,48 @@ namespace qcodex::desktop {
         }
     }
 
-    void AssemblyPane::BrowserRoot::cancel() const {
-        task.cancel();
-        naming.cancel();
-        for (const auto &[key, read] : attachments) {
-            read.task.cancel();
+    void AssemblyPane::set_browser_rows(composition::BrowserPage rows, std::string_view language) {
+        browser_rows.clear();
+        for (auto &item : rows) {
+            auto &root = browser_rows[item.root.asset_id];
+            if (!item.error_code.empty() && item.characters.empty() && item.weapons.empty()) {
+                root.error = {item.error_code, std::move(item.error)};
+            } else if (is_character(item.root)) {
+                composition::Characters value;
+                value.characters = std::move(item.characters);
+                for (auto &character : value.characters) {
+                    std::stable_partition(character.skins.begin(), character.skins.end(), [&](const auto &skin) {
+                        const auto label =
+                            asset::preferred_display_name(skin.names, skin.name.value_or(skin.identity), language);
+                        return !label.empty() && label != skin.identity;
+                    });
+                }
+                value.customization = std::move(item.customization);
+                root.roster = std::move(value);
+            } else {
+                composition::Weapons value;
+                value.weapons = std::move(item.weapons);
+                for (auto &weapon : value.weapons) {
+                    const auto named = [&](const composition::WeaponAppearance &appearance) {
+                        if (!appearance.name) {
+                            return false;
+                        }
+                        const auto label = localization::render(*appearance.name, language);
+                        return !label.empty() && label != appearance.selection;
+                    };
+                    std::stable_partition(weapon.default_variants.begin(), weapon.default_variants.end(), named);
+                    std::stable_partition(weapon.blueprints.begin(), weapon.blueprints.end(), named);
+                }
+                root.roster = std::move(value);
+                for (auto &slots : item.appearances) {
+                    root.attachments.emplace(slots.selection, std::move(slots));
+                }
+            }
         }
     }
 
-    void AssemblyPane::retain_browser_rows(std::span<const catalog::CatalogEntry> rows) {
-        std::erase_if(browser_rows, [&](const auto &item) {
-            if (std::ranges::find(rows, item.second.ref, &catalog::CatalogEntry::ref) != rows.end()) {
-                return false;
-            }
-            item.second.cancel();
-            return true;
-        });
-    }
-
     void AssemblyPane::reset_browser() {
-        retain_browser_rows({});
-        browser_preview.cancel();
-        browser_preview = {};
-        browser_error = {};
+        browser_rows.clear();
         browser_selection = 0;
     }
 
@@ -418,36 +409,25 @@ namespace qcodex::desktop {
         const std::function<void()> &root_menu,
         const std::function<void(const asset::AssetRef &)> &open_part) {
         const bool character = is_character(entry.ref);
-        const auto name = asset::display_name(entry.display_names
-                ? asset::preferred_display_name(*entry.display_names, entry.name, language)
-                : entry.name);
+        const auto name = asset::display_name(composition::browser_name(entry, language));
         const auto type =
             localization::translate(character ? "ui.AssemblyPane.character" : "ui.AssemblyPane.weapon", language);
         ImGui::PushID(entry.ref.asset_id.c_str());
         if (tree_row("##root", name, type, height, browser_selection, true, root_menu).open) {
-            auto [found, inserted] = browser_rows.try_emplace(entry.ref.asset_id);
-            auto &root = found->second;
-            if (inserted) {
-                root.ref = entry.ref;
-                root.task = start_read(source, root.ref, character);
-            }
-            if (root.task.valid() && root.task.ready()) {
-                auto result = root.task.get();
-                root.task = {};
-                if (result) {
-                    root.roster = std::move(result).value();
-                } else {
-                    root.error = result.error();
-                }
-            }
-            if (root.task.valid()) {
-                tree_row("##loading",
-                    localization::translate("ui.AssemblyPane.reading_relationships", language),
+            const auto found = browser_rows.find(entry.ref.asset_id);
+            if (found == browser_rows.end()) {
+                tree_row("##incomplete",
+                    localization::translate("ui.AssemblyPane.index_incomplete", language),
                     {},
                     height,
                     browser_selection,
                     false);
-            } else if (!root.error.code.empty()) {
+                ImGui::TreePop();
+                ImGui::PopID();
+                return;
+            }
+            auto &root = found->second;
+            if (!root.error.code.empty()) {
                 tree_row("##error",
                     localization::render(root.error.message, language),
                     {},
@@ -462,6 +442,18 @@ namespace qcodex::desktop {
                             return character.skins.empty();
                         });
                         draw_browser_characters(value, source, language, height, open_part);
+                        for (const auto &id : entry.assembly_sources) {
+                            const auto other = browser_rows.find(id);
+                            if (other == browser_rows.end() || !other->second.roster) {
+                                continue;
+                            }
+                            const auto *additional = std::get_if<composition::Characters>(&*other->second.roster);
+                            if (additional) {
+                                ImGui::PushID(id.c_str());
+                                draw_browser_characters(*additional, source, language, height, open_part);
+                                ImGui::PopID();
+                            }
+                        }
                     } else {
                         empty = std::ranges::all_of(value.weapons, [](const auto &weapon) {
                             return !weapon.default_appearance && weapon.default_variants.empty() &&
@@ -512,15 +504,35 @@ namespace qcodex::desktop {
                 if (tree_row("##skin", name, skin_type, height, browser_selection, true).open) {
                     const auto draw_pair =
                         [&](const char *id, const char *label, const auto &pair, composition::CharacterKind kind) {
-                        if (pair &&
-                            tree_row(id,
-                                localization::translate(label, language),
-                                model_type,
-                                height,
-                                browser_selection,
-                                false)
-                                .activate) {
-                            prepare_browser(source, character_selection(roster, entry, skin, *pair, kind, name));
+                        if (!pair) {
+                            return;
+                        }
+                        const auto title = localization::translate(label, language);
+                        bool exporting = false;
+                        const auto row = tree_row(id, title, model_type, height, browser_selection, false, [&] {
+                            exporting = export_menu(language);
+                        });
+                        if (exporting || row.activate) {
+                            const auto chosen = exporting
+                                ? *pair
+                                : services.workspace.characters.next_preview(entry.asset, skin, *pair);
+                            auto selection = character_selection(roster, entry, skin, chosen, kind, name);
+                            if (exporting) {
+                                application::AssemblySelection item{entry.asset, {}, name + "_" + title};
+                                auto &request = item.request;
+                                request.resource_id = source.id;
+                                request.root = entry.asset.asset_id;
+                                request.require_assembly = true;
+                                request.operator_ref = entry.identity;
+                                request.skin = skin.identity;
+                                request.character_kind = kind;
+                                request.character_head = selection.head;
+                                request.character_body = selection.body;
+                                request.character_customization = selection.customization;
+                                export_model(source.installation, std::move(item));
+                            } else {
+                                prepare_browser(source, std::move(selection));
+                            }
                         }
                     };
                     draw_pair("##standard",
@@ -532,14 +544,16 @@ namespace qcodex::desktop {
                         skin.previews.variant,
                         composition::CharacterKind::variant);
                     for (const auto &part : skin.components) {
-                        ImGui::PushID(&part);
-                        const auto part_name = asset::display_name(part.name.value_or(
-                            part.asset_id.value_or(part.reference ? std::to_string(*part.reference) : part_type)));
-                        if (tree_row("##part", part_name, part_type, height, browser_selection, false).activate &&
-                            part.asset) {
-                            open_part(*part.asset);
+                        if (!part.asset) {
+                            continue;
                         }
-                        ImGui::PopID();
+                        draw_part(part,
+                            part.reference ? std::format("{:016x}", *part.reference) : std::string{},
+                            part_type,
+                            language,
+                            height,
+                            browser_selection,
+                            open_part);
                     }
                     ImGui::TreePop();
                 }
@@ -567,30 +581,41 @@ namespace qcodex::desktop {
                     appearance.name ? localization::render(*appearance.name, language) : appearance.selection;
                 const bool has_children = appearance.preview || !appearance.parts.empty();
                 if (tree_row("##appearance", label, appearance_type, height, browser_selection, has_children).open) {
-                    if (appearance.preview &&
-                        tree_row("##model",
+                    if (appearance.preview) {
+                        bool exporting = false;
+                        const auto row = tree_row("##model",
                             label,
                             localization::translate("ui.AssemblyPane.model", language),
                             height,
                             browser_selection,
-                            false)
-                            .activate) {
-                        auto selection = *appearance.preview;
-                        selection.display_name = caption;
-                        prepare_browser(source, std::move(selection));
+                            false,
+                            [&] {
+                            exporting = export_menu(language);
+                        });
+                        if (exporting) {
+                            application::AssemblySelection item{entry.asset, {}, caption + "_" + label};
+                            auto &request = item.request;
+                            request.resource_id = source.id;
+                            request.root = entry.asset.asset_id;
+                            request.require_assembly = true;
+                            request.weapon = entry.family;
+                            request.blueprint = composition::BlueprintRequest{{}, appearance.selection};
+                            request.weapon_models = appearance.preview->model_references;
+                            export_model(source.installation, std::move(item));
+                        } else if (row.activate) {
+                            auto selection = *appearance.preview;
+                            selection.display_name = caption;
+                            prepare_browser(source, std::move(selection));
+                        }
                     }
                     for (const auto &part : appearance.parts) {
-                        ImGui::PushID(&part);
-                        const auto name = asset::display_name(part.name.value_or(part.reference));
-                        if (tree_row("##part", name, part_type, height, browser_selection, false).activate &&
-                            part.asset) {
-                            open_part(*part.asset);
-                        }
-                        ImGui::PopID();
+                        draw_part(part, part.reference, part_type, language, height, browser_selection, open_part);
                     }
                     if (appearance.preview) {
-                        auto &read = root.attachments[entry.asset.asset_id + "/" + appearance.selection];
-                        draw_attachment_slots(appearance, source, read, language, height);
+                        const auto slots = root.attachments.find(appearance.selection);
+                        if (slots != root.attachments.end()) {
+                            draw_attachment_slots(appearance, source, slots->second, language, height);
+                        }
                     }
                     ImGui::TreePop();
                 }
@@ -611,42 +636,21 @@ namespace qcodex::desktop {
 
     void AssemblyPane::draw_attachment_slots(const composition::WeaponAppearance &appearance,
         const source::Registration &source,
-        OptionsRead &read,
+        const composition::AppearanceSlots &read,
         std::string_view language,
         float height) {
-        if (!read.task.valid() && !read.options && read.error.code.empty()) {
-            read.task = jobs.launch("desktop.read-attachments",
-                [weapons = &services.workspace.weapons,
-                    installation = source.installation,
-                    selection = *appearance.preview](
-                    jobs::TaskContext &task) -> tasks::Result<composition::WeaponOptions> {
-                composition::WeaponOptions options;
-                diagnostics::Failure failure;
-                if (!weapons->options(installation, selection, options, failure, task.stop_token())) {
-                    return failure;
-                }
-                return options;
-            });
-        }
-        if (read.task.valid() && read.task.ready()) {
-            auto result = read.task.get();
-            read.task = {};
-            if (result) {
-                read.options = std::move(result).value();
-            } else {
-                read.error = result.error();
-            }
-        }
-        if (!read.options) {
-            const auto label = read.task.valid()
-                ? localization::translate("ui.AssemblyPane.reading_relationships", language)
-                : localization::render(read.error.message, language);
-            tree_row("##attachments-state", label, {}, height, browser_selection, false);
+        if (!read.error_code.empty()) {
+            tree_row("##attachments-state",
+                localization::render(read.error, language),
+                {},
+                height,
+                browser_selection,
+                false);
             return;
         }
         const auto attachment = localization::translate("ui.AssemblyPane.attachment", language);
         const auto selected = localization::translate("ui.AssemblyPane.selected", language);
-        for (const auto &slot : read.options->attachment_slots) {
+        for (const auto &slot : read.slots) {
             ImGui::PushID(slot.id.c_str());
             if (tree_row("##slot",
                     localization::render(slot.label, language),
@@ -666,7 +670,7 @@ namespace qcodex::desktop {
                         !slot.unavailable && !option.unavailable) {
                         composition::WeaponConfiguration selection;
                         selection.base = *appearance.preview;
-                        for (const auto &other : read.options->attachment_slots) {
+                        for (const auto &other : read.slots) {
                             selection.selections.push_back(
                                 {other.id, other.id == slot.id ? option.id : other.selected});
                         }
@@ -683,11 +687,10 @@ namespace qcodex::desktop {
         if (!failure.code.empty()) {
             ImGui::TextWrapped("%s", localization::render(failure.message, language).c_str());
         }
-        if (reading.valid() || previewing.valid()) {
+        if (reading.valid()) {
             ImGui::TextUnformatted(localization::translate("ui.AssemblyPane.reading_relationships", language).c_str());
             if (ImGui::Button(localization::translate("ui.CharactersPane.cancel", language).c_str())) {
                 reading.cancel();
-                previewing.cancel();
             }
         }
         if (standalone_roster) {

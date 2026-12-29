@@ -1,0 +1,100 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.stem",
+    "version": 1,
+    "name": "BF stem",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "stem.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "staticStem",
+    "fragment_entry": "stemGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 3
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "default": 0,
+        "required": true
+      },
+      {"name":"stem_tint", "type":"vec3f", "required":true, "editable":true, "default":[0,0,0]},
+      {"name":"detail_weight", "type":"f32", "required":true, "editable":true, "default":0},
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "plant_layout",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "dimension": "d2_array"
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ],
+    "program_variants": [
+      {"key": "plant_matrix_wind", "when_u32": {"plant_layout": 10}, "vertex_entry": "matrixWindStem"},
+      {"key": "plant_matrix", "when_u32": {"plant_layout": 9}, "vertex_entry": "matrixStem"},
+      {"key": "plant_parts", "when_u32": {"plant_layout": 1}, "vertex_entry": "partStem"},
+      {"key": "plant_rigid", "when_u32": {"plant_layout": 2}, "vertex_entry": "rigidStem"},
+      {"key": "plant_wind", "when_u32": {"plant_layout": 3}, "vertex_entry": "stemVertex"}
+    ]
+  }
+}

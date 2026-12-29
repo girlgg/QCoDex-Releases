@@ -56,6 +56,8 @@ namespace qcodex::desktop {
             std::shared_ptr<const source::SourceContext> = {},
             bool original_asset = false);
         ~PreviewTab();
+        /// @brief 词库代次或文档变化时批量刷新所有 LOD 的材质名称。
+        void poll_material_names(const names::IDictionary &, std::uint64_t epoch);
         void poll(const preview::Service &, bool automatic_images);
         void draw(
             Inspection &, std::span<const std::unique_ptr<PreviewTab>>, const std::function<void()> &render_options);
@@ -64,6 +66,8 @@ namespace qcodex::desktop {
 
         std::string id, label;
         std::optional<asset::AssetRef> reference;
+        /// @brief 组装去重使用冻结来源和去掉显示名的选择，加载中即可定位。
+        std::optional<preview::CompositionOrigin> assembly;
         preview::Session session;
         std::shared_ptr<const preview::Snapshot> snapshot;
         SceneView view;
@@ -72,7 +76,21 @@ namespace qcodex::desktop {
         diagnostics::Failure failure;
         std::uint64_t notification_id = 0;
         bool pending_registration = true;
+        /// @brief 本轮按原始图像计数。updated 仅包含通过视口发布确认的图像。
+        struct ImageReport {
+            std::uint64_t notification = 0, total = 0, updated = 0, cached = 0, failed = 0, bytes = 0, batches = 0;
+            bool active = false;
+        };
+        ImageReport image_report;
+        /// @brief 同一面板状态供材质列表与桌面脚本操作。
+        ModelMaterials model_materials;
+        bool reveal_materials = false;
+        void apply_material_actions(const ModelMaterials::Actions &);
         bool preparing() const;
+        /// @brief 当前流式地图的状态栏文案键，非流式预览返回空指针。
+        const char *map_status() const;
+        /// @brief 本次按视图读取失败时，文档仍可显示上一批次。返回值仅在下一次轮询前有效。
+        const diagnostics::Failure *map_error() const;
         bool has_texture() const;
         std::string document_title() const;
         bool is_bound_material() const {
@@ -81,6 +99,10 @@ namespace qcodex::desktop {
 
     private:
         struct SourceProgress;
+        struct ImageRound;
+        std::unique_ptr<ImageRound> image_round;
+        void finish_images(bool cancelled, const diagnostics::Failure &error = {});
+        void poll_upgrades(const preview::Service &, const std::shared_ptr<const preview::RenderInput> &);
         /// @brief 资源预览自己的骨骼选择与展开状态，搜索只改变可见行。
         struct SkeletonTree {
             struct Row {
@@ -98,7 +120,7 @@ namespace qcodex::desktop {
         void end_notice();
         void set_progress(application::NotificationProgress);
         void poll_load_progress();
-        void poll_material_images(const preview::Service &, bool enabled);
+        void poll_material_images(const preview::Service &, bool automatic);
         void cancel_material_images();
         ui::ViewportFeedback load_feedback() const;
         void draw_details(Inspection &, std::span<const std::unique_ptr<PreviewTab>>);
@@ -120,16 +142,21 @@ namespace qcodex::desktop {
         std::string language;
         PreviewLayout layout;
         SkeletonTree skeleton_tree;
-        ModelMaterials model_materials;
         OpenBoundMaterial open_bound_material;
         std::optional<ModelMaterials::Binding> material_binding;
         std::optional<std::uint32_t> inspected_material;
         std::shared_ptr<const source::SourceContext> source_installation;
         std::unique_ptr<MaterialDetails> material_details;
+        jobs::Task<names::Snapshot> material_names;
+        std::uint64_t label_epoch = 0;
         jobs::Task<std::shared_ptr<const preview::RenderInput>> material_update;
         jobs::Task<std::shared_ptr<const preview::RenderInput>> image_update;
         std::shared_ptr<const preview::RenderInput> staged_images;
         bool images_attempted = false;
+        std::optional<preview::MapMipView> map_view;
+        /// @brief 取景候选至同一相机的下一次请求之间暂持，仅包含提供方允许交接的状态。
+        std::shared_ptr<const asset::SourceGeometryPreview::MapState> map_transfer;
+        std::chrono::steady_clock::time_point map_settles;
         material::Values material_draft, material_overrides;
         diagnostics::Failure material_failure;
         bool material_width_set = false;
@@ -140,7 +167,6 @@ namespace qcodex::desktop {
         application::NotificationTask notice;
         std::shared_ptr<SourceProgress> source_progress;
         application::NotificationProgress load_progress;
-        std::chrono::steady_clock::time_point load_started;
         std::uint64_t load_generation = 0;
         delegates::Connection events;
         jobs::Task<std::shared_ptr<const preview::RenderInput>> geometry;

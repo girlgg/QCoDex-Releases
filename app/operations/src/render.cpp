@@ -34,7 +34,7 @@ namespace qcodex::application::render_documents {
     struct Report {
         std::string schema = "qcodex.render-result/1";
         glz::raw_json scene, settings;
-        std::string actual_pipeline, recorded_display, model_format, installation_candidate;
+        std::string actual_pipeline, actual_renderer, lighting_source, recorded_display, model_format, installation_candidate;
         std::optional<std::uint32_t> effective_changelist;
         std::string exporter;
         std::uint64_t total = 0, preparation_ns = 0, published = 0, skipped = 0;
@@ -248,6 +248,10 @@ namespace qcodex::application {
                 ? "unknown"
                 : input.geometry.scene->installation_candidate;
             state.report.effective_changelist = input.geometry.scene->effective_changelist;
+            state.report.actual_renderer = state.request.backend->resolve_renderer(
+                *input.geometry.scene, state.request.settings.renderer);
+            state.report.lighting_source = state.request.settings.lights ? "explicit" :
+                (input.geometry.scene->owns_lighting() ? "scene" : "preview");
             state.report.actual_pipeline = pipeline::name(input.geometry.scene->pipeline->kind());
             if (!preview::geometry_description_json(
                     preview::describe_geometry(input.geometry), state.report.scene_json, operation_failure)) {
@@ -344,6 +348,7 @@ namespace qcodex::application {
                 compilation,
                 executor,
                 state->request.validation,
+                catalog,
                 context.stop_token());
             if (!prepared) {
                 auto failure = prepared.error();
@@ -501,6 +506,8 @@ namespace qcodex::application {
         document.installation_candidate = report.installation_candidate;
         document.effective_changelist = report.effective_changelist;
         document.actual_pipeline = report.actual_pipeline;
+        document.actual_renderer = report.actual_renderer;
+        document.lighting_source = report.lighting_source;
         document.recorded_display = report.recorded_display;
         document.exporter = report.exporter;
         document.total = report.total;

@@ -1,3 +1,6 @@
+#include <qcodex/asset_readers/iw_fastfile/read_builds.hpp>
+#include <qcodex/database/records.hpp>
+#include <qcodex/composition/roster_cache.hpp>
 #include <qcodex/cache/contracts.hpp>
 #include <qcodex/localization/message.hpp>
 #include "roster.hpp"
@@ -35,6 +38,9 @@ namespace qcodex::asset_readers::ff24 {
                 std::string revision)
                 : cpu_cache(std::move(cpu_cache)), game(std::move(game)), anchor(std::move(anchor)),
                   view(std::move(view)), lease(std::move(lease)), revision(std::move(revision)) {}
+            void begin_browser() override {
+                browsing = true;
+            }
             std::string_view input_revision() const override {
                 return revision;
             }
@@ -112,6 +118,19 @@ namespace qcodex::asset_readers::ff24 {
                 if (!roster::weapons(cpu_cache, game, view, result.source, failure, stop, progress, &ref, &prepared)) {
                     return false;
                 }
+                if (browsing) {
+                    const auto collect =
+                        [&](const WeaponAppearance &value, WeaponOptions &slots, diagnostics::Failure &issue) {
+                        WeaponAppearance appearance;
+                        return roster::weapon_configuration(
+                            *prepared.records, view, *value.preview, {}, appearance, slots, issue, stop);
+                    };
+                    if (!collect_appearance_slots(result, collect, failure, stop)) {
+                        return false;
+                    }
+                    output = std::move(result);
+                    return true;
+                }
                 if (!result.source.weapons.empty() && result.source.weapons.front().default_appearance &&
                     result.source.weapons.front().default_appearance->preview) {
                     WeaponAppearance appearance;
@@ -139,6 +158,7 @@ namespace qcodex::asset_readers::ff24 {
             }
 
         private:
+            bool browsing = false;
             bool prepare(const asset::AssetRef &ref, diagnostics::Failure &failure, std::stop_token stop) {
                 QCODEX_MEASURE_SCOPE(Ff24::PrepareDefinitionSource);
                 const auto started = std::chrono::steady_clock::now();
@@ -257,6 +277,10 @@ namespace qcodex::asset_readers::ff24 {
                 if (!this->catalog.read_session(installation, view, operation_failure, stop)) {
                     return false;
                 }
+                const composition::RosterCache persistent(this->catalog,view,ref,customization.profile?std::string{}:"ff24.Characters/1:"+installation.text_encoding,stop,"native:24:00000009","native:24:asset");
+                if (persistent.restore(operation_output)) {
+                    return true;
+                }
                 composition::Characters result_input_value;
                 if (!roster::characters(cpu_cache,
                         installation,
@@ -279,6 +303,7 @@ namespace qcodex::asset_readers::ff24 {
                         skin.names.internal_name = skin.name.value_or(skin.identity);
                     }
                 }
+                persistent.remember(result);
                 operation_output = std::move(result);
                 return true;
             }
@@ -398,7 +423,9 @@ namespace qcodex::asset_readers::ff24 {
                     return false;
                 }
                 composition::Characters prepared_characters;
-                if (!roster::characters(cpu_cache,
+                const bool restored=selection.root && !selection.customization.profile &&
+                    composition::RosterCache(this->catalog,view,*selection.root,"ff24.Characters/1:"+installation.text_encoding,stop,"native:24:00000009","native:24:asset").restore(prepared_characters);
+                if (!restored && !roster::characters(cpu_cache,
                         installation,
                         view,
                         {},
@@ -456,6 +483,14 @@ namespace qcodex::asset_readers::ff24 {
             std::shared_ptr<cache::ICache> cpu_cache;
         };
         class Weapons final : public IWeapons {
+            /** @brief 附件树与默认预览共享已经原生核验的配置及模型类别顺序。 */
+            struct BaseConfiguration {
+                WeaponSelection selection;
+                WeaponAppearance appearance;
+                WeaponOptions options;
+                roster::WeaponConfigurationDetails details;
+            };
+            mutable iw_fastfile::ReadBuilds configurations;
 
         public:
             Weapons(const catalog::Service &catalog, std::shared_ptr<cache::ICache> cpu_cache)
@@ -486,6 +521,10 @@ namespace qcodex::asset_readers::ff24 {
                 if (!this->catalog.read_session(installation, view, operation_failure, stop)) {
                     return false;
                 }
+                const composition::RosterCache persistent(this->catalog,view,ref,"ff24.Weapons/1:"+installation.text_encoding,stop,"native:24:00000009","native:24:asset");
+                if (persistent.restore(operation_output)) {
+                    return true;
+                }
                 composition::Weapons result_input_value;
                 if (!roster::weapons(
                         cpu_cache, installation, view, result_input_value, operation_failure, stop, progress, &ref)) {
@@ -495,6 +534,7 @@ namespace qcodex::asset_readers::ff24 {
                 for (auto &row : result.weapons) {
                     row.names.internal_name = row.display_name.value_or(row.family);
                 }
+                persistent.remember(result);
                 operation_output = std::move(result);
                 return true;
             }
@@ -632,7 +672,7 @@ namespace qcodex::asset_readers::ff24 {
                 ModelDocument &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
-                const RosterProgressSink &) const override {
+                const RosterProgressSink &progress) const override {
                 if (selection.viewmodel || selection.dual_wield) {
                     operation_failure = {"first_person_models_unavailable", "没有已核验的第一人称武器模型字段"};
                     return false;
@@ -671,7 +711,7 @@ namespace qcodex::asset_readers::ff24 {
                     operation_output,
                     operation_failure,
                     stop,
-                    native_order);
+                    native_order,progress);
             }
 
         private:
@@ -702,6 +742,36 @@ namespace qcodex::asset_readers::ff24 {
                     failure = {"source_changed", "FF24 weapon root reference changed"};
                     return false;
                 }
+                std::string revision;
+                database::DefinitionInputs inputs;
+                if (!view.definition_revision(revision,inputs,failure)) {
+                    return false;
+                }
+                auto frozen=base;
+                frozen.display_name.clear();
+                const auto key="ff24.weapon-options/1:"+revision+":"+base.root->asset_id+":"+base.blueprint_identity;
+                const auto scope=io::path_scope(installation.dependency_root);
+                const auto epoch=cpu_cache->generation(scope);
+                std::optional<iw_fastfile::ReadBuilds::Read<BaseConfiguration>> build;
+                if (!native_input && selections.empty()) {
+                    build.emplace(configurations,key,epoch,stop);
+                    if (!build->can_read(failure)) {
+                        return false;
+                    }
+                    auto cached=build->value?build->value:cpu_cache->get<BaseConfiguration>(key,scope);
+                    if (cached && cached->selection==frozen && cached->options.lease) {
+                        if (!cached->options.lease->verify(failure)) {
+                            return false;
+                        }
+                        appearance=cached->appearance;
+                        options=cached->options;
+                        if (details) {
+                            *details=cached->details;
+                        }
+                        build->publish(cached);
+                        return true;
+                    }
+                }
                 compression::Oodle decoder;
                 std::shared_ptr<const catalog_detail::LoadedSource> loaded;
                 if (!compression::Oodle::open(decoder, failure, stop) ||
@@ -720,7 +790,7 @@ namespace qcodex::asset_readers::ff24 {
                         original_options,
                         failure,
                         stop,
-                        details ? &original_details : nullptr)) {
+                        &original_details)) {
                     return false;
                 }
                 if (!original.preview) {
@@ -742,6 +812,15 @@ namespace qcodex::asset_readers::ff24 {
                     return false;
                 }
                 if (selections.empty()) {
+                    if (build && !stop.stop_requested()) {
+                        auto cached=std::make_shared<const BaseConfiguration>(BaseConfiguration{std::move(frozen),original,original_options,original_details});
+                        std::uint64_t cost=sizeof(BaseConfiguration)+original.parts.size()*1024;
+                        for (const auto &slot:original_options.attachment_slots) {
+                            cost+=sizeof(WeaponSlot)+slot.options.size()*512;
+                        }
+                        cpu_cache->retain(key,cached,cost,epoch,scope);
+                        build->publish(cached);
+                    }
                     appearance = std::move(original);
                     options = std::move(original_options);
                     if (native_input) {
@@ -769,7 +848,7 @@ namespace qcodex::asset_readers::ff24 {
                 ModelDocument &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
-                std::span<const std::size_t> native_order) const {
+                std::span<const std::size_t> native_order, const RosterProgressSink &progress) const {
                 catalog::ReadSession view;
                 if (!this->catalog.read_session(installation, view, operation_failure, stop)) {
                     return false;
@@ -793,6 +872,9 @@ namespace qcodex::asset_readers::ff24 {
                             qcodex::localization::message(
                                 "message.weapon-service.weapon_part_source_reference_changed")};
                         return false;
+                    }
+                    if (progress) {
+                        progress({"weapon.model",localization::message("message.weapon-service.read_weapon_model_parts"),i,selection.model_asset_ids.size()});
                     }
                     asset::SourceModel read_4;
                     if (!this->catalog.model(installation, ref, read_4, operation_failure, options, stop)) {

@@ -197,8 +197,8 @@ namespace qcodex::composition {
                 return value->asset;
             });
         }
-        std::span<const asset::MeshData> meshes() const {
-            return visit([](const auto &value) -> std::span<const asset::MeshData> {
+        asset::MeshView meshes() const {
+            return visit([](const auto &value) -> asset::MeshView {
                 if constexpr (requires { value->model; }) {
                     return value->model.meshes;
                 } else {

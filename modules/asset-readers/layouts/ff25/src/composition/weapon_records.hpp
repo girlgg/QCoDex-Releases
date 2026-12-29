@@ -2,6 +2,8 @@
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <cstdint>
+#include <memory>
+#include <qcodex/asset/asset_ref.hpp>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,6 +37,8 @@ namespace qcodex::asset_readers::ff25::weapons {
     };
     struct ModelCandidate {
         std::string name, asset_id;
+        /// @brief 预处理会话内从候选查询取得的完整引用，与当前冻结目录同寿命。
+        std::shared_ptr<const asset::AssetRef> reference;
     };
     /// @brief 模型投影的原始键、已解析来源及冻结目录候选；显示名称不建立引用身份。
     struct ModelReference {

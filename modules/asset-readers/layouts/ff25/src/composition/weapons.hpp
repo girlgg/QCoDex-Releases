@@ -42,8 +42,12 @@ namespace qcodex::asset_readers::ff25::weapons {
         std::shared_ptr<memory::Budget> budget;
         mutable memory::Lease projection_charge;
         mutable std::map<std::size_t, WeaponRecord> projections;
+        /// @brief 同一原生来源的不同武器可引用相同模型键，候选保留全部匹配项。
+        mutable ModelNames candidates;
     };
     std::uint64_t projection_cost(const WeaponRecord &);
+    /// @brief 计入候选引用及其私有定位载荷的来源级缓存开销。
+    std::uint64_t candidate_cost(const std::vector<ModelCandidate> &);
     void index_snapshot(const ff::PackageGraph &, SnapshotIndex &);
     /// @brief 从已绑定的武器根读取显示名称键，并返回原始内名槽的字节偏移。
     bool name_key(const ff::PackageGraph &,
@@ -104,6 +108,13 @@ namespace qcodex::asset_readers::ff25::weapons {
         std::optional<bool> dual_wield;
         std::array<composition::WeaponHandAnimations, 2> hand_animations;
     };
+    /// @brief 限于单个武器快照的浏览计算。配件外观不同的候选不得共用解析结果。
+    struct OptionCache {
+        std::map<std::uint64_t, const WeaponRecord *> records;
+        std::map<std::string, const WeaponRecord *> bodies;
+        std::map<std::tuple<std::size_t, std::size_t, std::optional<std::uint64_t>>, composition::WeaponOption> options;
+        std::string key;
+    };
     bool edit(const Snapshot &,
         const catalog::ReadSession &,
         const asset::ProviderPayload &,
@@ -114,7 +125,8 @@ namespace qcodex::asset_readers::ff25::weapons {
         std::stop_token,
         bool verify_inputs = true,
         bool viewmodel = false,
-        std::optional<bool> dual_wield = {});
+        std::optional<bool> dual_wield = {},
+        OptionCache *browser = nullptr);
     bool assemble(composition::ModelSource,
         std::vector<std::shared_ptr<const asset::SourceModel>>,
         std::span<const std::string> tags,

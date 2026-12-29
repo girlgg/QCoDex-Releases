@@ -12,6 +12,10 @@ namespace qcodex::material {
         }
     }
 
+    std::string_view ltc_source() {
+        return surface_shaders().at("ltc.hlsl");
+    }
+
     std::string_view surface_input_source() {
         return surface_shaders().at("surface_input.hlsl");
     }
@@ -22,5 +26,8 @@ namespace qcodex::material {
 
     std::string_view receiver_normal_overlay_source() {
         return surface_shaders().at("receiver_normal_overlay.hlsl");
+    }
+    std::string_view quad_surface_source() {
+        return surface_shaders().at("quad_surface.hlsl");
     }
 }

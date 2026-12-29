@@ -15,13 +15,12 @@ namespace qcodex::exporting::detail {
                 localization::message("message.service.native_extraction"),
                 "qcodex.native",
                 "original"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
+            [](const PrepareRequest &input,
                 const NativeConfiguration &options,
                 NativeExport &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) {
-            return prepare_native(data, request, operation_output, operation_failure, stop);
+            return prepare_native(input, operation_output, operation_failure, stop);
         },
             [](NativeExport &prepared,
                 const NativeConfiguration &options,
@@ -35,14 +34,13 @@ namespace qcodex::exporting::detail {
                 localization::message("message.service.native_extraction"),
                 "qcodex.animation",
                 "original"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
+            [](const PrepareRequest &input,
                 const NativeConfiguration &,
                 OriginalAnimationExport &output,
                 diagnostics::Failure &failure,
                 std::stop_token stop) {
             // 根类型由冻结的导出绑定声明；原始来源提取不以XAnim可采样为前提。
-            return prepare_native(data, request, output, failure, stop);
+            return prepare_native(input, output, failure, stop);
         },
             [](OriginalAnimationExport &prepared,
                 const NativeConfiguration &,
@@ -56,13 +54,12 @@ namespace qcodex::exporting::detail {
                 localization::message("message.service.native_extraction"),
                 "qcodex.model",
                 "original"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
+            [](const PrepareRequest &input,
                 const NativeConfiguration &,
                 OriginalModelExport &output,
                 diagnostics::Failure &failure,
                 std::stop_token stop) {
-            return prepare_native(data, request, output, failure, stop);
+            return prepare_native(input, output, failure, stop);
         },
             [](OriginalModelExport &prepared,
                 const NativeConfiguration &,

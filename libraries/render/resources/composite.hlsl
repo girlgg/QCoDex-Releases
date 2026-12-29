@@ -27,7 +27,12 @@ float display_exposure() {
     if (params.values.y > 0.0 && params.values.z == 0.0) {
         float2 meter = local_meter.Load(int3(0,0,0));
         float mean = meter.x / max(meter.y, 0.000061);
-        if (meter.y > 0.0) ev += log2(0.18) - mean * 1.44269504;
+        float adjustment = log2(0.18) - mean * 1.44269504;
+#ifdef FF_ASSET_METER
+        // Keep detail in pale materials even when dark clothing dominates the foreground.
+        adjustment = clamp(adjustment,-1.5,0.65);
+#endif
+        if (meter.y > 0.0) ev += adjustment;
     }
 #endif
     return exp2(ev);

@@ -42,7 +42,7 @@ namespace qcodex::pipeline {
                     for (std::size_t index = 0; index < scene.meshes.size(); ++index) {
                         materials::PreparedMeshMaterial mesh;
                         mesh.mesh = static_cast<std::uint32_t>(index);
-                        mesh.slot = scene.meshes[index].material_slot;
+                        mesh.slot = scene.meshes.slot(index);
                         mesh.instance = prepared.inspection_material;
                         mesh.placements = std::move(placements[index]);
                         mesh.instance_inputs.resize(mesh.placements.size());
@@ -71,8 +71,6 @@ namespace qcodex::pipeline {
                     return false;
                 }
                 prepare_collision_display(result, source->physics);
-                result.installation_candidate = source->installation_candidate;
-                result.effective_changelist = source->effective_changelist;
             } else if constexpr (std::is_same_v<Source, asset::SourceGeometryPreview>) {
                 const auto &scene = source->scene;
                 const bool collision_only = scene.meshes.empty();
@@ -109,6 +107,10 @@ namespace qcodex::pipeline {
                 mesh.source = source->asset;
             }
             const auto &id = source->identity;
+            if constexpr (std::is_base_of_v<asset::GeometryOrigin, Source>) {
+                result.installation_candidate = source->installation_candidate;
+                result.effective_changelist = source->effective_changelist;
+            }
             result.model_format = id.provider_id + "/" + id.family_id + "/" + id.format_version;
             result.pipeline = owner;
             output = std::move(result);

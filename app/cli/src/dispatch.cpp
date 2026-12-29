@@ -27,7 +27,7 @@ namespace qcodex::cli {
         case Command::material_data:
         case Command::model_data:
         case Command::scene_data:
-            return run_catalog(services, request, output, errors, stop);
+            return run_catalog(services, materials, request, output, errors, stop);
         case Command::capabilities:
         case Command::domains:
         case Command::providers:

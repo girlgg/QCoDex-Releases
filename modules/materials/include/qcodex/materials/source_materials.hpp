@@ -53,14 +53,15 @@ namespace qcodex::materials {
      */
     struct PreparedMeshMaterial {
         std::uint32_t mesh = 0, slot = 0;
-        std::optional<std::uint32_t> material, vertex_candidate;
+        std::optional<std::uint32_t> material;
         std::shared_ptr<const Instance> instance;
         std::optional<asset::DataDiagnostic> diagnostic;
         /// @note 来源、顶点和实例值已闭合，不代表 shader 编译、图像 resident、pass 创建或 GPU 绘制资格同时成立。
         bool inputs_prepared = false;
         /// @brief 同一材质支持结论及当前网格实际启用输入的门禁结果。
         material::SupportAssessment support;
-        std::shared_ptr<const asset::MaterialVertexPreparation> preview_vertex;
+        /// @brief 已选中的原生或预览顶点输入，别名指针保留实际提供方的所有权。
+        std::shared_ptr<const asset::MaterialVertexPreparation> vertex_input;
         bool deforms_vertices = false;
         std::vector<GeometryPlacement> placements;
         std::vector<std::optional<std::uint32_t>> instance_inputs;
@@ -76,6 +77,8 @@ namespace qcodex::materials {
         std::shared_ptr<const asset::AppearanceData> appearance;
         std::vector<PreparedSourceMaterial> materials;
         std::vector<PreparedMeshMaterial> meshes;
+        /// @brief 独立于网格的场景纹理，沿用相同的视图、来源校验和上传规划。
+        std::vector<TextureInput> scene_textures;
         std::map<std::uint32_t, std::shared_ptr<const asset::MaterialPreview>> previews;
     };
     /** @brief 准备可共享的内置执行材质，不编译 shader，不更改原生支持结论。 */
@@ -83,7 +86,7 @@ namespace qcodex::materials {
         const Compiler &, PreparedMaterials &, diagnostics::Failure &, std::stop_token cancel = {});
     bool apply_material_preview(const Compiler &,
         const PreparedMaterials &,
-        std::span<const asset::MeshData>,
+        asset::MeshView,
         std::shared_ptr<const asset::MaterialPreview>,
         PreparedMaterials &operation_output,
         diagnostics::Failure &operation_failure,

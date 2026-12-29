@@ -90,12 +90,20 @@ namespace qcodex::application::material_scan {
         std::optional<std::string> skin, character, character_context, weapon, appearance, weapon_context;
         std::vector<SceneUse> scene_uses;
     };
+    /// @brief 来源网格的材质槽未能绑定到材质行，保留提供方发布的诊断。
+    struct UnboundSlotIssue {
+        std::size_t mesh = 0;
+        std::uint32_t surface = 0, slot = 0;
+        std::string code, message;
+    };
     struct Coverage {
         std::optional<bool> supported_source;
         std::optional<std::uint64_t> unavailable_units, unbound_material_slots, unplaced_parts, skin_attempts,
             failed_skins, incomplete_branches, appearance_attempts, failed_appearances;
         /// @brief 已枚举且记录了材质来源或网格输入准备失败的表面数。
         std::optional<std::uint64_t> unavailable_material_surfaces;
+        /// @brief 仅记录有原始诊断的未绑定槽，索引以各输入来源为准。
+        std::vector<UnboundSlotIssue> unbound_slot_issues;
         bool complete = true;
     };
     struct Branch {

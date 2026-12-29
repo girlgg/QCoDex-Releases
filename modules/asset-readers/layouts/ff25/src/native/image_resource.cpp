@@ -51,8 +51,9 @@ namespace qcodex::asset_readers::ff25::native {
         CdnStore &cdn,
         std::optional<std::uint32_t> mip,
         const asset::StreamProgressSink &progress,
-        std::stop_token stop)
-        : installation(installation), cdn(cdn), mip(mip), progress(progress), stop(stop) {}
+        std::stop_token stop,
+        cache::ICache *indices)
+        : installation(installation), cdn(cdn), mip(mip), progress(progress), stop(stop), indices(indices) {}
     bool ImageStreams::read(std::uint64_t key, std::size_t size, StreamData &output, diagnostics::Failure &failure) {
         QCODEX_MEASURE_SCOPE(Ff25::ReadImageStream);
         if (stop.stop_requested()) {
@@ -61,7 +62,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         std::call_once(streams_once, [&] {
             Streams local;
-            streams_ready = Streams::open_images(installation, local, streams_failure, stop);
+            streams_ready = Streams::open_images(installation, local, streams_failure, stop, indices);
             if (streams_ready) {
                 streams.emplace(std::move(local));
             }
@@ -213,7 +214,8 @@ namespace qcodex::asset_readers::ff25::native {
         CdnStore &cdn,
         asset::SourceMaterialImage &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) try {
+        std::stop_token stop,
+        cache::ICache &indices) try {
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
@@ -255,7 +257,7 @@ namespace qcodex::asset_readers::ff25::native {
                 qcodex::localization::message("message.image-resource.retained_image_key_differs_from_metadata")};
             return false;
         }
-        ImageStreams image_streams(installation, cdn, options.mip, options.stream_progress, stop);
+        ImageStreams image_streams(installation, cdn, options.mip, options.stream_progress, stop, &indices);
         asset::ImageData decoded;
         if (!read_image(input,
                 options,

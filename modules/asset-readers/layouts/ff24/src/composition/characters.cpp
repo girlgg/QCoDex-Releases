@@ -14,7 +14,15 @@ namespace qcodex::asset_readers::ff24::roster {
         /** @brief 一次角色读取持有实际消费的 profile、名单及记录来源；发布前整体重新核验。 */
         struct CharacterInputs final : asset::ISourceLease {
             std::vector<std::shared_ptr<const asset::ISourceLease>> leases;
-            bool verify(diagnostics::Failure &failure) const override {
+            bool relation_inputs(asset::RelationInputs &inputs) const override {
+            for (const auto &lease : leases) {
+                if (!inputs.collect(lease)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        bool verify(diagnostics::Failure &failure) const override {
                 for (const auto &lease : leases) {
                     if (!lease || !lease->verify(failure)) {
                         return false;

@@ -7,20 +7,7 @@ namespace qcodex::exporting::detail {
                 localization::message("message.service.json_material"),
                 "qcodex.material",
                 "json"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
-                const MaterialConfiguration &options,
-                MaterialExport &operation_output,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return prepare_material(data, request, options, operation_output, operation_failure, stop);
-        },
-            [](MaterialExport &prepared,
-                const MaterialConfiguration &options,
-                Transaction &transaction,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return encode_material(prepared, options, transaction, operation_failure, stop);
-        }));
+            prepare_material,
+            encode_material));
     }
 }

@@ -2,6 +2,7 @@
 #include <qcodex/names/service.hpp>
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <set>
 #include <tuple>
 #include <qcodex/measurement/scope.hpp>
@@ -22,12 +23,15 @@ namespace qcodex::catalog {
     }
     bool Service::pending_display_name_sources(const source::SourceContext &context,
         std::span<const std::string> types,
+        std::span<const std::string> browser_types,
+        std::set<std::string> &missing_roots,
         const SourceSelection &selection,
         std::vector<std::filesystem::path> &output,
         diagnostics::Failure &failure,
         std::stop_token stop) const {
         QCODEX_MEASURE_SCOPE(Catalog::CheckDisplayNameCoverage);
         output.clear();
+        missing_roots.clear();
         if (selection.scope == SourceScope::none ||
             (selection.scope == SourceScope::selected && selection.paths.empty())) {
             return true;
@@ -54,6 +58,10 @@ namespace qcodex::catalog {
             if (selection.scope == SourceScope::selected && !selected.contains(path)) {
                 continue;
             }
+            if (!group.missing_roots.empty() && std::ranges::contains(browser_types, group.type_id)) {
+                pending.insert(path);
+                missing_roots.insert(group.missing_roots.begin(), group.missing_roots.end());
+            }
             const source::FormatIdentity identity{group.provider, group.family, group.format_version};
             const source::SourceContext *member;
             if (!source_service.context(context, path, member, failure, group.source_reader, stop, &identity)) {
@@ -73,9 +81,10 @@ namespace qcodex::catalog {
                     description->second.display_name_domains.end()) {
                 continue;
             }
-            const auto reader =
-                detail::display_reader_revision(context, description->second.display_name_reader_revision);
-            if (!reader.empty() && (!detail::persist_display_names(context) || group.name_reader != reader)) {
+            const auto reader = description->second.display_name_reader_revision;
+            if (!reader.empty() &&
+                (!detail::persist_display_names(context) ||
+                    !detail::current_display_reader(group.name_reader, reader))) {
                 pending.insert(path);
             } else {
                 verified += group.assets;
@@ -119,7 +128,6 @@ namespace qcodex::catalog {
             }
         }
         targets = unique_targets;
-        auto outcomes = std::make_shared<DisplayNameOutcomes>();
         std::map<const source::SourceContext *, asset::SourceAdapterDescription> descriptions;
         for (std::size_t begin = 0; begin < targets.size(); begin += 512) {
             if (stop.stop_requested()) {
@@ -170,11 +178,9 @@ namespace qcodex::catalog {
                     }
                     description = descriptions.emplace(member, std::move(value)).first;
                 }
-                const auto reader =
-                    detail::display_reader_revision(context, description->second.display_name_reader_revision);
+                const auto reader = description->second.display_name_reader_revision;
                 const std::lock_guard lock(state->mutex);
-                const auto memory =
-                    state->display_names->find(target.asset.asset_id + ":" + detail::text_encoding_key(context));
+                const auto memory = state->display_names->find(target.asset.asset_id);
                 if (memory != state->display_names->end() && memory->second.entry.asset == target.asset &&
                     memory->second.reader_revision == reader &&
                     memory->second.inputs.catalog_revision == version.catalog_revision &&
@@ -185,8 +191,6 @@ namespace qcodex::catalog {
                             result.push_back(target);
                         } else {
                             ++cached.failed;
-                            outcomes->emplace(
-                                target.asset.asset_id, DisplayNameOutcome{memory->second.entry.read_error, false, {}});
                             if (cached.error.empty()) {
                                 cached.error = memory->second.entry.read_error->message;
                             }
@@ -196,27 +200,21 @@ namespace qcodex::catalog {
                         const bool untranslated =
                             !memory->second.entry.names.chinese && !memory->second.entry.names.english;
                         cached.unavailable += untranslated;
-                        outcomes->emplace(target.asset.asset_id, DisplayNameOutcome{{}, untranslated, {}});
                     }
-                } else if (detail::persist_display_names(context) && found->second.first->reader_revision == reader) {
+                } else if (detail::persist_display_names(context) &&
+                    detail::current_display_reader(found->second.first->reader_revision, reader)) {
                     const bool untranslated =
                         std::ranges::none_of(found->second.first->asset.names, [](const auto &name) {
                         return name.language == "zh-CN" || name.language == "en-US";
                     });
-                    // 未找到语言记录不能证明候选集合永远为空；新补入语言包后必须重新定位。
-                    if (untranslated) {
-                        result.push_back(target);
-                    } else {
-                        ++cached.reused;
-                        outcomes->emplace(target.asset.asset_id, DisplayNameOutcome{{}, false, {}});
-                    }
+                    ++cached.reused;
+                    cached.unavailable += untranslated;
                 } else {
                     result.push_back(target);
                 }
             }
         }
         operation_output = std::move(result);
-        cached.outcomes = std::move(outcomes);
         reused = std::move(cached);
         if (checked_inputs) {
             *checked_inputs = {version.id, dictionary, version.catalog_revision, snapshot.identity.generation};
@@ -303,6 +301,8 @@ namespace qcodex::catalog {
         using LookupKey =
             std::tuple<std::filesystem::path, std::vector<std::string>, std::string, std::string, std::uint16_t>;
         std::map<LookupKey, std::vector<asset::AssetRef>> lookups;
+        std::map<std::string, std::vector<database::NameLookupInput>> lookup_inputs;
+        std::map<std::filesystem::path, std::set<std::string>> language_consumers;
         for (const auto &lookup : names.lookups) {
             QCODEX_MEASURE_SCOPE(Catalog::VerifyDisplayNameLookup);
             auto types = lookup.type_ids;
@@ -333,6 +333,24 @@ namespace qcodex::catalog {
                 } while (query.cursor);
                 std::ranges::sort(matches, order);
                 QCODEX_MEASURE_COUNT(Catalog::DisplayNameLookupQueries, 1);
+            }
+            if (!lookup.owner_asset_id.empty()) {
+                std::uint64_t key = 0;
+                std::string_view digits = lookup.key;
+                if (digits.starts_with("0x")) {
+                    digits.remove_prefix(2);
+                }
+                const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), key, 16);
+                if (parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size() || key > INT64_MAX) {
+                    operation_failure = {"invalid_name_evidence", "Invalid localization lookup key"};
+                    return false;
+                }
+                for (const auto &candidate : matches) {
+                    language_consumers[io::path_key(candidate.source_path)].insert(lookup.owner_asset_id);
+                }
+                for (const auto &type : lookup.type_ids) {
+                    lookup_inputs[lookup.owner_asset_id].push_back({type, lookup.domain, key});
+                }
             }
             auto expected = lookup.matches;
             std::ranges::sort(expected, order);
@@ -366,8 +384,30 @@ namespace qcodex::catalog {
             }
             return true;
         };
+        // 同一来源批次可含多个独立语言键。只让查询过该候选的目标依赖它的实际文件和补丁。
+        std::map<std::string, std::set<std::string>> target_inputs;
+        for (const auto &[path, consumers] : language_consumers) {
+            std::string relative;
+            if (!relative_input(path, relative)) {
+                return false;
+            }
+            for (const auto &consumer : consumers) {
+                target_inputs[consumer].insert(relative);
+            }
+        }
         for (const auto &source : names.sources) {
+            const auto consumers = language_consumers.find(io::path_key(source.path));
             for (const auto &component : source.components) {
+                if (consumers != language_consumers.end()) {
+                    std::string relative;
+                    if (!relative_input(component.path, relative)) {
+                        return false;
+                    }
+                    for (const auto &consumer : consumers->second) {
+                        target_inputs[consumer].insert(relative);
+                    }
+                    continue;
+                }
                 if (!add_input(component.path)) {
                     return false;
                 }
@@ -427,8 +467,7 @@ namespace qcodex::catalog {
                 description = descriptions.emplace(entry_member, std::move(value)).first;
             }
             const auto &entry_description = description->second;
-            const auto reader_revision =
-                detail::display_reader_revision(context, entry_description.display_name_reader_revision);
+            const auto reader_revision = entry_description.display_name_reader_revision;
             readers.emplace(entry.asset.asset_id, reader_revision);
             database::NameUpdate update{stored.id, stored.locator};
             const bool publish_internal = (!entry.read_error || entry.internal_name_verified) &&
@@ -494,7 +533,15 @@ namespace qcodex::catalog {
             }
             if (detail::persist_display_names(context) && !entry.read_error) {
                 update.reader_revision = reader_revision;
+                if (const auto keys = lookup_inputs.find(entry.asset.asset_id); keys != lookup_inputs.end()) {
+                    update.lookups = std::move(keys->second);
+                }
                 update.shared_inputs = common_inputs;
+                if (const auto own = target_inputs.find(entry.asset.asset_id); own != target_inputs.end()) {
+                    for (const auto &path : own->second) {
+                        update.inputs.push_back({version.id, path});
+                    }
+                }
                 std::string relative;
                 if (!relative_input(entry.asset.source_path, relative)) {
                     return false;
@@ -530,7 +577,7 @@ namespace qcodex::catalog {
             bool memory_changed = false, values_changed = false;
             for (const auto &entry : names.entries) {
                 if (!entry.read_error || entry.reusable_failure) {
-                    const auto key = entry.asset.asset_id + ":" + detail::text_encoding_key(context);
+                    const auto &key = entry.asset.asset_id;
                     const auto old = state->display_names->find(key);
                     const auto reader =
                         readers.contains(entry.asset.asset_id) ? readers.at(entry.asset.asset_id) : std::string{};
@@ -722,13 +769,8 @@ namespace qcodex::catalog {
 
         result.publish_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - publish_started).count();
-        auto outcomes = result.outcomes ? std::make_shared<DisplayNameOutcomes>(*result.outcomes)
-                                        : std::make_shared<DisplayNameOutcomes>();
         result.changed = changed;
         for (const auto &entry : names.entries) {
-            outcomes->emplace(entry.asset.asset_id,
-                DisplayNameOutcome{
-                    entry.read_error, !entry.read_error && !entry.names.chinese && !entry.names.english, {}});
             if (entry.read_error) {
                 ++result.failed;
                 if (result.error.empty()) {
@@ -739,7 +781,6 @@ namespace qcodex::catalog {
                 result.unavailable += !entry.names.chinese && !entry.names.english;
             }
         }
-        result.outcomes = std::move(outcomes);
         result.total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         if (progress) {
             progress({"display_names_complete", {}, result.read + result.reused + result.failed, targets.size()});

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <qcodex/database/maintenance.hpp>
 #include <qcodex/database/repositories.hpp>
 #include <qcodex/database/temporary_set.hpp>
@@ -42,6 +43,14 @@ namespace qcodex::database {
         bool file(Id, File &, diagnostics::Failure &) const;
         /// @brief 在冻结视图内按版本及相对路径精确定位，缺失返回空值，不枚举整个版本。
         bool file(Id version, std::string_view relative_path, std::optional<File> &, diagnostics::Failure &) const;
+        /// @brief 在当前只读事务内筛选直接名称，只投影命中的 locator 身份。
+        bool match_direct_names(Id version,
+            std::string_view directory,
+            std::string_view type,
+            std::uint64_t (*hash_name)(std::string_view),
+            std::uint64_t key,
+            std::vector<std::string> &ids,
+            diagnostics::Failure &failure) const;
         bool name_counts(Id version, std::uint64_t &named, std::uint64_t &completed, diagnostics::Failure &) const;
         /** @brief 按类型索引读取名称标记覆盖的小型分组，不构建完整名称目标计划。 */
         bool display_name_coverage(Id version,

@@ -42,11 +42,20 @@ namespace qcodex::render {
     struct SceneInstance {
         Matrix transform = identity_matrix;
         std::array<std::array<float, 4>, 3> normal_columns{{{1, 0, 0, 1}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+        /// @brief 表面绘制以第二法线列的空闲 w 携带放置许可，空间重排时随变换移动。
+        void block_marks(bool blocked) {
+            normal_columns[1][3] = blocked ? 1.f : 0.f;
+        }
+        bool blocks_marks() const {
+            return normal_columns[1][3] != 0.f;
+        }
         std::uint32_t material_channels = 0;
         /// @brief 区内烘焙采样索引加一或表面光照标记，0 表示此放置没有可用记录。
         std::uint32_t baked_sample = 0;
         /// @brief 用于按烘焙体分组绘制的 CPU 索引加一，占原有实例对齐槽。
-        std::uint32_t baked_volume = 0, padding = 0;
+        std::uint32_t baked_volume = 0;
+        /// @brief 网格放置在来源序列中的零基序号。空间划分会重排实例，依放置准备的附加表须按此回查。
+        std::uint32_t placement_index = 0;
         std::array<std::array<float, 4>, 4> material_values{};
     };
     /// @note 沿用仿射实例 ABI：精确逆矩阵、float 法线列和行列式符号；非法或不可表示的变换不产生绘制输出。

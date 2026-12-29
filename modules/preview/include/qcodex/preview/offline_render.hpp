@@ -10,6 +10,7 @@
 #include <qcodex/render/environment_input.hpp>
 #include <qcodex/vulkan/command_batch.hpp>
 #include <functional>
+#include <map>
 namespace qcodex::preview {
     /**
      * @brief 离线帧的投影及逆矩阵和观察点。
@@ -32,6 +33,8 @@ namespace qcodex::preview {
         std::vector<render::MeshViewState> mesh_states;
         std::function<bool(double, std::shared_ptr<const render::ScenePose> &, diagnostics::Failure &)> evaluate;
         std::function<bool(diagnostics::Failure &)> verify;
+        /// @brief 当前替换图像的来源租约，按原始图像槽替换，退回基础图时释放。
+        std::map<std::uint32_t, std::shared_ptr<const asset::ISourceLease>> image_leases;
         /// @brief 桌面冻结时已选择的原环境状态。
         std::optional<std::uint32_t> map_environment_state;
         /// @brief 冻结离屏渲染时的原雾状态选择，0 使用地图默认设置。
@@ -75,6 +78,7 @@ namespace qcodex::preview {
             std::shared_ptr<shader::CompilerCache>,
             jobs::Executor &,
             bool validation,
+            const catalog::Service &,
             std::stop_token);
         bool begin_frame(std::int64_t, double, diagnostics::Failure &operation_failure, std::stop_token = {});
         bool step(std::optional<render::RenderedFrame> &operation_output,
@@ -100,7 +104,8 @@ namespace qcodex::preview {
             bool,
             std::unique_ptr<OfflineRenderer> &,
             diagnostics::Failure &,
-            std::stop_token);
+            std::stop_token,
+            const catalog::Service * = nullptr);
         struct Impl;
         std::shared_ptr<Impl> impl;
     };

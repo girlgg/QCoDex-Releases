@@ -60,6 +60,16 @@ namespace qcodex::render {
         std::optional<std::span<const MapRegionalRainVolume>> map_regional_rain;
         /// @brief 材质预览的时间轴采样，单位秒。
         double material_time_seconds = 0;
+        /// @brief 场景特效播放秒数，独立于天气覆盖和表面材质的历史连续性判断。
+        double effect_time_seconds = 0;
+        /// @brief 独立特效的重播代次、停止根发射的时间和单独显示的根组件。时间单位为秒。
+        std::uint64_t effect_generation = 0;
+        std::optional<double> effect_stop_seconds;
+        std::optional<std::uint32_t> effect_component;
+        /// @brief 地图放置门槛与发射器质量独立，缺省均取最高档。
+        std::uint32_t effect_detail = 3, effect_quality = 3;
+        /// @brief 控制动态特效参与当前视图，不修改天气或表面响应。
+        bool map_effects = true;
         /// @brief 骨骼原始零基索引。即使关闭整架显示也可单独定位。
         std::optional<std::uint32_t> selected_bone;
         /// @brief 普通可见骨骼的不透明度，范围 [0, 1]。
@@ -117,6 +127,10 @@ namespace qcodex::render {
     class FrameUpdate {
     public:
         virtual ~FrameUpdate() = default;
+        /// @brief 在本帧主视图及额外投影视图可见范围确定后、录制前检查约束可见绘制的管线要求。
+        virtual bool validate_visibility(const DrawVisibility &, diagnostics::Failure &) const {
+            return true;
+        }
         /// @brief write 成功后借用本帧额外视图的显示空间裁剪矩阵，顺序与绘制的 projection_index 一致。
         virtual std::span<const Matrix> projection_clips() const {
             return {};

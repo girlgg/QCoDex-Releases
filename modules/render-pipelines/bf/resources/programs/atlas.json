@@ -1,0 +1,83 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.atlas",
+    "version": 1,
+    "name": "BF character atlas surface",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "atlas.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "atlasSurface",
+    "fragment_entry": "atlasGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 14
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "tint_color",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ]
+  }
+}

@@ -33,5 +33,6 @@ namespace qcodex::render {
         std::uint64_t workspace_bytes,
         Environment &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token cancel = {});
+        std::stop_token cancel = {},
+        int studio = 0);
 } // namespace qcodex::render

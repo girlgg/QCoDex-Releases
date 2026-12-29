@@ -48,6 +48,7 @@ namespace qcodex::exporting::detail {
         };
         /// @brief 导出的一项实际成果，显式 null 保留未知格式、输出和错误码。
         struct Item {
+            std::uint64_t input_index = 0, target_index = 0;
             Reference asset;
             std::optional<std::string> code;
             std::vector<std::string> diagnostics;
@@ -55,6 +56,7 @@ namespace qcodex::exporting::detail {
             std::string name;
             std::optional<std::string> output;
             std::string status;
+            std::optional<ProjectReceipt> project;
         };
         struct Contract {
             std::string id;
@@ -110,6 +112,7 @@ namespace qcodex::exporting::detail {
             bool stop_on_failure = false;
         };
         struct Planned {
+            std::uint64_t input_index = 0, target_index = 0;
             Reference asset;
             std::string name, output_name;
             std::optional<Binding> binding;
@@ -128,7 +131,15 @@ namespace qcodex::exporting::detail {
             std::vector<Group> groups;
         };
         /// @brief 冻结计划的呈现，不解释执行游标或改变冻结文件摘要。
+        struct Target {
+            std::string output, filename, existing;
+            bool live = false;
+            bool individual_directories = false;
+            std::vector<Selection> selections;
+        };
         struct Plan {
+            std::uint64_t input_count = 0;
+            std::vector<Target> targets;
             std::uint64_t total = 0, unsupported = 0;
             std::optional<std::uint64_t> generation;
             std::string output, filename;
@@ -138,13 +149,27 @@ namespace qcodex::exporting::detail {
             std::string sha256;
         };
         /// @brief 冻结 JSONL 的完整行；配置保留原始 JSON 交由实际格式解析，来源和选择身份均为已知字段。
+        struct Delivery {
+            std::string output_name;
+            std::optional<Selection> selection;
+        };
+        /// @brief 一个冻结发生项只存一次。首行附带目标策略，纳入文件摘要。
         struct FrozenRow {
             Reference asset;
-            std::string binding_sha256, name, output_name;
-            std::optional<Selection> selection;
+            std::string binding_sha256, name;
+            std::uint64_t input_index = 0;
+            std::vector<Delivery> deliveries;
+            std::optional<std::string> assembly_sha256;
+            std::vector<Target> targets;
+            bool stop_on_failure = false;
         };
         /// @brief 完整导出报告；计数保持 uint64，包含已实际提交的逐项成果。
         struct Report {
+            /// @brief 根来源、模型 LOD 与绑定骨架的读取尝试及复用次数，含预取，不含附件。
+            std::uint64_t source_reads = 0, source_reuses = 0;
+            std::uint64_t opened_groups = 0, reused_groups = 0;
+            /// @brief 批量配置读取实际构建、复用的提供方解析结果数。
+            std::uint64_t package_builds = 0, package_hits = 0;
             bool cancelled = false;
             std::uint64_t cancelled_items = 0, failed = 0;
             std::vector<Item> items;
@@ -528,6 +553,17 @@ namespace qcodex::exporting::detail {
             "invalid_export", qcodex::localization::message("message.codec.unknown_export_status")};
         return false;
     }
+    /// @brief 按原始字节生成小写十六进制，避免无效文本再次破坏 JSON 诊断。
+    inline std::string byte_hex(std::string_view bytes) {
+        constexpr std::string_view digits = "0123456789abcdef";
+        std::string result;
+        result.reserve(bytes.size() * 2);
+        for (const unsigned char byte : bytes) {
+            result.push_back(digits[byte >> 4]);
+            result.push_back(digits[byte & 15]);
+        }
+        return result;
+    }
     inline bool item_record(const Item &value, wire::Item &output, diagnostics::Failure &failure) {
         wire::Item result;
         if (!reference_record(value.asset, result.asset, failure) || !status(value.status, result.status, failure)) {
@@ -543,7 +579,15 @@ namespace qcodex::exporting::detail {
         result.name = localization::render(value.name, "en");
         result.code = value.code;
         result.diagnostics = localization::render_all(value.diagnostics, "en");
+        for (auto &message : result.diagnostics) {
+            if (!io::valid_utf8(message)) {
+                message = "invalid_utf8 diagnostic bytes: " + byte_hex(message);
+            }
+        }
+        result.input_index = value.input_index;
+        result.target_index = value.target_index;
         result.exporter_id = value.exporter_id;
+        result.project = value.project;
         output = std::move(result);
         return true;
     }

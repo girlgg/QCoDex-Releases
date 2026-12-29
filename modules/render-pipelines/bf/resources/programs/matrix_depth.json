@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.matrix_depth",
+    "version": 1,
+    "name": "BF matrix-indexed part depth",
+    "description": "Frostbite independent position and part streams",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "part_matrix.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "matrixDepth",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": true
+  }
+}

@@ -38,7 +38,7 @@ namespace qcodex::asset_readers::ff25 {
             if (std::ranges::find(entries, 0xddc67364u, &ff::AssetRange::type_hash) == entries.end()) {
                 return true;
             }
-            if (!packages.open_names(installation, prepared, names, failure, stop)) {
+            if (!packages.open_names(installation, prepared, names, failure, stop, true)) {
                 return false;
             }
             if (names.source.input_sha256 != input.receipt.input_sha256 || names.declared_slots != entries.size() ||
@@ -216,6 +216,22 @@ namespace qcodex::asset_readers::ff25 {
                 return false;
             }
             const auto &input = prepared ? prepared->input : directory;
+            // 入口模式声明与模型名共享本次扫描固定的目录、补丁和正文页。
+            // 仅有 streaminginfo 的分区由可达请求按需投影，不在扫描时遍历所有分区。
+            if (prepared && std::ranges::any_of(input.directory.assets, [](const auto &asset) {
+                return asset.type_hash == 0x29c39002;
+            })) {
+                ff::PackageLoader::RequestBatch pending;
+                ff::SourceRequestFields fields;
+                diagnostics::Failure issue;
+                if (packages.open_source_requests(installation, prepared, pending, fields, issue, stop)) {
+                    packages.flush_requests(pending, stop);
+                } else if (stop.stop_requested() || issue.code == "source_changed" ||
+                    issue.kind == diagnostics::FailureKind::cancelled) {
+                    operation_failure = std::move(issue);
+                    return false;
+                }
+            }
             static_cast<asset::SourceReceipt &>(result) = input.receipt;
             if (names.source.lease) {
                 result.lease = names.source.lease;

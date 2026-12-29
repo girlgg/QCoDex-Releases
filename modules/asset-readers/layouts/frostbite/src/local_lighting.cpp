@@ -144,16 +144,13 @@ namespace qcodex::asset_readers::frostbite {
     }
 
     bool read_area_light_tables(ContentRead &read, asset::SceneAreaLighting &output, diagnostics::Failure &failure) {
-        std::string digest;
-        if (!read.installation_file_digest(L"bf6.exe", digest, failure)) {
+        if (!read.verify_render_image(failure)) {
             return false;
         }
-        if (digest != "6ad7ec4fa5a8672b51751413baeb5821d5708fb31827795bd668786edcd8cb38") {
-            return unavailable_content(
-                failure, "The installed executable has no verified Frostbite area light lookup layout");
-        }
         asset::SceneAreaLighting prepared;
-        constexpr std::array<std::uint64_t, 2> offsets{144763472, 144697936};
+        // 27309814 RVA 606b8e4、606b900 依次转换 8be6470、8bd6470 的 0x4000 个 float。
+        // 这里使用对应的磁盘文件偏移，层序与 606b931、606b93d 的上传描述一致。
+        constexpr std::array<std::uint64_t, 2> offsets{0x8be4e70, 0x8bd4e70};
         constexpr auto tile_size = asset::SceneAreaLighting::transform_side * asset::SceneAreaLighting::transform_side;
         prepared.transforms.resize(offsets.size() * tile_size);
         for (std::size_t i = 0; i < offsets.size(); ++i) {
@@ -168,7 +165,7 @@ namespace qcodex::asset_readers::frostbite {
             }
         }
 
-        // 1461d60b0 创建 128×128 RGBA16F。14509ea20 为原始绘制写入 4096 次积分采样。
+        // RVA 6260162、6260169 创建 128×128 图像。512928b 为 89f8d05b 写入 4096 次积分采样。
         const auto azimuths = sample_azimuths();
         constexpr auto side = asset::SceneAreaLighting::integral_side;
         prepared.integrals.resize(side * side);

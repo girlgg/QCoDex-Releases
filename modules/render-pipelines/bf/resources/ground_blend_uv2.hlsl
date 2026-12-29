@@ -1,0 +1,2 @@
+#define BF_GROUND_BLEND_UV2 1
+#define BF_GROUND_UV2 1

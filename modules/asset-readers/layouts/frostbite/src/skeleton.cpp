@@ -2,7 +2,9 @@
 #include "transform.hpp"
 
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <bit>
 #include <format>
+#include <numbers>
 #include <set>
 
 namespace qcodex::asset_readers::frostbite {
@@ -165,13 +167,216 @@ namespace qcodex::asset_readers::frostbite {
         return true;
     }
 
+    bool face_eye_binding(const Ebx &poses,
+        std::size_t set,
+        const Ebx &base,
+        std::size_t rest,
+        const Ebx &bundle,
+        std::span<const ModelBundlePart> parts,
+        FaceEyeBinding &output,
+        diagnostics::Failure &failure) {
+        View rows, indices, transforms;
+        if (!poses.array(set + 48, 32, rows, failure) || !base.array(rest + 32, 4, indices, failure) ||
+            !base.array(rest + 40, 48, transforms, failure)) {
+            return false;
+        }
+        if (!contains(poses.bytes.first(poses.data_end), set, 57) || poses.bytes[set + 56] != 1 ||
+            rows.size() != 484 * 32 || indices.size() != 7 * 4 || transforms.size() != 7 * 48) {
+            return unavailable_content(failure, "Unverified Frostbite face pose table dimensions");
+        }
+        FaceEyeBinding result{};
+        std::array<asset::Vec3, 2> positions{};
+        const auto scalar = [](View data, std::size_t at) {
+            return std::bit_cast<float>(little<std::uint32_t>(data, at));
+        };
+        // 0532DC78..0532E88C 取 43..50。052F6394..052F63B8 使用局部编号加回基础姿态。
+        for (std::size_t i = 0; i < result.degrees.size(); ++i) {
+            const auto at = rows.data() - poses.bytes.data() + (43 + i) * 32;
+            std::string_view name;
+            View deltas, local;
+            if (!poses.string(at, name, failure) || !poses.array(at + 8, 48, deltas, failure) ||
+                !poses.array(at + 16, 4, local, failure)) {
+                return false;
+            }
+            const auto side = i % 2;
+            if (little<std::uint64_t>(poses.bytes, at + 24) || deltas.size() != 48 || local.size() != 4 ||
+                name != eye_pose_names[i]) {
+                return unavailable_content(failure, "Unverified Frostbite eye pose channels");
+            }
+            const auto index = little<std::uint32_t>(local, 0);
+            if (index >= indices.size() / 4) {
+                return invalid_content(failure, "Frostbite eye pose references a missing base transform");
+            }
+            const auto joint = little<std::uint32_t>(indices, index * 4);
+            const auto basis = transforms.subspan(index * 48, 48);
+            if (i < 2) {
+                result.joints[side] = joint;
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    positions[side][axis] = scalar(basis, 32 + axis * 4);
+                }
+            } else if (joint != result.joints[side]) {
+                return unavailable_content(failure, "Frostbite eye pose channels disagree on the target joint");
+            }
+            std::array<float, 4> rotation{};
+            for (std::size_t c = 0; c < 4; ++c) {
+                const auto component = 16 + c * 4;
+                if (scalar(basis, component) != (c == 3 ? 1.f : 0.f) || scalar(deltas, c * 4) != 0.f ||
+                    scalar(deltas, 32 + c * 4) != 0.f) {
+                    return unavailable_content(
+                        failure, "Frostbite eye channel requires a non-rotational pose or a nonidentity basis");
+                }
+                result.rotation_deltas[i][c] = scalar(deltas, component);
+                rotation[c] = scalar(basis, component) + result.rotation_deltas[i][c];
+            }
+            const auto axis = i < 4 ? 0u : 2u;
+            const auto sine = rotation[axis], cosine = rotation[3];
+            if (rotation[1] != 0.f || rotation[2 - axis] != 0.f || !(cosine > 0.f) ||
+                !(std::abs(sine * sine + cosine * cosine - 1.f) <= 0.001f)) {
+                return unavailable_content(failure, "Frostbite eye pose requires a different rotation decomposition");
+            }
+            result.degrees[i] = std::atan2(sine, cosine) * (360.f / std::numbers::pi_v<float>);
+        }
+        // 03B5EAD0 写入的同侧双轴修正只驱动 PSD。核对姿态名以及空的关节增量和编号表。
+        constexpr std::array<std::size_t, 8> correctives{300, 301, 406, 407, 408, 409, 410, 411};
+        for (std::size_t i = 0; i < correctives.size(); ++i) {
+            const auto at = rows.data() - poses.bytes.data() + correctives[i] * 32;
+            std::string_view name;
+            View deltas, local;
+            if (!poses.string(at, name, failure) || !poses.array(at + 8, 48, deltas, failure) ||
+                !poses.array(at + 16, 4, local, failure)) {
+                return false;
+            }
+            if (name != eye_pose_names[8 + i] || !deltas.empty() || !local.empty() ||
+                little<std::uint64_t>(poses.bytes, at + 24)) {
+                return unavailable_content(failure, "Unverified Frostbite eye corrective pose");
+            }
+        }
+        if (result.joints[0] == result.joints[1]) {
+            return unavailable_content(failure, "Frostbite eye pose has no distinct joint pair");
+        }
+
+        // 面部控制器和携带眼球覆盖的网格可能属于两个不同的部件。
+        std::size_t matches = 0;
+        for (const auto &part : parts) {
+            if (!little<std::uint64_t>(bundle.bytes, part.mesh_field)) {
+                continue;
+            }
+            View overrides;
+            if (!model_bundle_skin_overrides(bundle, part, overrides, failure)) {
+                return false;
+            }
+            std::array<unsigned, 2> found{};
+            for (std::size_t at = 0; at < overrides.size(); at += bind_override_bytes) {
+                const auto joint = little<std::uint32_t>(overrides, at + 80);
+                for (std::size_t side = 0; side < 2; ++side) {
+                    if (joint != result.joints[side]) {
+                        continue;
+                    }
+                    bool same = true;
+                    for (std::size_t axis = 0; axis < 3; ++axis) {
+                        const auto value = scalar(overrides, at + 64 + axis * 4);
+                        same = same && std::isfinite(value) && std::isfinite(positions[side][axis]) &&
+                            nearly_equal(value * 100.f, positions[side][axis]);
+                    }
+                    found[side] += same;
+                }
+            }
+            if (found[0] == 1 && found[1] == 1) {
+                ++matches;
+                result.member = part.member;
+                result.part = part.part;
+            }
+        }
+        if (matches != 1) {
+            return unavailable_content(failure, "Frostbite eye pose has no unique matching skin override pair");
+        }
+        output = result;
+        return true;
+    }
+
+    /** @brief 03B63EBE..03B64055 将 LookAt 的四个输出分离为双向姿态权重。
+     * 03B5E338..03B5E3F4 交错写入 43..50。左右眼的第一轴符号相反。
+     */
+    bool face_eye_motion(const FaceEyeBinding &eyes,
+        const std::array<float, 4> &channels,
+        MeshReferenceTransforms &motion,
+        EyeSurfaceWeights &pose_weights,
+        diagnostics::Failure &failure) {
+        if (!std::ranges::all_of(channels, [](float value) {
+            return std::isfinite(value) && value >= -1.f && value <= 1.f;
+        })) {
+            return unavailable_content(failure, "Frostbite eye channels must be finite and in [-1, 1]");
+        }
+        const auto [x, y, z, w] = channels;
+        const auto positive = [](float value) {
+            return std::clamp(value, 0.f, 1.f);
+        };
+        const std::array weights{positive(x),
+            positive(-z),
+            1.f - positive(x + 1.f),
+            positive(z),
+            positive(y),
+            positive(w),
+            positive(-y),
+            positive(-w)};
+        MeshReferenceTransforms result;
+        for (std::size_t side = 0; side < eyes.joints.size(); ++side) {
+            if (eyes.joints[side] >= 0x8000) {
+                return unavailable_content(failure, "Frostbite eye joint is outside the primary skeleton");
+            }
+            // 052EE969、052EF52C..0549：模式 0 以原始顺序累加正权重的四元数增量。
+            std::array<float, 4> q{0.f, 0.f, 0.f, 1.f};
+            for (std::size_t i = side; i < weights.size(); i += 2) {
+                if (weights[i] > 0.f) {
+                    for (std::size_t j = 0; j < q.size(); ++j) {
+                        q[j] += weights[i] * eyes.rotation_deltas[i][j];
+                    }
+                }
+            }
+            // 052EF642、052EF862..08AE。仅接受要求归一化的姿态集。
+            const auto norm = (q[0] * q[0] + q[1] * q[1]) + (q[2] * q[2] + q[3] * q[3]);
+            if (!std::isfinite(norm) || norm <= 0.f) {
+                return invalid_content(failure, "Degenerate Frostbite eye rotation");
+            }
+            const auto inverse = 1.f / std::sqrt(norm);
+            const auto a = q[0] * inverse, c = q[2] * inverse, d = q[3] * inverse;
+            // 已核验的单轴输入仅包含 X 或 Z 增量，基础局部旋转为单位四元数。
+            asset::SceneTransform rotation{1.f - 2.f * c * c,
+                2.f * c * d,
+                2.f * a * c,
+                0.f,
+                -2.f * c * d,
+                1.f - 2.f * (a * a + c * c),
+                2.f * a * d,
+                0.f,
+                2.f * a * c,
+                -2.f * a * d,
+                1.f - 2.f * a * a,
+                0.f,
+                0.f,
+                0.f,
+                0.f,
+                1.f};
+            result.emplace(static_cast<std::uint16_t>(eyes.joints[side]), rotation);
+        }
+        motion = std::move(result);
+        std::ranges::copy(weights, pose_weights.begin());
+        // 03B60A55、03B60A79 和 03B61512..158E，垂直权重乘同侧水平权重。
+        // 顺序为 61×63、61×64、62×63、62×64，每对左右交替。
+        for (std::size_t i = 0; i < 8; ++i) {
+            pose_weights[8 + i] = eyes.high_definition ? weights[4 + i % 4] * weights[2 * (i / 4) + i % 2] : 0.f;
+        }
+        return true;
+    }
+
     bool skeleton_bind_pose(const Ebx &ebx,
         std::size_t object,
         View part_overrides,
         CharacterBindPose &output,
         diagnostics::Failure &failure,
         std::stop_token stop,
-        const MeshReferenceTransforms *local_motion) {
+        const MeshReferenceTransforms *local_motion,
+        std::span<const std::uint32_t> eye_joints) {
         asset::SkeletonData skeleton;
         View worlds, inverses;
         if (!skeleton_data(ebx, object, skeleton, failure, stop) || !ebx.array(object + 96, 64, worlds, failure) ||
@@ -225,7 +430,7 @@ namespace qcodex::asset_readers::frostbite {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            asset::SceneTransform world, inverse, local;
+            asset::SceneTransform world, inverse, local{};
             const auto replacement = overrides.find(static_cast<std::uint32_t>(n));
             const auto parent = skeleton.bones[n].parent;
             if (replacement != overrides.end()) {
@@ -287,6 +492,17 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 continue;
             }
+            // 3037 的 047411f6 直接读取原始眼球位置。覆盖逆矩阵核验角色关节中心，
+            // 但顶点仍在主骨架绑定空间，须先用主骨架的逆矩阵再接角色当前世界矩阵。
+            if (std::ranges::find(eye_joints, n) != eye_joints.end()) {
+                if (replacement == overrides.end()) {
+                    return unavailable_content(failure, "Missing Frostbite eye joint override");
+                }
+                if (!transform(inverses, n * 64, inverse, failure)) {
+                    return false;
+                }
+                skin = compose(world, inverse);
+            }
             result.palette.emplace(static_cast<std::uint16_t>(n), skin);
         }
         output = std::move(result);
@@ -299,7 +515,8 @@ namespace qcodex::asset_readers::frostbite {
         std::vector<asset::SceneTransform> &output,
         std::vector<std::uint16_t> &inactive_joints,
         diagnostics::Failure &failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        std::vector<std::uint16_t> *primary_ancestors) {
         constexpr std::size_t stride = 144;
         if (ebx.type(object) != "2642b27776c9ec003189f10653485184" || ebx.signature(object) != "8295103c" ||
             !contains(ebx.bytes.first(ebx.data_end), object, 104) ||
@@ -336,6 +553,7 @@ namespace qcodex::asset_readers::frostbite {
         }
         std::vector<asset::SceneTransform> worlds, posed_worlds, matrices;
         auto state_joints = inactive_joints;
+        std::vector<std::uint16_t> ancestors;
         worlds.reserve(count);
         matrices.reserve(count);
         if (!primary.posed_worlds.empty()) {
@@ -390,11 +608,55 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             worlds.push_back(world);
+            if (primary_ancestors) {
+                // 保持原局部绑定时，子骨 world * inverse(bind) 等于其主祖先的姿态增量。
+                ancestors.push_back(parent < primary.worlds.size() ? static_cast<std::uint16_t>(parent)
+                                                                   : ancestors[parent - primary.worlds.size()]);
+            }
             matrices.push_back(skin);
+        }
+        if (primary_ancestors) {
+            *primary_ancestors = std::move(ancestors);
         }
         inactive_joints = std::move(state_joints);
         output = std::move(matrices);
         return true;
+    }
+
+    bool mesh_animation_bones(ContentRead &read,
+        const Body &mesh,
+        const CharacterBindPose &primary,
+        std::vector<asset::SceneTransform> &matrices,
+        std::vector<std::uint16_t> &ancestors,
+        diagnostics::Failure &failure) {
+        Ebx source;
+        if (!source.parse(mesh.bytes, failure)) {
+            return false;
+        }
+        if (!source.exported_count) {
+            return invalid_content(failure, "BF mesh has no exported root");
+        }
+        const auto root = source.object(0);
+        if (source.type(root) != "ece52a9517fd5861e538557f91e125b7" || source.signature(root) != "2f99af0c") {
+            return unavailable_content(failure, "BF selected skeleton requires a supported skinned MeshAsset");
+        }
+        if (!source.registered(source.import_offsets, root + 224)) {
+            return true;
+        }
+        Ebx target;
+        Body body;
+        size_t obj;
+        std::vector<std::uint16_t> inactive;
+        return referenced_export(read,
+                   mesh,
+                   source,
+                   root + 224,
+                   "native:frostbite:ebx:2642b27776c9ec003189f10653485184",
+                   body,
+                   target,
+                   obj,
+                   failure) &&
+            render_bones_bind_pose(target, obj, primary, matrices, inactive, failure, read.stop(), &ancestors);
     }
 
     bool read_skeleton(

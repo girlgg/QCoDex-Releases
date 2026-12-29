@@ -1,0 +1,13 @@
+{
+    "FileVersion": 3,
+    "Version": 5,
+    "VersionName": "1.4",
+    "FriendlyName": "QCoDex Connect",
+    "Description": "Import QCoDex model, composition and static map deliveries into the current project.",
+    "Category": "Importers",
+    "EnabledByDefault": true,
+    "CanContainContent": false,
+    "Modules": [
+        { "Name": "QCoDexConnect", "Type": "Editor", "LoadingPhase": "Default", "PlatformAllowList": ["Win64"] }
+    ]
+}

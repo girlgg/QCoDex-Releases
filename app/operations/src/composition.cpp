@@ -4,196 +4,46 @@
 #include <qcodex/io/atomic_file.hpp>
 #include <qcodex/io/path.hpp>
 #include <qcodex/localization/message.hpp>
+#include <algorithm>
 #include <map>
-#include <qcodex/serialization/json.hpp>
-template<> struct glz::meta<qcodex::application::CompositionDescription> {
-    using T = qcodex::application::CompositionDescription;
-    static constexpr auto value = glz::object("schema",
-        &T::schema,
-        "schema_version",
-        &T::schema_version,
-        "resource_id",
-        &T::resource_id,
-        "root",
-        &T::root,
-        "operator",
-        &T::operator_ref,
-        "skin",
-        &T::skin,
-        "nodes",
-        &T::nodes,
-        "edges",
-        &T::edges,
-        "skin_list",
-        &T::skin_list,
-        "blueprint",
-        &T::blueprint,
-        "camo",
-        &T::camo,
-        "dual_wield",
-        &T::dual_wield,
-        "counts",
-        &T::counts,
-        "diagnostics",
-        &T::diagnostics,
-        "roots",
-        &T::roots,
-        "weapon_skeleton",
-        &T::weapon_skeleton,
-        "character_skeleton",
-        &T::character_skeleton);
-};
+#include <qcodex/crypto/sha256.hpp>
+#include <qcodex/composition/description.hpp>
 namespace qcodex::application {
-    namespace {
-        using namespace composition;
-        const char *slot(GraphSlot value) {
-            switch (value) {
-            case GraphSlot::head:
-                return "head";
-            case GraphSlot::head_frontend:
-                return "head_frontend";
-            case GraphSlot::body:
-                return "body";
-            case GraphSlot::body_frontend:
-                return "body_frontend";
-            case GraphSlot::viewhands:
-                return "viewhands";
-            case GraphSlot::viewlegs:
-                return "viewlegs";
-            case GraphSlot::weapon_left:
-                return "weapon_left";
-            case GraphSlot::weapon_right:
-                return "weapon_right";
-            case GraphSlot::attachment:
-                return "attachment";
-            case GraphSlot::camo:
-                return "camo";
-            case GraphSlot::auxiliary:
-                return "auxiliary";
-            }
-            return "";
+    bool compose_selection(const composition::ICompositionGraph &provider,
+        const source::SourceContext &installation,
+        const AssemblySelection &selection,
+        composition::GraphSnapshot &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        const auto &request = selection.request;
+        composition::GraphSnapshot graph;
+        if (!provider.compose(installation, request, graph, failure, stop)) {
+            return false;
         }
-        const char *status(ComponentStatus value) {
-            switch (value) {
-            case ComponentStatus::resolved:
-                return "resolved";
-            case ComponentStatus::unresolved:
-                return "unresolved";
-            case ComponentStatus::missing_cdn:
-                return "missing_cdn";
-            case ComponentStatus::missing_definition:
-                return "missing_definition";
-            case ComponentStatus::unsupported:
-                return "unsupported";
-            }
-            return "unresolved";
-        }
-        std::optional<CompositionDiagnostic> diagnostic(const std::optional<asset::DataDiagnostic> &value) {
-            if (!value) {
-                return std::nullopt;
-            }
-            return CompositionDiagnostic{value->code, localization::render(value->message, "en")};
-        }
-        std::vector<CompositionDiagnostic> diagnostics(const std::vector<asset::DataDiagnostic> &values) {
-            std::vector<CompositionDiagnostic> result;
-            for (const auto &value : values) {
-                result.push_back({value.code, localization::render(value.message, "en")});
-            }
-            return result;
-        }
-        CompositionBlocked blocked(const BlockedState &value) {
-            return {"blocked", localization::render(value.reason, "en"), localization::render(value.recovery, "en")};
-        }
-        bool full(const GraphSnapshot &source, CompositionDescription &output, diagnostics::Failure &failure) {
-            CompositionDescription result;
-            result.schema_version = source.schema_version;
-            result.resource_id = source.resource_id;
-            result.root = source.root;
-            result.operator_ref = source.operator_ref;
-            result.skin = source.skin;
-            for (const auto &value : source.nodes) {
-                result.nodes.push_back({value.id,
-                    slot(value.slot),
-                    value.reference,
-                    value.name,
-                    value.asset_id,
-                    value.logical_key,
-                    status(value.status),
-                    diagnostic(value.diagnostic),
-                    value.provenance});
-                result.nodes.back().placement = value.placement;
-                result.nodes.back().bone_map = value.bone_map;
-                result.nodes.back().role = value.role == GraphRole::skeleton_anchor ? "skeleton_anchor"
-                    : value.role == GraphRole::definition                           ? "definition"
-                                                                                    : "geometry";
-                if (value.asset_id) {
-                    const auto found =
-                        std::ranges::find(source.resolved_assets, *value.asset_id, &asset::AssetRef::asset_id);
-                    if (found == source.resolved_assets.end()) {
-                        failure = {"invalid_composition", "A component has no complete frozen source reference"};
-                        return false;
-                    }
-                    AssetReferenceDescription ref;
-                    if (!describe_asset_reference(*found, ref, failure)) {
-                        return false;
-                    }
-                    result.nodes.back().asset = std::move(ref);
-                }
-            }
-            for (const auto &edge : source.edges) {
-                result.edges.push_back({edge.from,
-                    edge.to,
-                    edge.kind == EdgeKind::bone_remap  ? "bone_remap"
-                        : edge.kind == EdgeKind::mount ? "mount"
-                                                       : "hand",
-                    edge.tag_hash});
-            }
-            for (const auto &skin : source.skin_list) {
-                CompositionSkin record{skin.identity, skin.name, skin.array_index};
-                for (const auto &value : skin.components) {
-                    record.components.push_back({slot(value.slot),
-                        value.reference,
-                        value.name,
-                        status(value.status),
-                        diagnostic(value.diagnostic)});
-                }
-                result.skin_list.push_back(std::move(record));
-            }
-            if (source.blueprint) {
-                result.blueprint = std::visit([](const auto &state) -> CompositionBlueprint {
-                    using T = std::decay_t<decltype(state)>;
-                    if constexpr (std::is_same_v<T, BlockedState>) {
-                        return blocked(state);
-                    } else {
-                        return CompositionProven{
-                            "proven", state.imported, state.resolved, diagnostics(state.diagnostics), state.provenance};
-                    }
-                }, *source.blueprint);
-            }
-            result.camo = blocked(source.camo);
-            result.dual_wield = blocked(source.dual_wield);
-            result.counts = source.counts;
-            result.diagnostics = diagnostics(source.diagnostics);
-            result.weapon_skeleton = source.weapon_skeleton;
-            result.character_skeleton = source.character_skeleton;
-            for (const auto &ref : source.roots) {
-                AssetReferenceDescription record;
-                if (!describe_asset_reference(ref, record, failure)) {
-                    return false;
-                }
-                result.roots.push_back(std::move(record));
-            }
-
-            output = std::move(result);
-            return true;
-        }
-        struct WriteOptions : serialization::JsonWriteOptions {
-            std::uint8_t indentation_width = 2;
-            constexpr WriteOptions() {
-                prettify = true;
-            }
+        const auto contains = [&](const asset::AssetRef &ref) {
+            return std::ranges::contains(graph.resolved_assets, ref);
         };
-    } // namespace
+        if (!std::ranges::contains(graph.roots, selection.definition) || (request.skin && graph.skin != request.skin) ||
+            (request.character_head && !contains(*request.character_head)) ||
+            (request.character_body && !contains(*request.character_body)) ||
+            !std::ranges::all_of(request.weapon_models, contains)) {
+            failure = {"source_changed", "The assembly no longer matches the selected definition or parts"};
+            return false;
+        }
+        const auto key = selection.definition.asset_id +
+            (request.blueprint
+                    ? "/weapon/" + request.blueprint->selection
+                    : (request.character_kind == composition::CharacterKind::variant ? "/variant/" : "/standard/") +
+                        request.skin.value_or(""));
+        if (!crypto::sha256(std::as_bytes(std::span(key)), graph.selection_id.emplace(), failure, stop) ||
+            !graph.verify(failure)) {
+            return false;
+        }
+        graph.display_name = selection.name + "_" + graph.selection_id->substr(0, 8);
+        output = std::move(graph);
+        return true;
+    }
+
     bool save_composition(const composition::GraphSnapshot &source,
         const std::filesystem::path &path,
         diagnostics::Failure &operation_failure,
@@ -207,17 +57,8 @@ namespace qcodex::application {
             return source.verify(operation_failure);
         };
         if (!path.empty()) {
-            CompositionDescription description;
-            if (!full(source, description, operation_failure)) {
-                return false;
-            }
             std::string bytes;
-            if (const auto error = glz::write<WriteOptions{}>(description, bytes); error) {
-                operation_failure = {"invalid_output", glz::format_error(error, bytes)};
-                return false;
-            }
-            if (const auto error = glz::validate_json(bytes); error) {
-                operation_failure = {"invalid_output", glz::format_error(error, bytes)};
+            if (!composition::encode_graph(source, bytes, operation_failure)) {
                 return false;
             }
             if (!io::publish_new_atomically(
@@ -232,22 +73,31 @@ namespace qcodex::application {
         }
         return verify(operation_failure);
     }
-    bool describe_composition(
-        const composition::GraphSnapshot &source, CompositionDescription &output, diagnostics::Failure &failure) {
-        if (!source.verify(failure)) {
-            return false;
-        }
-        return full(source, output, failure);
-    }
     bool compose_graph(const sources::Library &library,
         const composition::ICompositionGraph &graph,
         const exporting::Service &exports,
         const composition::GraphRequest &request,
         const std::filesystem::path &output,
         const std::filesystem::path &export_directory,
+        const exporting::ModelConfiguration &configuration,
+        std::span<const std::string> formats,
+        bool live,
         CompositionResult &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
+        if (live &&
+            (!request.require_assembly || formats.empty() || std::ranges::any_of(formats, [](const auto &format) {
+            return format != "blender" && format != "unreal";
+        }))) {
+            operation_failure = {"invalid_export", "--live requires --assembly and --model-format blender or unreal"};
+            return false;
+        }
+        for (const auto &format : formats) {
+            if (format != "cast" && format != "fbx" && format != "gltf" && format != "blender" && format != "unreal") {
+                operation_failure = {"invalid_export", "Unsupported assembly format"};
+                return false;
+            }
+        }
         source::Registration registration;
         if (!library.inspect(request.resource_id, registration, operation_failure, stop)) {
             return false;
@@ -263,61 +113,82 @@ namespace qcodex::application {
 
         CompositionResult result{std::move(snapshot), {}};
         if (!export_directory.empty()) {
-            std::map<std::string, asset::AssetRef> assets;
-            for (const auto &node : result.snapshot.nodes) {
-                if (node.role != composition::GraphRole::geometry) {
-                    continue;
-                }
-                if (node.status != composition::ComponentStatus::resolved || !node.asset_id) {
-                    operation_failure = node.diagnostic
-                        ? diagnostics::Failure{node.diagnostic->code, node.diagnostic->message}
-                        : diagnostics::Failure{
-                              "incomplete_composition", "A required composition component is unresolved"};
-                    return false;
-                }
-                const auto found =
-                    std::ranges::find(result.snapshot.resolved_assets, *node.asset_id, &asset::AssetRef::asset_id);
-                if (found == result.snapshot.resolved_assets.end()) {
-                    operation_failure = {"invalid_composition", "A component has no complete frozen source reference"};
-                    return false;
-                }
-                assets.emplace(*node.asset_id, *found);
-            }
-            if (assets.empty()) {
-                operation_failure = diagnostics::Failure{"blueprint_export_empty",
-                    localization::message(
-                        "message.graph.the_composition_resolved_no_exportable_assets_no_geometry_output_was_produced")};
-                return false;
-            }
             exporting::Request export_request;
             export_request.installation = registration.installation;
-            export_request.output = export_directory;
-            export_request.scope.kind = exporting::ScopeKind::references;
-            for (const auto &[id, ref] : assets) {
-                export_request.scope.references.push_back(ref);
-            }
-            exporting::Inspection inspection;
-            if (!exports.inspect(
-                    export_request.installation, export_request.scope, inspection, operation_failure, stop)) {
-                return false;
-            }
-            for (const auto &group : inspection.groups) {
-                if (group.binding.input_contract != "qcodex.model") {
-                    continue;
+            if (request.require_assembly) {
+                export_request.assembly = std::make_shared<const composition::GraphSnapshot>(result.snapshot);
+                const auto add_target = [&](const std::string &format) {
+                    auto &target = export_request.targets.emplace_back();
+                    target.output = export_directory;
+                    target.live = live;
+                    if (!live && formats.size() > 1) {
+                        target.output /= format;
+                    }
+                    target.selections.push_back({"qcodex.composition", "builtin.composition." + format, configuration});
+                };
+                if (formats.empty()) {
+                    add_target("cast");
                 }
-                exporting::Options options;
-                if (!exports.default_settings(group.binding.default_exporter, options, operation_failure)) {
+                for (const auto &format : formats) {
+                    add_target(format);
+                }
+            } else {
+                export_request.targets.emplace_back().output = export_directory;
+                std::map<std::string, asset::AssetRef> assets;
+                for (const auto &node : result.snapshot.nodes) {
+                    if (node.role != composition::GraphRole::geometry) {
+                        continue;
+                    }
+                    if (node.status != composition::ComponentStatus::resolved || !node.asset_id) {
+                        operation_failure = node.diagnostic
+                            ? diagnostics::Failure{node.diagnostic->code, node.diagnostic->message}
+                            : diagnostics::Failure{
+                                  "incomplete_composition", "A required composition component is unresolved"};
+                        return false;
+                    }
+                    const auto found =
+                        std::ranges::find(result.snapshot.resolved_assets, *node.asset_id, &asset::AssetRef::asset_id);
+                    if (found == result.snapshot.resolved_assets.end()) {
+                        operation_failure = {
+                            "invalid_composition", "A component has no complete frozen source reference"};
+                        return false;
+                    }
+                    assets.emplace(*node.asset_id, *found);
+                }
+                if (assets.empty()) {
+                    operation_failure = diagnostics::Failure{"blueprint_export_empty",
+                        localization::message(
+                            "message.graph.the_composition_resolved_no_exportable_assets_no_geometry_output_was_produced")};
                     return false;
                 }
-                const auto *defaults = options.find<exporting::ModelConfiguration>();
-                if (!defaults) {
-                    operation_failure = {"invalid_export", "The model exporter has no model configuration"};
+                export_request.scope.kind = exporting::ScopeKind::references;
+                for (const auto &[id, ref] : assets) {
+                    export_request.scope.references.push_back(ref);
+                }
+                exporting::Inspection inspection;
+                if (!exports.inspect(
+                        export_request.installation, export_request.scope, inspection, operation_failure, stop)) {
                     return false;
                 }
-                auto model = *defaults;
-                model.allow_reference_pose = group.binding.default_exporter != "builtin.model.cast";
-                export_request.selections.push_back(
-                    {group.binding.id, group.binding.default_exporter, std::move(model)});
+                for (const auto &group : inspection.groups) {
+                    if (group.binding.input_contract != "qcodex.model") {
+                        continue;
+                    }
+                    exporting::Options options;
+                    if (!exports.default_settings(group.binding.default_exporter, options, operation_failure)) {
+                        return false;
+                    }
+                    const auto *defaults = options.find<exporting::ModelConfiguration>();
+                    if (!defaults) {
+                        operation_failure = {"invalid_export", "The model exporter has no model configuration"};
+                        return false;
+                    }
+                    auto model = *defaults;
+                    model.textures = configuration.textures;
+                    model.allow_reference_pose = group.binding.default_exporter != "builtin.model.cast";
+                    export_request.targets.front().selections.push_back(
+                        {group.binding.id, group.binding.default_exporter, std::move(model)});
+                }
             }
             if (!result.snapshot.verify(operation_failure)) {
                 return false;

@@ -12,14 +12,36 @@ namespace qcodex::render {
             return files;
         }
     }
+    std::string_view decal_surface_source() {
+        return sources().at("decal_surface.hlsl");
+    }
     std::string_view scene_shader_source(bool dual) {
         static const auto normal = std::string(sources().at("common_scene.hlsl")) + "\n" +
-            std::string(sources().at("scene_lights.hlsl")) + "\n" + std::string(sources().at("scene_decals.hlsl"));
+            std::string(sources().at("scene_lights.hlsl")) + "\n" + std::string(decal_surface_source()) + "\n" +
+            std::string(sources().at("scene_decals.hlsl"));
 
         return dual ? sources().at("common_scene_dual.hlsl") : std::string_view(normal);
     }
+    std::shared_ptr<const std::string> scene_entry_source(
+        const std::shared_ptr<const std::string> &source, std::string_view entry, shader::Stage stage) {
+        if (stage == shader::Stage::fragment && source) {
+            if (entry == "fs_wire" && source->contains(scene_shader_source(false))) {
+                static const auto wire = std::make_shared<const std::string>(scene_shader_source(false));
+                return wire;
+            }
+            if (entry == "fs_path_depth" &&
+                (source->contains("void fs_path_depth(VertexOutput input) {}") ||
+                    source->contains("void fs_path_depth(VertexOutput input){}"))) {
+                static const auto depth = std::make_shared<const std::string>("void fs_path_depth() {}");
+                return depth;
+            }
+        }
+        return source;
+    }
     std::string_view surface_lighting_source() {
-        return sources().at("surface_lighting.hlsl");
+        static const auto lighting =
+            std::string(material::ltc_source()) + "\n" + std::string(sources().at("surface_lighting.hlsl"));
+        return lighting;
     }
     std::string_view path_common_source() {
         return sources().at("path_common.hlsl");

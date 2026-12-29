@@ -35,6 +35,8 @@ namespace qcodex::preview {
         CaptureIdentity identity;
         glz::raw_json material_inputs, geometry, device, capture_settings, environment;
         CaptureFrameProvenance frame;
+        /// @brief 显式动画捕获的原生来源和前后两次骨骼求值证据。
+        std::optional<glz::raw_json> animation;
     };
     struct RawCapturedOutput {
         std::string source, group, resource, native_resource;
@@ -73,8 +75,9 @@ template<> struct glz::meta<qcodex::preview::RawOutputManifest> {
     template<class T> static constexpr bool skip_if(const T &value, std::string_view, const glz::meta_context &) {
         if constexpr (requires { value.has_value(); }) {
             return !value;
+        } else {
+            return false;
         }
-        return false;
     }
 };
 template<> struct glz::meta<qcodex::preview::RawCapturedOutput> : glz::meta<qcodex::preview::RawOutputManifest> {};

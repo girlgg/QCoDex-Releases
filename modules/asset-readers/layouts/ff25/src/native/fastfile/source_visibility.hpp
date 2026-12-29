@@ -15,6 +15,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     bool verify_visibility_input(const asset::ISourceLease &lease,
         std::unordered_set<const asset::ISourceLease *> &verified,
         diagnostics::Failure &failure);
+    /// @brief 仅识别已冻结的请求可见性清单。物理文件、等值组和其余租约不得据此跳过。
+    bool frozen_visibility_input(const asset::ISourceLease &lease);
     /** @brief QCoDex普通SP与fresh MP client-map请求的保守来源闭包，不等同于任意游戏会话。 */
     struct SourceVisibility {
         /// @brief 保留原生键与其目录发生项；同键可关联多个来源和序号。
@@ -24,6 +26,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         };
         /// @brief 所有实际声明和关联输入已固定，集合方可用于筛源；未知声明布局继续拒绝。
         bool established = false;
+        /// @brief 正向请求边仅证明目标可达。其他目标须从原始地图重新判定。
+        std::optional<asset::SourceReceipt> proof_origin;
+        std::filesystem::path proof_target;
+        /// @brief 正向证明实际使用的地图及请求声明，供组装记录建立反向依赖。
+        std::vector<asset::AssetRef> declarations;
         /// @brief 本产品实际请求上下文的来源策略身份，不声明原游戏配置已观测。
         std::string policy;
         /// @brief 完整原生目录路径键的保守并集，用于验证目录发生项可见性。
@@ -42,6 +49,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
 
     /**
      * @brief 按原生map身份、metadata mask、公共启动请求和名称batch建立可见候选集合。
+     * @param[out] rejected_inputs 仅在名称布局确定不支持时保留已访问的输入，不能作为可见性证明。
      * @note origin 可为已核验的 gfx_map 自身、SP 的原生 entities 或 MP 地图直接名称组的成员。
      * 名称只提供候选，须核验唯一地图身份、原请求 metadata 与成员的实际输入收据。
      * 没有正面边时 established=false；递归依赖只能沿已核验发生项传递同一合同。
@@ -57,5 +65,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         SourceVisibility &,
         diagnostics::Failure &,
         std::stop_token,
-        const asset::GeometryReadProgressSink &);
+        const asset::GeometryReadProgressSink &,
+        const std::filesystem::path &target,
+        std::shared_ptr<const asset::ISourceLease> &rejected_inputs);
 }

@@ -1,5 +1,8 @@
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/application/preview.hpp>
+#include <qcodex/application/material_services.hpp>
+#include <qcodex/preview/capture_settings.hpp>
+#include <qcodex/preview/rendering.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/preview/media_previewer.hpp>
 #include <qcodex/sequences/library.hpp>
@@ -27,6 +30,43 @@ template<> struct glz::meta<qcodex::application::configuration_storage::Document
         "schema_version", qcodex::serialization::IntegerField<&T::schema_version>::value, "values", &T::values);
 };
 namespace qcodex::application {
+    std::shared_ptr<const pipeline::Pipeline> MaterialServices::select(pipeline::Kind kind) const {
+        switch (kind) {
+        case pipeline::Kind::bf:
+            return bf;
+        case pipeline::Kind::ff:
+            return ff;
+        case pipeline::Kind::qcodex:
+            return workbench;
+        }
+        return {};
+    }
+
+    std::shared_ptr<const pipeline::Pipeline> MaterialServices::select(
+        const preview::Snapshot &snapshot, bool primitive) const {
+        if (preview::accepts_geometry(snapshot, *bf)) {
+            return bf;
+        }
+        if (!primitive && preview::accepts_geometry(snapshot, *ff)) {
+            return ff;
+        }
+        return workbench;
+    }
+
+    std::shared_ptr<const pipeline::Pipeline> MaterialServices::select(
+        const preview::Snapshot &snapshot, preview::CaptureSettings &settings) const {
+        if (!settings.automatic_pipeline) {
+            return select(settings.pipeline_kind);
+        }
+        auto selected = select(snapshot);
+        settings.pipeline_kind = selected->kind();
+        settings.automatic_pipeline = false;
+        if (!settings.explicit_screen_occlusion) {
+            settings.screen_occlusion = settings.pipeline_kind == pipeline::Kind::ff;
+        }
+        return selected;
+    }
+
     bool open_preview(const preview::Service &service,
         const source::SourceContext &installation,
         preview::Request request,
@@ -61,19 +101,12 @@ namespace qcodex::application {
         operation_output = std::move(session);
         return true;
     }
-    bool open_composition(const preview::Service &previews,
-        const composition::ICharacters &characters,
-        const composition::IWeapons &weapons,
-        std::string_view registration,
-        const source::SourceContext &installation,
-        const composition::ModelSource &selection,
-        preview::Request request,
-        preview::Session &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::stop_token stop,
-        bool initial_cache_only,
-        const composition::RosterProgressSink &progress,
-        const asset::StreamProgressSink &stream_progress) {
+    /** @brief 同步与异步组装共用同一套配置、读取和来源冻结规则。 */
+    static bool read_composition(const composition::ICharacters &characters, const composition::IWeapons &weapons,
+        std::string_view registration, const source::SourceContext &installation, const composition::ModelSource &selection,
+        preview::Request &request, std::shared_ptr<const composition::ModelDocument> &source, diagnostics::Failure &operation_failure,
+        std::stop_token stop, bool initial_cache_only, const composition::RosterProgressSink &progress,
+        const asset::StreamProgressSink &stream_progress, const asset::GeometryReadProgressSink &geometry_progress) {
         request.previewer_id = "builtin.preview.model";
         if (const auto *character = std::get_if<composition::CharacterSelection>(&selection)) {
             request.configuration.values["lod"] = character->lod;
@@ -103,6 +136,7 @@ namespace qcodex::application {
         asset::ModelReadOptions options;
         options.materials = options.shaders = true;
         options.stream_progress = stream_progress;
+        options.read_progress = geometry_progress;
         options.inspect_materials = request.inspect_materials;
         options.dependency_selections = request.dependency_selections;
 
@@ -154,9 +188,50 @@ namespace qcodex::application {
         }, selection)) {
             return false;
         }
-        auto source = std::make_shared<const composition::ModelDocument>(std::move(document));
+        source = std::make_shared<const composition::ModelDocument>(std::move(document));
         request.origin = preview::composition_origin(std::string(registration), *source);
 
+        return true;
+    }
+
+    bool start_composition_preview(const preview::Service &previews, const composition::ICharacters &characters,
+        const composition::IWeapons &weapons, std::string registration, const source::SourceContext &installation,
+        composition::ModelSource selection, preview::Session &output, diagnostics::Failure &failure) {
+        preview::Request request;
+        request.origin = preview::CompositionOrigin{installation.identity, std::move(registration), {}, std::move(selection)};
+        request.previewer_id = "builtin.preview.model";
+        request.inspect_materials = true;
+        request.configuration.values["decode_images"] = true;
+        return previews.start_assembly(installation, std::move(request),
+            [&characters, &weapons](const source::SourceContext &context, preview::Request &current,
+                std::shared_ptr<const composition::ModelDocument> &model, diagnostics::Failure &issue,
+                std::stop_token stop, const preview::ReadProgressSink &report) {
+            const auto origin = std::get<preview::CompositionOrigin>(current.origin);
+            report(preview::AssemblyProgress{"assembly.relations",localization::message("ui.AssemblyPane.reading_relationships")});
+            return read_composition(characters, weapons, origin.registration, context, origin.selection, current, model, issue,
+                stop, true, [&](const composition::RosterProgress &value) {
+                    report(preview::AssemblyProgress{value.phase,value.message,value.completed,value.total});
+                }, report, report);
+        }, output, failure);
+    }
+    bool open_composition(const preview::Service &previews,
+        const composition::ICharacters &characters,
+        const composition::IWeapons &weapons,
+        std::string_view registration,
+        const source::SourceContext &installation,
+        const composition::ModelSource &selection,
+        preview::Request request,
+        preview::Session &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop,
+        bool initial_cache_only,
+        const composition::RosterProgressSink &progress,
+        const asset::StreamProgressSink &stream_progress) {
+        std::shared_ptr<const composition::ModelDocument> source;
+        if (!read_composition(characters, weapons, registration, installation, selection, request, source, operation_failure,
+            stop, initial_cache_only, progress, stream_progress, {})) {
+            return false;
+        }
         qcodex::preview::Session prepared_session;
         if (!previews.adopt(
                 installation, std::move(request), std::move(source), prepared_session, operation_failure, stop)) {

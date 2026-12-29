@@ -25,7 +25,7 @@ namespace qcodex::application {
         std::vector<std::uint32_t> lods;
         std::optional<std::uint64_t> limit;
         std::uint32_t max_edge = 256;
-        bool resume = false, retry_failed = false, gpu = false, validation = false;
+        bool particles = false, resume = false, retry_failed = false, gpu = false, validation = false;
     };
 
     /**

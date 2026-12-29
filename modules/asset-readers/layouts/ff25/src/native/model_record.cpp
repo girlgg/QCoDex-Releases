@@ -549,7 +549,7 @@ namespace qcodex::asset_readers::ff25 {
             if (!layout.record("StringTable",
                     true,
                     string_table_children,
-                    {{"registered_asset_key", 8}},
+                    {{"registered_asset_key", 8}, {"row_count", 4}},
                     output.string_table,
                     failure) ||
                 !layout.record("StringTableRow",
@@ -1051,6 +1051,7 @@ namespace qcodex::asset_readers::ff25 {
                         {"layer_count", 4},
                         {"gpu_record_bytes", 4},
                         {"gpu_flags", 1},
+                        {"mark_flags", 1},
                         {"layer_texture_count", 1},
                         {"layer_constant_count", 1}},
                     root,

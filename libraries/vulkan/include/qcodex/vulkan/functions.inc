@@ -75,5 +75,6 @@ QCODEX_VK_DEVICE(vkCmdCopyBufferToImage)
 QCODEX_VK_DEVICE(vkCmdCopyImageToBuffer)
 QCODEX_VK_DEVICE(vkCmdCopyImage)
 QCODEX_VK_DEVICE(vkCmdClearColorImage)
+QCODEX_VK_DEVICE(vkCmdClearDepthStencilImage)
 
 QCODEX_VK_DEVICE(vkGetBufferDeviceAddress)

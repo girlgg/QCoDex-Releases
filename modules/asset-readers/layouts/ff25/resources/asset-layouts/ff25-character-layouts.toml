@@ -171,7 +171,7 @@ rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array",
 
 [root."337"]
 record = "Objective"
-build = { changelist = 29648188, record = "ObjectiveCod25" }
+build = [{ changelist = 29648188, record = "ObjectiveCod25" }, { changelist = 30138022, record = "Objective416" }]
 alternatives = [{ wire = "objective_root360", record = "ObjectiveCompact" }]
 
 # cod25 29648188: 0x38749e0
@@ -210,6 +210,29 @@ asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset"
 asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
 asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
 asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 145, rva = 0x1dc92a0 }
+
+# 30138022 RVA 0x20d1a60，根 0x1a0，+0xd8 引用及 +0xe8 起四个字符串。
+[struct.Objective416]
+size = 416
+child_stream = 15
+read_order = ["attributes", "asset_28", "asset_30", "asset_38", "asset_40", "asset_48", "asset_50", "asset_58", "asset_60", "asset_68", "asset_d8", "text_e8", "text_f0", "text_f8", "text_100"]
+[struct.Objective416.fields]
+attributes = { at = 0x0, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x20efa40 }
+registered_asset_key = { at = 0x20, width = 8, encoding = "u64 LE" }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x203b680 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 145, rva = 0x2064c50 }
+text_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x20d1a60 }
+text_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x20d1a60 }
+text_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x20d1a60 }
+text_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x20d1a60 }
 
 [struct.ObjectiveCompact]
 size = 360
@@ -282,7 +305,7 @@ asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset"
 [root."81"]
 record = "Suit"
 build = { changelist = 29648188, record = "SuitCod25" }
-alternatives = [{ wire = "suit_fields", also = ["suit_compact_fields"], record = "SuitCompact" }, { wire = "suit_fields", record = "SuitExpanded" }]
+alternatives = [{ wire = "suit_root10016", record = "Suit10016" }, { wire = "suit_fields", also = ["suit_compact_fields"], record = "SuitCompact" }, { wire = "suit_fields", record = "SuitExpanded" }]
 
 # cod25 29648188: 0x389daa0 / 0x389f220
 [struct.SuitCod25]
@@ -1688,3 +1711,372 @@ asset_2528 = { at = 0x2528, width = 8, encoding = "FastFile token", action = "as
 asset_2540 = { at = 0x2540, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x1edadf0 }
 asset_2548 = { at = 0x2548, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x1e47c80 }
 asset_2550 = { at = 0x2550, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x1e47c80 }
+
+# 30138022 / Suit10016
+[struct.Suit10016]
+size = 10016
+child_stream = 15
+read_order = ["properties", "asset_598", "asset_f98", "asset_cd8", "asset_ce0", "asset_ce8", "asset_cf0", "asset_1510", "asset_1518", "asset_1528", "asset_1530", "asset_1538", "asset_1540", "asset_1548", "asset_1550", "asset_518", "asset_538", "asset_540", "asset_548", "asset_550", "asset_520", "asset_528", "asset_530", "asset_d0", "asset_c8", "asset_510", "asset_988", "asset_990", "asset_9a0", "asset_9b0", "asset_9c0", "asset_20c8", "asset_20d0", "asset_20d8", "asset_20e0", "asset_20e8", "asset_4e0", "asset_4e8", "asset_500", "asset_508", "asset_4f8", "asset_4f0", "asset_4d8", "asset_678", "asset_688", "asset_680", "asset_670", "asset_700", "asset_708", "asset_710", "asset_718", "asset_720", "asset_728", "asset_730", "asset_738", "asset_740", "asset_748", "asset_750", "asset_760", "asset_758", "asset_768", "asset_770", "asset_778", "asset_780", "asset_788", "asset_790", "asset_798", "asset_7a0", "asset_7a8", "asset_7b0", "asset_7b8", "asset_7c0", "asset_7c8", "asset_7d0", "asset_7d8", "asset_7e0", "asset_7e8", "asset_7f0", "asset_7f8", "asset_800", "asset_808", "asset_810", "asset_818", "asset_820", "asset_828", "asset_830", "asset_838", "asset_840", "asset_848", "asset_858", "asset_868", "asset_878", "asset_888", "asset_898", "asset_8a8", "asset_8b8", "asset_8c8", "asset_5e0", "asset_5e8", "asset_1b38", "asset_21f8", "asset_578", "asset_580", "asset_588", "asset_590", "asset_5c8", "asset_398", "asset_3b0", "asset_390", "asset_3a8", "asset_3a0", "asset_3b8", "asset_3c0", "asset_3c8", "asset_3d0", "asset_5c0", "asset_340", "asset_360", "asset_338", "asset_358", "asset_350", "asset_370", "asset_378", "asset_348", "asset_368", "asset_330", "asset_380", "asset_388", "asset_4c8", "asset_4d0", "asset_258", "asset_260", "asset_268", "asset_270", "asset_278", "asset_280", "asset_288", "asset_3f0", "body_448", "body_458", "asset_3e8", "body_488", "body_498", "body_428", "body_478", "asset_4b8", "asset_4c0", "body_418", "body_468", "body_438", "asset_4a8", "asset_4b0", "body_408", "body_3d8", "body_3f8", "body_1388", "asset_5d0", "asset_5d8", "asset_5a0", "asset_5a8", "asset_5b0", "asset_290", "asset_298", "asset_2a0", "asset_2a8", "asset_2b0", "body_2b8", "body_2c8", "asset_2e0", "asset_2f0", "asset_300", "asset_310", "asset_318", "asset_320", "asset_328", "asset_5b8", "asset_558", "asset_560", "asset_568", "asset_570", "asset_618", "asset_600", "asset_5f0", "asset_610", "asset_620", "asset_5f8", "asset_628", "asset_630", "asset_638", "asset_640", "asset_648", "asset_650", "asset_658", "asset_608", "asset_8d0", "asset_8d8", "asset_8e0", "asset_8e8", "asset_8f0", "asset_8f8", "asset_900", "asset_908", "asset_910", "asset_918", "asset_920", "asset_22b0", "asset_1748", "asset_1750", "asset_18d0", "asset_18d8", "asset_18e0", "asset_17c0", "asset_1828", "asset_1830", "asset_1958", "asset_19c8", "asset_1a38", "asset_1a98", "asset_9d0", "asset_9d8", "asset_9e0", "asset_9e8", "asset_9f0", "asset_1e08", "asset_1e10", "asset_2268", "asset_2278", "asset_2288", "asset_2298", "asset_168", "asset_180", "asset_108", "asset_118", "asset_128", "asset_f0", "asset_d8", "asset_210", "asset_1e0", "asset_1f8", "asset_228", "asset_238", "asset_1b0", "asset_1c8", "asset_198", "asset_138", "asset_150", "asset_690", "asset_6a0", "asset_6a8", "asset_660", "asset_170", "asset_178", "asset_188", "asset_190", "asset_110", "asset_120", "asset_130", "asset_100", "asset_e8", "asset_f8", "asset_e0", "asset_218", "asset_1e8", "asset_200", "asset_220", "asset_1f0", "asset_208", "asset_230", "asset_240", "asset_248", "asset_250", "asset_1b8", "asset_1c0", "asset_1d0", "asset_1d8", "asset_1a0", "asset_1a8", "asset_140", "asset_148", "asset_158", "asset_160", "asset_698", "asset_6b0", "asset_6b8", "asset_6c0", "asset_6c8", "asset_6d0", "asset_6d8", "asset_6e0", "asset_6e8", "asset_6f0", "asset_6f8", "asset_668", "asset_22d0", "asset_22d8", "asset_22e0", "asset_22e8", "asset_22f0", "asset_22f8", "asset_2300", "asset_2308", "asset_2310", "asset_2318", "asset_2320", "asset_2328", "asset_2338", "asset_2350", "asset_23a0", "asset_23c0", "asset_23d0", "asset_23e0", "asset_23f0", "asset_2400", "asset_2410", "asset_2420", "asset_2430", "asset_2440", "asset_2448", "asset_2450", "asset_2458", "asset_2460", "asset_2468", "asset_2470", "asset_2478", "asset_2480", "asset_2488", "asset_2490", "asset_2498", "asset_24a0", "asset_24a8", "asset_24b0", "asset_24b8", "asset_24c0", "asset_24c8", "asset_24d0", "asset_24d8", "asset_24e0", "asset_24e8", "asset_2540", "asset_2548", "asset_2570", "asset_2578", "asset_2580", "asset_2588", "asset_2590", "asset_2598", "asset_25a0", "asset_25a8", "asset_25b0", "asset_25b8", "asset_25c0", "asset_25c8", "asset_25d0", "asset_26a0", "asset_26a8", "asset_26b0", "asset_26b8", "asset_26c8", "asset_26e0", "asset_26e8", "asset_26f0"]
+[struct.Suit10016.fields]
+registered_asset_key = { at = 0x20, width = 8, encoding = "u64 LE" }
+properties = { at = 0x0, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x20efa40 }
+asset_598 = { at = 0x598, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x2065b70 }
+asset_f98 = { at = 0xf98, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_cd8 = { at = 0xcd8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_ce0 = { at = 0xce0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_ce8 = { at = 0xce8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_cf0 = { at = 0xcf0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1510 = { at = 0x1510, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_1518 = { at = 0x1518, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_1528 = { at = 0x1528, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1530 = { at = 0x1530, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1538 = { at = 0x1538, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1540 = { at = 0x1540, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1548 = { at = 0x1548, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1550 = { at = 0x1550, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_518 = { at = 0x518, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_538 = { at = 0x538, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_540 = { at = 0x540, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_548 = { at = 0x548, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_550 = { at = 0x550, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_520 = { at = 0x520, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_528 = { at = 0x528, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_530 = { at = 0x530, width = 8, encoding = "FastFile token", action = "asset", kind = 82, rva = 0x21204e0 }
+asset_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "asset", kind = 95, rva = 0x2041df0 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 266, rva = 0x2166620 }
+asset_510 = { at = 0x510, width = 8, encoding = "FastFile token", action = "asset", kind = 73, rva = 0x20f2310 }
+asset_988 = { at = 0x988, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_990 = { at = 0x990, width = 8, encoding = "FastFile token", action = "asset", kind = 73, rva = 0x20f2310 }
+asset_9a0 = { at = 0x9a0, width = 8, encoding = "FastFile token", action = "asset", kind = 73, rva = 0x20f2310 }
+asset_9b0 = { at = 0x9b0, width = 8, encoding = "FastFile token", action = "asset", kind = 73, rva = 0x20f2310 }
+asset_9c0 = { at = 0x9c0, width = 8, encoding = "FastFile token", action = "asset", kind = 73, rva = 0x20f2310 }
+asset_20c8 = { at = 0x20c8, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_20d0 = { at = 0x20d0, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_20d8 = { at = 0x20d8, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_20e0 = { at = 0x20e0, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_20e8 = { at = 0x20e8, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_4e0 = { at = 0x4e0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_4e8 = { at = 0x4e8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_500 = { at = 0x500, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_508 = { at = 0x508, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_4f8 = { at = 0x4f8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_4f0 = { at = 0x4f0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_4d8 = { at = 0x4d8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_678 = { at = 0x678, width = 8, encoding = "FastFile token", action = "asset", kind = 194, rva = 0x2086590 }
+asset_688 = { at = 0x688, width = 8, encoding = "FastFile token", action = "asset", kind = 194, rva = 0x2086590 }
+asset_680 = { at = 0x680, width = 8, encoding = "FastFile token", action = "asset", kind = 194, rva = 0x2086590 }
+asset_670 = { at = 0x670, width = 8, encoding = "FastFile token", action = "asset", kind = 194, rva = 0x2086590 }
+asset_700 = { at = 0x700, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_708 = { at = 0x708, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_710 = { at = 0x710, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_718 = { at = 0x718, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_720 = { at = 0x720, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_728 = { at = 0x728, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_730 = { at = 0x730, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_738 = { at = 0x738, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_740 = { at = 0x740, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_748 = { at = 0x748, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_750 = { at = 0x750, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_760 = { at = 0x760, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_758 = { at = 0x758, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_768 = { at = 0x768, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_770 = { at = 0x770, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_778 = { at = 0x778, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_780 = { at = 0x780, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_788 = { at = 0x788, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_790 = { at = 0x790, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_798 = { at = 0x798, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_7a0 = { at = 0x7a0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7a8 = { at = 0x7a8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7b0 = { at = 0x7b0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7b8 = { at = 0x7b8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7c0 = { at = 0x7c0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7c8 = { at = 0x7c8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7d0 = { at = 0x7d0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7d8 = { at = 0x7d8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7e0 = { at = 0x7e0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7e8 = { at = 0x7e8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7f0 = { at = 0x7f0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_7f8 = { at = 0x7f8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_800 = { at = 0x800, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_808 = { at = 0x808, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_810 = { at = 0x810, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_818 = { at = 0x818, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_820 = { at = 0x820, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_828 = { at = 0x828, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_830 = { at = 0x830, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_838 = { at = 0x838, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_840 = { at = 0x840, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_848 = { at = 0x848, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_858 = { at = 0x858, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_868 = { at = 0x868, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_878 = { at = 0x878, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_888 = { at = 0x888, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_898 = { at = 0x898, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_8a8 = { at = 0x8a8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_8b8 = { at = 0x8b8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_8c8 = { at = 0x8c8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_5e0 = { at = 0x5e0, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x20697a0 }
+asset_5e8 = { at = 0x5e8, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x20697a0 }
+asset_1b38 = { at = 0x1b38, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_21f8 = { at = 0x21f8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_578 = { at = 0x578, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_580 = { at = 0x580, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_588 = { at = 0x588, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_590 = { at = 0x590, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_5c8 = { at = 0x5c8, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x20697a0 }
+asset_398 = { at = 0x398, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3b0 = { at = 0x3b0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_390 = { at = 0x390, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3a8 = { at = 0x3a8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3a0 = { at = 0x3a0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3b8 = { at = 0x3b8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3c0 = { at = 0x3c0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3c8 = { at = 0x3c8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3d0 = { at = 0x3d0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_5c0 = { at = 0x5c0, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x20697a0 }
+asset_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_360 = { at = 0x360, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_338 = { at = 0x338, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_358 = { at = 0x358, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_350 = { at = 0x350, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_370 = { at = 0x370, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_378 = { at = 0x378, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_348 = { at = 0x348, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_368 = { at = 0x368, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_330 = { at = 0x330, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_380 = { at = 0x380, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_388 = { at = 0x388, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_4c8 = { at = 0x4c8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_4d0 = { at = 0x4d0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_260 = { at = 0x260, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_268 = { at = 0x268, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_270 = { at = 0x270, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_278 = { at = 0x278, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_280 = { at = 0x280, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_288 = { at = 0x288, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_3f0 = { at = 0x3f0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+body_448 = { at = 0x448, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_458 = { at = 0x458, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+asset_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+body_488 = { at = 0x488, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_498 = { at = 0x498, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_428 = { at = 0x428, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_478 = { at = 0x478, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+asset_4b8 = { at = 0x4b8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_4c0 = { at = 0x4c0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+body_418 = { at = 0x418, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_468 = { at = 0x468, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_438 = { at = 0x438, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+asset_4a8 = { at = 0x4a8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_4b0 = { at = 0x4b0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+body_408 = { at = 0x408, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_3d8 = { at = 0x3d8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_3f8 = { at = 0x3f8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_1388 = { at = 0x1388, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+asset_5d0 = { at = 0x5d0, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x20697a0 }
+asset_5d8 = { at = 0x5d8, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x20697a0 }
+asset_5a0 = { at = 0x5a0, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x2065b70 }
+asset_5a8 = { at = 0x5a8, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x2065b70 }
+asset_5b0 = { at = 0x5b0, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x2065b70 }
+asset_290 = { at = 0x290, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_298 = { at = 0x298, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_2a0 = { at = 0x2a0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_2a8 = { at = 0x2a8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+asset_2b0 = { at = 0x2b0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x2044810 }
+body_2b8 = { at = 0x2b8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+body_2c8 = { at = 0x2c8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x205e940 }
+asset_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_318 = { at = 0x318, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x20ed160 }
+asset_5b8 = { at = 0x5b8, width = 8, encoding = "FastFile token", action = "asset", kind = 106, rva = 0x20697a0 }
+asset_558 = { at = 0x558, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_560 = { at = 0x560, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_568 = { at = 0x568, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_570 = { at = 0x570, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_618 = { at = 0x618, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_600 = { at = 0x600, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_5f0 = { at = 0x5f0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_610 = { at = 0x610, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_620 = { at = 0x620, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_5f8 = { at = 0x5f8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_628 = { at = 0x628, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_630 = { at = 0x630, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_638 = { at = 0x638, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_640 = { at = 0x640, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_648 = { at = 0x648, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_650 = { at = 0x650, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_658 = { at = 0x658, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_608 = { at = 0x608, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_8d0 = { at = 0x8d0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_8d8 = { at = 0x8d8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_8e0 = { at = 0x8e0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_8e8 = { at = 0x8e8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_8f0 = { at = 0x8f0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_8f8 = { at = 0x8f8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_900 = { at = 0x900, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_908 = { at = 0x908, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_910 = { at = 0x910, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_918 = { at = 0x918, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_920 = { at = 0x920, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_22b0 = { at = 0x22b0, width = 8, encoding = "FastFile token", action = "asset", kind = 121, rva = 0x2081f10 }
+asset_1748 = { at = 0x1748, width = 8, encoding = "FastFile token", action = "asset", kind = 196, rva = 0x20af500 }
+asset_1750 = { at = 0x1750, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_18d0 = { at = 0x18d0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_18d8 = { at = 0x18d8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_18e0 = { at = 0x18e0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_17c0 = { at = 0x17c0, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_1828 = { at = 0x1828, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1830 = { at = 0x1830, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_1958 = { at = 0x1958, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_19c8 = { at = 0x19c8, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_1a38 = { at = 0x1a38, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_1a98 = { at = 0x1a98, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x20b0430 }
+asset_9d0 = { at = 0x9d0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_9d8 = { at = 0x9d8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_9e0 = { at = 0x9e0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_9e8 = { at = 0x9e8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_9f0 = { at = 0x9f0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1e08 = { at = 0x1e08, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_1e10 = { at = 0x1e10, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2268 = { at = 0x2268, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2278 = { at = 0x2278, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2288 = { at = 0x2288, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2298 = { at = 0x2298, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_168 = { at = 0x168, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_180 = { at = 0x180, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_118 = { at = 0x118, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_128 = { at = 0x128, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_210 = { at = 0x210, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1e0 = { at = 0x1e0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1f8 = { at = 0x1f8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_228 = { at = 0x228, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_238 = { at = 0x238, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1b0 = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1c8 = { at = 0x1c8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_198 = { at = 0x198, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_138 = { at = 0x138, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_690 = { at = 0x690, width = 8, encoding = "FastFile token", action = "asset", kind = 199, rva = 0x20a9ae0 }
+asset_6a0 = { at = 0x6a0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6a8 = { at = 0x6a8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_660 = { at = 0x660, width = 8, encoding = "FastFile token", action = "asset", kind = 366, rva = 0x2083e20 }
+asset_170 = { at = 0x170, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_178 = { at = 0x178, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_188 = { at = 0x188, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_190 = { at = 0x190, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_110 = { at = 0x110, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_120 = { at = 0x120, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_130 = { at = 0x130, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_218 = { at = 0x218, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1e8 = { at = 0x1e8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_200 = { at = 0x200, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_220 = { at = 0x220, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1f0 = { at = 0x1f0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_208 = { at = 0x208, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_230 = { at = 0x230, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_240 = { at = 0x240, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_248 = { at = 0x248, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_250 = { at = 0x250, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1b8 = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1c0 = { at = 0x1c0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1d0 = { at = 0x1d0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1d8 = { at = 0x1d8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1a0 = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_1a8 = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_140 = { at = 0x140, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_148 = { at = 0x148, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_698 = { at = 0x698, width = 8, encoding = "FastFile token", action = "asset", kind = 199, rva = 0x20a9ae0 }
+asset_6b0 = { at = 0x6b0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6b8 = { at = 0x6b8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6c0 = { at = 0x6c0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6c8 = { at = 0x6c8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6d0 = { at = 0x6d0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6d8 = { at = 0x6d8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6e0 = { at = 0x6e0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6e8 = { at = 0x6e8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6f0 = { at = 0x6f0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_6f8 = { at = 0x6f8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_668 = { at = 0x668, width = 8, encoding = "FastFile token", action = "asset", kind = 366, rva = 0x2083e20 }
+asset_22d0 = { at = 0x22d0, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_22d8 = { at = 0x22d8, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_22e0 = { at = 0x22e0, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_22e8 = { at = 0x22e8, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_22f0 = { at = 0x22f0, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_22f8 = { at = 0x22f8, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_2300 = { at = 0x2300, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_2308 = { at = 0x2308, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_2310 = { at = 0x2310, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_2318 = { at = 0x2318, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_2320 = { at = 0x2320, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_2328 = { at = 0x2328, width = 8, encoding = "FastFile token", action = "asset", kind = 90, rva = 0x20875a0 }
+asset_2338 = { at = 0x2338, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x20de7c0 }
+asset_2350 = { at = 0x2350, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_23a0 = { at = 0x23a0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_23c0 = { at = 0x23c0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_23d0 = { at = 0x23d0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_23e0 = { at = 0x23e0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_23f0 = { at = 0x23f0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_2400 = { at = 0x2400, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_2410 = { at = 0x2410, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_2420 = { at = 0x2420, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_2430 = { at = 0x2430, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_2440 = { at = 0x2440, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2448 = { at = 0x2448, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2450 = { at = 0x2450, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2458 = { at = 0x2458, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2460 = { at = 0x2460, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2468 = { at = 0x2468, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2470 = { at = 0x2470, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2478 = { at = 0x2478, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2480 = { at = 0x2480, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2488 = { at = 0x2488, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2490 = { at = 0x2490, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2498 = { at = 0x2498, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24a0 = { at = 0x24a0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24a8 = { at = 0x24a8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24b0 = { at = 0x24b0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24b8 = { at = 0x24b8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24c0 = { at = 0x24c0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24c8 = { at = 0x24c8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24d0 = { at = 0x24d0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24d8 = { at = 0x24d8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24e0 = { at = 0x24e0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_24e8 = { at = 0x24e8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x2075ed0 }
+asset_2540 = { at = 0x2540, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_2548 = { at = 0x2548, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x216f880 }
+asset_2570 = { at = 0x2570, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_2578 = { at = 0x2578, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_2580 = { at = 0x2580, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_2588 = { at = 0x2588, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_2590 = { at = 0x2590, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_2598 = { at = 0x2598, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_25a0 = { at = 0x25a0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_25a8 = { at = 0x25a8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_25b0 = { at = 0x25b0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_25b8 = { at = 0x25b8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_25c0 = { at = 0x25c0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_25c8 = { at = 0x25c8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_25d0 = { at = 0x25d0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_26a0 = { at = 0x26a0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_26a8 = { at = 0x26a8, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_26b0 = { at = 0x26b0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_26b8 = { at = 0x26b8, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_26c8 = { at = 0x26c8, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_26e0 = { at = 0x26e0, width = 8, encoding = "FastFile token", action = "asset", kind = 356, rva = 0x20c3dd0 }
+asset_26e8 = { at = 0x26e8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }
+asset_26f0 = { at = 0x26f0, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x20c4110 }

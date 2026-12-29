@@ -1,0 +1,17 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.static_depth",
+    "version": 1,
+    "name": "BF static camera depth",
+    "description": "Frostbite independent position stream for OpaqueZOnly",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {"bias_constant": -1000, "bias_slope": -1},
+    "source": "rigid.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "staticDepth",
+    "param": [{"name": "draw_flags", "type": "u32", "required": true, "default": 0}],
+    "two_sided": false
+  }
+}

@@ -476,23 +476,7 @@ namespace qcodex::render {
         const auto spot_lights =
             frame.map_spot_lights.empty() ? std::span<const MapSpotLight>(&empty_spot, 1) : frame.map_spot_lights;
         buffer(plan, prefix + "/map-spot-lights", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bytes(spot_lights), false);
-        const auto profile_id = prefix + "/map-light-profiles";
-        if (frame.map_light_profiles) {
-            auto profile = *frame.map_light_profiles;
-            profile.id = profile_id;
-            plan.resources.push_back(std::move(profile));
-        } else {
-            vulkan::ImageDescription image{
-                {1, 1}, VK_FORMAT_R16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
-            image.array_view = true;
-            plan.resources.push_back({profile_id, PassImage{image, {{0, 0, 1, std::vector<std::byte>(2)}}}, true});
-        }
-        VkSamplerCreateInfo profile_sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        profile_sampler.minFilter = profile_sampler.magFilter = VK_FILTER_LINEAR;
-        profile_sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-        profile_sampler.addressModeU = profile_sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-        profile_sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        plan.resources.push_back({prefix + "/map-light-profile-sampler", profile_sampler, true});
+        frame_inputs::light_profiles(plan, prefix, frame.map_light_profiles.get());
         const MapAreaLight empty_area{};
         const std::array<float, 4> empty_area_lookup{};
         const auto area_lights = frame.map_area_lighting
@@ -1261,7 +1245,8 @@ namespace qcodex::render {
         const auto log_luminance = prefix + "/map-local-exposure/log-luminance";
         std::vector<RenderPass> passes;
         const auto first_meter = exposure_meter(prefix, 0);
-        const bool foreground = !frame.local_exposure && !frame.environment && !frame.sky_atlas && !frame.cloud_shape;
+        const bool foreground = frame.asset_meter ||
+            (!frame.local_exposure && !frame.environment && !frame.sky_atlas && !frame.cloud_shape);
         passes.push_back({first_meter + "/measure",
             PassCompute{shader,
                 frame.local_exposure ? "cs_local_exposure_measure"

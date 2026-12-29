@@ -1,0 +1,210 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.terrain_detail",
+    "version": 1,
+    "name": "BF terrain detail",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "terrain_detail.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "staticDetail",
+    "fragment_entry": "detailGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 15
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "layer_program",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "detail_color_weight",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "detail_normal_weight",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "colour_page",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "colour_border",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "terrain_color_weight",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t36",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t37",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t38",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t39",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t70",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t72",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

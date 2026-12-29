@@ -12,8 +12,12 @@ namespace qcodex::pipeline {
         std::stop_token);
     struct DisplayGeometry {
         std::vector<std::uint32_t> samples;
+        /// @brief 实际上传的顶点步长，检查与着色共用同一布局。
+        std::vector<std::uint32_t> vertex_strides;
         std::uint32_t sphere_indices = 0, bone_indices = 0;
     };
+    /// @brief 将顶点输入 0 对齐到实际上传布局，保留实例与材质输入。
+    void apply_vertex_stride(render::GraphicsState &, std::uint32_t stride);
     bool prepare_display_geometry(render::PassPlan &,
         const SceneGeometry &,
         const std::string &prefix,

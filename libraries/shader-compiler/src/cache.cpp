@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <qcodex/jobs/parallel_for.hpp>
 #include <unordered_map>
 
 namespace qcodex::shader {
@@ -49,6 +50,7 @@ namespace qcodex::shader {
         }
     }
     struct CompilerCache::Impl {
+        DiskIndex disk_index;
         std::filesystem::path disk_root;
         cache::Cache completed;
         explicit Impl(std::shared_ptr<memory::Budget> budget) : completed(std::move(budget)) {}
@@ -269,7 +271,8 @@ namespace qcodex::shader {
             QCODEX_MEASURE_SCOPE(Shader::DiskRead);
             const auto since = Clock::now();
             diagnostics::Failure disk_failure;
-            const bool readable = read_artifact(disk_root / (request.key + ".shader"),
+            const bool readable = read_artifact(disk_index,
+                disk_root,
                 completed.budget(),
                 request.key,
                 request.source->sha256,
@@ -304,17 +307,14 @@ namespace qcodex::shader {
             value = std::make_shared<const Artifact>(std::move(artifact));
             return true;
         }
-        bool write(const PreparedRequest &request,
-            const SharedArtifact &value,
-            diagnostics::Failure &failure,
-            std::stop_token cancel) {
+        bool write(const SharedArtifact &value, diagnostics::Failure &failure, std::stop_token cancel) {
             if (disk_root.empty()) {
                 return true;
             }
             QCODEX_MEASURE_SCOPE(Shader::DiskWrite);
             const auto since = Clock::now();
             diagnostics::Failure disk_failure;
-            const bool saved = write_artifact(disk_root / (request.key + ".shader"), *value, disk_failure, cancel);
+            const bool saved = write_artifact(disk_index, disk_root, *value, disk_failure, cancel);
             observe(&CompilationStatistics::disk_write_ns, elapsed(since));
             observe(saved ? &CompilationStatistics::disk_writes : &CompilationStatistics::disk_write_failures);
             if (!saved && disk_failure.kind == diagnostics::FailureKind::cancelled) {
@@ -356,7 +356,7 @@ namespace qcodex::shader {
                     }
                     lease.reset();
                     if (success) {
-                        success = write(prepared, value, failure, shared_cancel);
+                        success = write(value, failure, shared_cancel);
                     }
                 }
                 finish(prepared,
@@ -416,7 +416,7 @@ namespace qcodex::shader {
                     co_return failure;
                 }
                 lease.reset();
-                if (!write(request, value, failure, cancel)) {
+                if (!write(value, failure, cancel)) {
                     co_return failure;
                 }
             }
@@ -555,7 +555,9 @@ namespace qcodex::shader {
         std::vector<SharedArtifact> &output,
         diagnostics::Failure &failure,
         std::stop_token cancel) {
-        std::vector<SharedArtifact> values;
+        QCODEX_MEASURE_SCOPE(Shader::CompileBatch);
+        std::vector<PreparedRequest> batch;
+        batch.reserve(requests.size());
         std::unordered_map<std::string_view, std::shared_ptr<const Source>> sources;
         for (const auto &request : requests) {
             const auto text = request.source ? std::string_view(*request.source) : std::string_view{};
@@ -569,11 +571,15 @@ namespace qcodex::shader {
                 return false;
             }
             sources.emplace(*prepared.source->text, prepared.source);
-            SharedArtifact value;
-            if (!impl->compile_sync(prepared, value, failure, cancel, {})) {
-                return false;
-            }
-            values.push_back(std::move(value));
+            batch.push_back(std::move(prepared));
+        }
+        std::vector<SharedArtifact> values(batch.size());
+        QCODEX_MEASURE_COUNT(Shader::BatchEntries, batch.size());
+        const auto compile = [&](std::size_t index, diagnostics::Failure &issue) {
+            return impl->compile_sync(batch[index], values[index], issue, cancel, {});
+        };
+        if (!jobs::parallel_for(batch.size(), statistics().maximum.value_or(batch.size()), compile, failure, cancel)) {
+            return false;
         }
         output = std::move(values);
         return true;

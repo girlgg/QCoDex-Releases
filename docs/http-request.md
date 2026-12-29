@@ -24,7 +24,7 @@ bool accepted = request->ProcessRequest();
 
 `SetResponseFile(path)` 使用分块文件接收，不在 HTTP 库构造完整内存副本；`completed_file` 只在完整接收后提供。`SetResumeEnabled(true)` 与 `SetParallelTransferEnabled(true)` 启用自动续传和最多四段重叠传输；手工 Range 保留原语义，不叠加自动分段。自动处理先 HEAD 核对长度、identity 编码、Accept-Ranges 与强 ETag，发送 Range / If-Range，并严格核对 206、Content-Range、Content-Length 和 ETag。协议依据 [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5)。弱 ETag 或不满足条件时完整传输；服务器忽略 Range、返回 200 / 416、表示改变或范围响应不一致时从头接收，绝不把新响应追加到旧区间。
 
-临时文件为目标旁 `.http-part`、`.http-state`，文件锁为 `.http-lock`。状态保存 URL、表示身份、总长度和有效区间；区间数据 FlushFileBuffers 后原子更新状态，崩溃后只复用已确认区间。相同目标串行接收，分段共享物理网络并发准入和带宽令牌。所有分段在一个 Jobs 工作中重叠执行原生异步 IO，不创建子线程池或等待子 Job。完成后原子替换目标；业务仍须核验哈希、来源与发布身份。词库使用文件接收，再执行 Git blob 身份核验；CDN 原生布局和解码继续属于 asset-readers。
+文件接收在目标旁创建独立的任务临时文件（显式续传时使用独立目录），接收正文后调用 `SetFileValidation` 注册的内容核验，通过后同卷原子改名。相同目标、URL、请求头、大小限制和内容身份的 GET 在进程内共享进度，最后一个订阅取消才中断传输。多实例各自接收，发布冲突时验证已有副本。名称 CSV 校验 Git blob，发布包校验长度和 SHA-256。常规失败和取消清理本任务文件。下次下载相同目标时仅回收能确认原进程已退出的专用临时文件或目录。显式开启续传的大包在可恢复网络中断时才保留 `.resume` 目录，下次通过改名独占接管并核对 URL、长度和强 ETag。分段共用网络并发准入及带宽令牌。CDN 原生布局与解码仍由 asset-readers 管理。
 
 配置沿用 EXE 同级 `config/downloads.json` 的既有格式和 `automatic_images` / `concurrency` / `speed_limit_mib`。其中 automatic_images 仍为业务策略。可选 `proxy_mode` 为 `system`（默认）、`direct` 或 `manual`。手动地址使用 `proxy_address`，手动模式的请求统一走此代理。系统模式采用 Windows 的代理设置。读取旧配置时忽略 `proxy_bypass`，保存时省略该字段。网络并发 1..32，与 Jobs 的整个资源准备通道限额分开。配置变更由 HTTP 模块处理，新会话替换不销毁在途请求仍使用的会话。
 

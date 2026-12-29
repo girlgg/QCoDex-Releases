@@ -10,6 +10,9 @@
 #include <qcodex/render/geometry.hpp>
 #include <qcodex/animation/animation.hpp>
 #include <functional>
+namespace qcodex::memory {
+    class Commitment;
+}
 namespace qcodex::preview {
     /**
      * @brief 来源 mesh / LOD / 材质到准备网格槽的明确映射。
@@ -48,14 +51,34 @@ namespace qcodex::preview {
         std::shared_ptr<const asset::SourceGeometryPreview> preview_source;
         /// @brief 附加对象保留冻结输入及文件租约，提交前逐一复核。
         std::vector<std::shared_ptr<const struct Snapshot>> scene_sources;
+        /// @brief 离屏补载贴图的来源租约，发布前与场景来源一起复核。
+        std::vector<std::shared_ptr<const asset::ISourceLease>> residency_leases;
         bool verify_scene_sources(diagnostics::Failure &) const;
         GeometryStatistics statistics;
         /** @brief 地图初次构图使用的显示空间局部范围，裁剪仍使用完整世界边界。 */
         struct MapFocus {
             std::array<float, 3> center{};
             float radius = 0;
+            /// @brief 默认从中心指向观察者的单位方向，显示坐标系。显式取景不使用。
+            std::array<float, 3> eye_direction{};
         };
         std::optional<MapFocus> map_focus;
+        /// @brief 本批次选档时的空间输入与基础外观，供后续相机请求重新判断覆盖范围。
+        std::shared_ptr<const struct MapCoverage> map_coverage;
+        /// @brief 本候选与发起请求时已发布地图批次的真实交集，随候选一起发布。
+        asset::SourceGeometryPreview::MapOverlap map_overlap;
+        /// @brief 按批次记录本次内存准入和取景交接，字节。
+        std::uint64_t map_estimate = 0, map_transfer = 0;
+        /// @brief 从取景切入时的私有量基线，仅供同一文档下一次估算加载增量。
+        std::uint64_t map_entry_private = 0;
+        /// @brief 待读取和执行器准备消耗的承诺，候选发布后结清。
+        std::shared_ptr<memory::Commitment> map_commitment;
+        /// @brief 仅在取景回退时送到原请求的交接信息。弱引用本身不会保活旧批次。
+        std::weak_ptr<const asset::SourceGeometryPreview::MapState> map_retry;
+        /// @brief 本次已发布批次从前代移入的高清图像数及实际请求读取数。
+        std::uint32_t reused_map_images = 0, requested_map_images = 0;
+        /// @brief 已升级图像按当前槽持有独立租约，降档或替换后不再保留旧租约。
+        std::map<std::uint32_t, std::shared_ptr<const asset::ISourceLease>> map_image_leases;
         /// @brief 必需材质输入因索引尚未就绪而无法解析的网格数。
         std::size_t unindexed_meshes = 0;
     };
@@ -66,6 +89,13 @@ namespace qcodex::preview {
         diagnostics::Failure &,
         std::stop_token);
     struct Snapshot;
+    /// @brief 在已打开地图的固定显示坐标系中准备新一批可见几何。
+    bool prepare_map_geometry(const Snapshot &,
+        const pipeline::Pipeline &,
+        const render::Matrix &,
+        PreparedGeometry &,
+        diagnostics::Failure &,
+        std::stop_token);
     /// @brief 逐来源核验单件、静态场景或组合的管线入口。详细能力仍由实际准备决定。
     bool accepts_geometry(const Snapshot &, const pipeline::Pipeline &);
     bool summarize_geometry(const pipeline::SceneGeometry &,
@@ -77,7 +107,8 @@ namespace qcodex::preview {
         const pipeline::Pipeline &,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token);
+        std::stop_token,
+        std::shared_ptr<const asset::AppearanceData> world_appearance = {});
     bool prepare_geometry(std::shared_ptr<const asset::SourceScene>,
         const pipeline::Pipeline &,
         PreparedGeometry &operation_output,

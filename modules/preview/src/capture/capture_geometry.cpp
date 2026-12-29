@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 #include "capture_geometry.hpp"
 #include <qcodex/preview/document.hpp>
+#include <qcodex/pipeline/pipeline.hpp>
 #include <qcodex/io/path.hpp>
 #include <qcodex/preview/service.hpp>
 #include "raw_outputs.hpp"
@@ -15,6 +16,87 @@
 #include <limits>
 #include <map>
 namespace qcodex::preview {
+    bool isolated_bounds(const pipeline::SceneGeometry &geometry,
+        std::optional<std::array<Vector3, 2>> &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop) {
+        Vector3 low(INFINITY, INFINITY, INFINITY), high(-INFINITY, -INFINITY, -INFINITY);
+        bool any = false;
+        const auto &display = geometry.display_model;
+        const bool deformed_reference = std::ranges::any_of(geometry.reference_joints, [](const auto &joint) {
+            return joint != render::identity_matrix;
+        });
+        for (const auto &mesh : geometry.meshes) {
+            if (stop.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            if (mesh.vertices.empty() || mesh.indices.empty()) {
+                continue;
+            }
+            // 源顶点仍处在绑定姿态。组合场景已按共享参考姿态计算每个实例的包围盒。
+            if (deformed_reference) {
+                for (const auto &bounds : mesh.placements->placement_bounds()) {
+                    if (stop.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    const auto placed = render::placement_bounds(bounds, display);
+                    for (int axis = 0; axis < 3; ++axis) {
+                        low[axis] = std::min(low[axis], placed.min[axis]);
+                        high[axis] = std::max(high[axis], placed.max[axis]);
+                    }
+                    any = true;
+                }
+                continue;
+            }
+            Vector3 local_low(INFINITY, INFINITY, INFINITY), local_high(-INFINITY, -INFINITY, -INFINITY);
+            // 合并深度隔离后只裁剪索引。原始顶点缓冲中未引用的其他区段不参与取景。
+            for (std::size_t n = 0; n < mesh.indices.size(); ++n) {
+                if ((n & 4095) == 0) {
+                    if (stop.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                }
+                const auto index = mesh.indices[n];
+                if (index >= mesh.vertices.size()) {
+                    operation_failure = {
+                        "invalid_capture_geometry", "Isolated draw references a vertex outside its mesh"};
+                    return false;
+                }
+                const auto position = mesh.vertices[index].position;
+                for (int axis = 0; axis < 3; ++axis) {
+                    const auto value = position[axis];
+                    local_low[axis] = std::min(local_low[axis], value);
+                    local_high[axis] = std::max(local_high[axis], value);
+                }
+            }
+            for (const auto &instance : mesh.placements->values()) {
+                if (stop.stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+
+                const auto transform = render::multiply(display, instance.transform);
+                for (unsigned corner = 0; corner < 8; ++corner) {
+                    const auto point = render::transform_point(transform,
+                        {corner & 1 ? local_high.x() : local_low.x(),
+                            corner & 2 ? local_high.y() : local_low.y(),
+                            corner & 4 ? local_high.z() : local_low.z()});
+                    for (int axis = 0; axis < 3; ++axis) {
+                        low[axis] = std::min(low[axis], point[axis]);
+                        high[axis] = std::max(high[axis], point[axis]);
+                    }
+                    any = true;
+                }
+            }
+        }
+        operation_output = any ? std::optional{std::array{low, high}} : std::nullopt;
+        return true;
+    }
+
     namespace {
         diagnostics::Failure invalid(localization::Text message) {
             return diagnostics::Failure{"invalid_capture_settings", message};
@@ -156,7 +238,8 @@ namespace qcodex::preview {
         return states;
     }
 
-    bool prepare_capture_geometry(const preview::Snapshot &snapshot,
+    /// @brief 每个可见文档只准备一次。附加来源共享同一份设置，整组准备后核对覆盖键唯一性。
+    static bool prepare_capture_source(const preview::Snapshot &snapshot,
         const pipeline::Pipeline &backend,
         const CaptureSettings &settings,
         const catalog::Service *service,
@@ -164,15 +247,28 @@ namespace qcodex::preview {
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        std::vector<std::shared_ptr<const materials::Instance>> *raw_owners) {
+        std::vector<std::shared_ptr<const materials::Instance>> *raw_owners,
+        const render::Matrix *display,
+        bool additional,
+        std::shared_ptr<const asset::AppearanceData> world_appearance) {
         QCODEX_MEASURE_SCOPE(Preview::PrepareCaptureGeometry);
         // 组合会拆成多个合法的单模型，必须在拆分来源之前核对整份请求的用途。
+        if (backend.kind() == pipeline::Kind::bf && !accepts_geometry(snapshot, backend)) {
+            operation_failure = {"bf_geometry_required", "BF requires native Frostbite sources for every part"};
+            return false;
+        }
         if (backend.kind() == pipeline::Kind::ff && !accepts_geometry(snapshot, backend)) {
             operation_failure = {"ff_geometry_required", "FF requires native Fastfile geometry for every source"};
             return false;
         }
+        const bool assembly = !settings.scene.objects.empty();
+        if (assembly && !settings.overrides.empty() && backend.kind() != pipeline::Kind::bf) {
+            operation_failure = invalid("Scene material overrides require the BF pipeline");
+            return false;
+        }
         std::vector<Leaf> leaves;
-        std::size_t count = 0;
+        // 附加来源沿用整组材质编号，确保 prepared_sources 中的输入指向同一条来源记录。
+        std::size_t count = report.materials.size();
         const auto register_source = [&](const auto &source) {
             const asset::SourceReceipt *receipt = source.get();
             if (std::ranges::find(leaves, receipt, &Leaf::source) != leaves.end()) {
@@ -224,8 +320,6 @@ namespace qcodex::preview {
             return false;
         }
         std::map<const asset::SourceReceipt *, std::map<std::uint32_t, material::Values>> edits;
-        report = CaptureMaterialReport{};
-        report.only_material = settings.only_material;
         for (const auto &leaf : leaves) {
             if (settings.identity && *settings.identity != leaf.source->identity) {
                 operation_failure = invalid(qcodex::localization::message(
@@ -259,6 +353,9 @@ namespace qcodex::preview {
                         }
                     }
                 }
+            }
+            if (!found && assembly) {
+                continue;
             }
             if (found != 1) {
                 operation_failure = invalid(qcodex::localization::message(
@@ -327,12 +424,18 @@ namespace qcodex::preview {
             if (![&] {
                 using T = typename std::decay_t<decltype(source)>::element_type;
                 if constexpr (std::is_same_v<T, const asset::SourceGeometryPreview>) {
+                    if (display) {
+                        return prepare_map_geometry(snapshot, backend, *display, result, operation_failure, stop);
+                    }
                     return prepare_geometry(source,
                         backend,
                         result,
                         operation_failure,
                         stop,
                         snapshot.request.previewer_id == "builtin.preview.surface_set");
+                }
+                if constexpr (std::is_same_v<T, const asset::SourceModel>) {
+                    return prepare_geometry(source, backend, result, operation_failure, stop, world_appearance);
                 }
                 return prepare_geometry(source, backend, result, operation_failure, stop);
             }()) {
@@ -395,16 +498,24 @@ namespace qcodex::preview {
             }
             if (settings.only_material && result.scene) {
                 auto scene = std::make_shared<pipeline::SceneGeometry>(*result.scene);
+                std::vector<std::uint8_t> selected(result.materials->meshes.size());
                 for (const auto &mesh : scene->meshes) {
                     if (mesh.mesh >= result.materials->meshes.size()) {
                         operation_failure =
                             diagnostics::Failure{"invalid_content", "Isolated mesh is outside its prepared materials"};
                         return false;
                     }
+                    const auto material = result.materials->meshes[mesh.mesh].material;
+                    selected[mesh.mesh] = material && leaf->first + *material == *settings.only_material;
+                }
+                scene->material_isolated = true;
+                if (scene->pipeline &&
+                    !scene->pipeline->include_isolated_draws(
+                        *scene, *result.materials, selected, operation_failure, stop)) {
+                    return false;
                 }
                 std::erase_if(scene->meshes, [&](const auto &mesh) {
-                    const auto material = result.materials->meshes[mesh.mesh].material;
-                    return !material || leaf->first + *material != *settings.only_material;
+                    return !selected[mesh.mesh];
                 });
                 glz::raw_json inputs;
                 if (!isolated_inputs(
@@ -563,10 +674,17 @@ namespace qcodex::preview {
             operation_failure = diagnostics::Failure{"geometry_unavailable", "The prepared source has no geometry"};
             return false;
         }
-        if (!settings.scene.objects.empty()) {
+        if (assembly && !additional) {
+            if (settings.raw_outputs && backend.kind() != pipeline::Kind::bf) {
+                operation_failure = invalid("Raw scene assembly requires the BF pipeline");
+                return false;
+            }
             std::map<std::string, PreparedGeometry> sources;
-            auto options = settings;
-            options.scene.objects.clear();
+            const auto anchor = std::ranges::find(settings.scene.objects, true, &asset::SceneObject::visible);
+            if (anchor != settings.scene.objects.end() && anchor->source.empty() && result.scene &&
+                result.scene->map_scene && result.materials) {
+                world_appearance = result.materials->appearance;
+            }
             for (const auto &object : settings.scene.objects) {
                 if (!object.visible || object.source.empty() || sources.contains(object.source)) {
                     continue;
@@ -579,22 +697,28 @@ namespace qcodex::preview {
                     return false;
                 }
                 auto &part = sources[object.source];
-                CaptureMaterialReport extra;
-                if (!prepare_capture_geometry(
-                        *document.snapshot, backend, options, service, extra, part, operation_failure, stop)) {
+                if (!prepare_capture_source(*document.snapshot,
+                        backend,
+                        settings,
+                        service,
+                        report,
+                        part,
+                        operation_failure,
+                        stop,
+                        raw_owners,
+                        nullptr,
+                        true,
+                        world_appearance)) {
                     return false;
                 }
                 result.scene_sources.push_back(document.snapshot);
-                for (auto &row : extra.materials) {
-                    row.id = report.materials.size();
-                    report.materials.push_back(std::move(row));
-                }
-                report.sources.append_range(extra.sources);
-                if (extra.prepared_sources) {
-                    if (!report.prepared_sources) {
-                        report.prepared_sources.emplace();
-                    }
-                    report.prepared_sources->append_range(*extra.prepared_sources);
+            }
+            for (const auto &[key, values] : settings.overrides) {
+                if (std::ranges::count(report.materials, key, &CaptureSourceMaterial::logical_key) != 1 ||
+                    std::ranges::count(report.overrides, key, &CaptureOverride::logical_key) != 1) {
+                    operation_failure = invalid(qcodex::localization::message(
+                        "message.capture-geometry.capture_material_key_must_match_exactly_one_retained_source_record"));
+                    return false;
                 }
             }
             if (!assemble_scene(settings.scene, sources, result, operation_failure, stop) ||
@@ -723,6 +847,35 @@ namespace qcodex::preview {
             }
         }
         operation_output = std::move(result);
+        return true;
+    }
+    bool prepare_capture_geometry(const preview::Snapshot &snapshot,
+        const pipeline::Pipeline &backend,
+        const CaptureSettings &settings,
+        const catalog::Service *service,
+        CaptureMaterialReport &report,
+        PreparedGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop,
+        std::vector<std::shared_ptr<const materials::Instance>> *raw_owners,
+        const render::Matrix *display) {
+        CaptureMaterialReport prepared;
+        prepared.only_material = settings.only_material;
+        if (!prepare_capture_source(snapshot,
+                backend,
+                settings,
+                service,
+                prepared,
+                operation_output,
+                operation_failure,
+                stop,
+                raw_owners,
+                display,
+                false,
+                {})) {
+            return false;
+        }
+        report = std::move(prepared);
         return true;
     }
 } // namespace qcodex::preview

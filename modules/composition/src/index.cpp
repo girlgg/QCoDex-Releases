@@ -273,8 +273,9 @@ namespace qcodex::composition {
         std::vector<std::vector<catalog::CatalogEntry>> batches;
         /// @brief 规划视图内具备名称能力的唯一资产身份；工作阶段不扩大该集合。
         std::set<std::string> name_targets;
+        bool browser = false;
+        std::set<std::string> browser_targets;
         asset::DisplayNameCounts counts;
-        std::shared_ptr<catalog::DisplayNamePlan> names = std::make_shared<catalog::DisplayNamePlan>();
         std::string catalog_revision;
         database::DefinitionInputs read_inputs;
     };
@@ -291,6 +292,7 @@ namespace qcodex::composition {
                 types.push_back(type);
             }
         }
+        const auto root_types = types;
         for (const auto &format : context.formats()) {
             const auto metadata = sources.metadata(format);
             if (!metadata) {
@@ -314,48 +316,33 @@ namespace qcodex::composition {
         if (!catalog.read_session(context, view, failure, stop)) {
             return false;
         }
-        database::DefinitionInputs name_inputs;
-        if (!view.definition_revision(plan.names->revision, name_inputs, failure) ||
-            (include_definitions &&
-                !view.native_definition_revision(plan.catalog_revision, plan.read_inputs, failure))) {
+        if ((include_definitions || plan.browser) &&
+            !view.native_definition_revision(plan.catalog_revision, plan.read_inputs, failure)) {
             return false;
-        }
-        plan.names->types = types;
-        plan.names->full_scope = selection.scope == catalog::SourceScope::all;
-        plan.names->source_paths = selection.paths;
-        std::map<std::string, bool> domains;
-        for (const auto &format : context.formats()) {
-            if (const auto metadata = sources.metadata(format)) {
-                for (const auto &domain : metadata->domains) {
-                    auto [position, inserted] = domains.try_emplace(domain.id, true);
-                    position->second &= std::ranges::all_of(domain.type_ids, [&](const auto &type) {
-                        return std::ranges::find(types, type) != types.end();
-                    });
-                }
-            }
-        }
-        for (const auto &[domain, complete] : domains) {
-            if (complete) {
-                plan.names->domains.push_back(domain);
-            }
         }
         // 先核对小型持久成功标记；只有失效来源才物化名称目标和来源准备计划。
         // 名称正文与词库显示视图仍由 ReadSession 按当前词库读取，不冻结旧的显示结果。
         auto pending = selection;
         if (!include_definitions) {
-            if (!catalog.pending_display_name_sources(context, types, selection, pending.paths, failure, stop)) {
+            if (!catalog.pending_display_name_sources(context,
+                    types,
+                    plan.browser ? std::span<const std::string>(root_types) : std::span<const std::string>{},
+                    plan.browser_targets,
+                    selection,
+                    pending.paths,
+                    failure,
+                    stop)) {
                 return false;
             }
             pending.scope = pending.paths.empty() ? catalog::SourceScope::none : catalog::SourceScope::selected;
         }
+        catalog::CatalogQuery query;
+        query.type_ids = types;
+        query.limit = 1000;
         if (pending.scope == catalog::SourceScope::none ||
             (pending.scope == catalog::SourceScope::selected && pending.paths.empty())) {
             return true;
         }
-        QCODEX_MEASURE_SCOPE(Composition::PlanNameTargets);
-        catalog::CatalogQuery query;
-        query.type_ids = types;
-        query.limit = 1000;
         if (pending.scope == catalog::SourceScope::selected) {
             query.source_paths = pending.paths;
         }
@@ -376,7 +363,16 @@ namespace qcodex::composition {
                     !catalog.display_names_available(*member, assembly ? "assembly" : "map", supported, failure)) {
                     return false;
                 }
-                if (supported && plan.name_targets.insert(ref.asset_id).second) {
+                // 来源筛选只缩小查询范围。先按冻结页逐资产排除已结算项，再按来源合批。
+                const bool needs_name = supported && !entry.display_names_current;
+                if (!include_definitions && !needs_name && !plan.browser_targets.contains(ref.asset_id)) {
+                    continue;
+                }
+                // 皮肤与蓝图名称随根投影保存，仅重建读取修订或依赖失效的根。
+                if (needs_name && assembly && plan.browser) {
+                    plan.browser_targets.insert(ref.asset_id);
+                }
+                if (needs_name && plan.name_targets.insert(ref.asset_id).second) {
                     ++(assembly ? plan.counts.assembly_total : plan.counts.map_total);
                 }
                 const auto [batch, inserted] =
@@ -384,7 +380,6 @@ namespace qcodex::composition {
                 if (inserted) {
                     batches.emplace_back();
                 }
-                plan.names->targets.push_back({entry.ref});
                 batches[batch->second].push_back(std::move(entry));
             }
             query.cursor = page.next_cursor;
@@ -394,11 +389,11 @@ namespace qcodex::composition {
     /** @brief 一个来源的未完成工作；暂停准入时保留原生状态、冻结视图和已提交边界。 */
     struct IndexService::PreparedSource {
         std::unique_ptr<IDefinitionReader> reader;
+        std::vector<asset::AssetRef> browser_roots;
         std::vector<std::shared_ptr<const asset::ISourceLease>> input_leases;
         std::string read_revision;
         std::map<std::string, database::Asset> assets;
         std::array<std::vector<asset::DisplayNameTarget>, 2> name_batches;
-        catalog::DisplayNameOutcomes outcomes;
         std::vector<database::ReferencePublication> graphs;
         IndexReport report;
         std::size_t next_name_batch = 0, next_root = 0;
@@ -454,10 +449,13 @@ namespace qcodex::composition {
                 if (std::ranges::find(character_types, entry.ref.type_id) != character_types.end() ||
                     std::ranges::find(weapon_types, entry.ref.type_id) != weapon_types.end()) {
                     targets.push_back(entry.ref);
+                    if (plan.browser_targets.contains(entry.ref.asset_id)) {
+                        prepared.browser_roots.push_back(entry.ref);
+                    }
                 }
             }
             prepared.read_revision = plan.catalog_revision;
-            if (include_definitions && !targets.empty()) {
+            if ((include_definitions || !prepared.browser_roots.empty()) && !targets.empty()) {
                 const auto opened = std::chrono::steady_clock::now();
                 if (!definitions.open(context, targets, reader, failure, stop)) {
                     return false;
@@ -513,17 +511,6 @@ namespace qcodex::composition {
                     report.failures.push_back(
                         {name_targets.front().asset.source_path, {"unsupported_names", names.error}});
                 }
-                if (refreshed && names.outcomes) {
-                    prepared.outcomes.insert(names.outcomes->begin(), names.outcomes->end());
-                } else if (!refreshed && failure.kind != diagnostics::FailureKind::cancelled) {
-                    const auto source_batch = batch.front().ref.source_id + ":" +
-                        batch.front().ref.object_key.value_or("") + ":" + std::to_string(prepared.next_name_batch);
-                    for (const auto &target : name_targets) {
-                        prepared.outcomes.insert_or_assign(target.asset.asset_id,
-                            catalog::DisplayNameOutcome{
-                                asset::DataDiagnostic{failure.code, failure.message}, false, source_batch});
-                    }
-                }
                 if (prepared.next_name_batch == 1) {
                     prepared.settled_maps += names.read + names.reused + names.failed;
                 }
@@ -533,6 +520,15 @@ namespace qcodex::composition {
             }
         }
         return true;
+    }
+    std::uint64_t IndexService::source_cost(const std::filesystem::path &path, bool browser) const {
+        const auto &policy = catalog.memory_budget()->policy();
+        std::error_code error;
+        const auto size = std::filesystem::file_size(path, error);
+        // 小来源也需为原生图和快照留出工作区。大包按压缩体积的四倍占用并发额度。
+        const auto minimum = browser ? std::max(policy.preparation, policy.in_flight / 4) : policy.preparation;
+        return std::min(
+            policy.in_flight, std::max(minimum, error ? minimum : std::min(size, policy.in_flight / 4) * 4));
     }
     bool IndexService::index_source(const source::SourceContext &context,
         const Plan &plan,
@@ -729,6 +725,7 @@ namespace qcodex::composition {
         const IndexExecution &execution,
         std::stop_token stop) const {
         Plan inputs;
+        inputs.browser = execution.prepare_browser && !include_definitions;
         IndexReport total;
         diagnostics::Failure failure;
         QCODEX_MEASURE_SCOPE(Composition::NamePipeline);
@@ -747,7 +744,6 @@ namespace qcodex::composition {
                 total.failure = diagnostics::cancellation_failure();
             } else {
                 total.ready = true;
-                total.name_plan = std::move(inputs.names);
             }
             return total;
         }
@@ -762,6 +758,7 @@ namespace qcodex::composition {
         const auto requested = include_definitions ? definitions_requested : total.names_requested;
         std::mutex progress_mutex;
         std::uint64_t settled = 0;
+        std::uint64_t browser_done = 0;
         auto counts = include_definitions ? std::nullopt : std::optional{inputs.counts};
         // 只在持有 progress_mutex 时更新全局快照，按来源和名称域分别累计实际增量。
         const auto advance_names = [&](PreparedSource &source, std::size_t domain, std::uint64_t read) {
@@ -799,20 +796,22 @@ namespace qcodex::composition {
         const auto &policy = catalog.memory_budget()->policy();
         SourcePreparations batches;
         batches.byte_limit = policy.in_flight;
+        if (!inputs.browser_targets.empty()) {
+            std::ranges::stable_sort(inputs.batches, std::greater{}, [](const auto &batch) {
+                return batch.size();
+            });
+        }
         std::vector<std::uint64_t> costs;
         costs.reserve(inputs.batches.size());
         for (const auto &batch : inputs.batches) {
-            std::error_code error;
-            const auto size = std::filesystem::file_size(batch.front().ref.source_path, error);
-            costs.push_back(
-                error ? policy.preparation : std::max(policy.preparation, std::min(size, batches.byte_limit / 4) * 4));
+            costs.push_back(source_cost(batch.front().ref.source_path, !inputs.browser_targets.empty()));
         }
         batches.safe_point = execution.safe_point;
         batches.next = [&](std::uint64_t available, SourcePreparation &work) {
             if (!failure.code.empty() || stop.stop_requested() || next == inputs.batches.size()) {
                 return PreparationNext::done;
             }
-            const auto cost = std::min(costs[next], batches.byte_limit);
+            const auto cost = costs[next];
             if (cost > available) {
                 return PreparationNext::blocked;
             }
@@ -844,6 +843,25 @@ namespace qcodex::composition {
                     return;
                 }
                 *issue = {};
+                if (!source->browser_roots.empty()) {
+                    const auto browser_progress = [&](const RosterProgress &value) {
+                        if (execution.progress) {
+                            const std::lock_guard lock(progress_mutex);
+                            browser_done += value.completed;
+                            execution.progress(
+                                {"assembly_rosters", value.message, browser_done, inputs.browser_targets.size()});
+                        }
+                    };
+                    if (!publish_browser(context,
+                            inputs.read_inputs,
+                            *source->reader,
+                            source->browser_roots,
+                            browser_progress,
+                            *issue,
+                            cancel)) {
+                        return;
+                    }
+                }
                 if (index_source(context,
                         inputs,
                         inputs.batches[batch],
@@ -872,8 +890,6 @@ namespace qcodex::composition {
                     failure = *issue;
                 }
                 merge(source->report);
-                // 名称批次独立结算，定义失败或取消不抹去已取得的名称结果。
-                inputs.names->outcomes.merge(source->outcomes);
                 const std::lock_guard lock(progress_mutex);
                 if (execution.progress) {
                     if (counts) {
@@ -925,7 +941,6 @@ namespace qcodex::composition {
         if (include_definitions) {
             total.requested = definitions_requested;
         }
-        total.name_plan = std::move(inputs.names);
         total.ready = !total.failed && !total.failure && !total.cancelled;
         return total;
     }

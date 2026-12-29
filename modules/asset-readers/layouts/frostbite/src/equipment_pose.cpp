@@ -68,14 +68,14 @@ namespace qcodex::asset_readers::frostbite {
             EquipmentAttachment *attachment,
             diagnostics::Failure &failure) {
             View cases;
-            if (!definition.array(variant + 104, 8, cases, failure)) {
+            if (!definition.array(variant + ModelDefinitionLayout::cases, 8, cases, failure)) {
                 return false;
             }
             if (cases.empty()) {
                 return true;
             }
             View conditions;
-            if (!definition.array(variant + 32, 16, conditions, failure)) {
+            if (!definition.array(variant + ModelDefinitionLayout::conditions, 16, conditions, failure)) {
                 return false;
             }
             std::optional<std::uint32_t> matched, fallback;
@@ -152,11 +152,11 @@ namespace qcodex::asset_readers::frostbite {
         }
         std::set<std::string> active;
         for (const auto variant : variants) {
-            if (!definition.registered(definition.import_offsets, variant + 56)) {
+            if (!definition.registered(definition.import_offsets, variant + ModelDefinitionLayout::unlock)) {
                 continue;
             }
             View ids;
-            if (!definition.external(variant + 56, ids, failure)) {
+            if (!definition.external(variant + ModelDefinitionLayout::unlock, ids, failure)) {
                 return false;
             }
             active.insert(hex_bytes(ids));

@@ -32,13 +32,13 @@ namespace qcodex::asset_readers::ff25::native::instance_pose {
         /// @brief 四个4B全局值的原始偏移，依次用于轴向原点、统一缩放及两个横向偏移。
         std::array<std::uint32_t, 4> global_offsets{};
         serialization::Binary global_values;
-        /// @brief +22032起216B原始系数；不从几何结果逆推量化范围。
+        /// @brief 由全局表布局定位的 216 字节原始系数；不从几何结果逆推量化范围。
         serialization::Binary global_coefficients;
         /// @brief 实际启用固定角度分支时使用的16B原始行，否则为空。
         serialization::Binary reference_angles;
     };
     /// @brief ff25.placement/2 实例证据；完整键及原始姿态、集合和模型槽共同保留实际选择链。
-    /// @note pose 为24B或32B原始记录，位置同为int32/4096；32B ambient缩放保留原始float。
+    /// @note 普通姿态为 24 字节，环境姿态为 28 或 32 字节。位置同为 int32/4096，环境缩放保留原始 float。
     struct PlacementSnapshot {
         PlacementSourceIdentity identity;
         std::uint64_t model_key = 0;

@@ -8,12 +8,15 @@
 #include "widgets.hpp"
 #include <qcodex/application/catalog.hpp>
 #include <qcodex/application/catalog_loading.hpp>
-#include <qcodex/application/load_session.hpp>
+#include <qcodex/composition/roster_cache.hpp>
 #include <qcodex/application/sources.hpp>
 #include <qcodex/source/library.hpp>
 #include <qcodex/export/contracts.hpp>
 #include <atomic>
 #include <map>
+#include <span>
+#include <set>
+#include <vector>
 
 namespace qcodex::desktop {
     class AssemblyPane;
@@ -26,6 +29,7 @@ namespace qcodex::desktop {
             assets,
             assembly,
             maps,
+            particles,
             ui,
             count
         };
@@ -50,7 +54,11 @@ namespace qcodex::desktop {
         void request_shutdown();
         /// @brief 检查目录相关的后台任务是否已全部结算。
         bool idle() const;
-        bool open_id(std::string_view asset, diagnostics::Failure &);
+        /// @brief 从选中目录同步解析资产及其显式依赖，再提交完整的预览请求。
+        bool open_id(std::string_view asset,
+            diagnostics::Failure &,
+            std::optional<std::uint32_t> max_edge = {},
+            std::span<const std::string> dependencies = {});
         /// @brief 通过完整引用打开资源；文档可传入原安装上下文以独立于浏览器选择。
         bool open_ref(const asset::AssetRef &,
             diagnostics::Failure &,
@@ -82,6 +90,7 @@ namespace qcodex::desktop {
 
         struct Results {
             jobs::Task<catalog::CatalogPage> querying;
+            std::shared_ptr<composition::BrowserPage> browser_page;
             jobs::Task<catalog::CatalogPage> counting;
             catalog::CatalogPage page;
             std::optional<catalog::CatalogQuery> pending_query, displayed_query;
@@ -98,13 +107,8 @@ namespace qcodex::desktop {
             bool filter_characters = false, filter_weapons = false;
             bool scroll_to_top = true;
             diagnostics::Failure error;
-            application::LoadSubscription names;
-            application::NotificationTask name_notice;
-            std::uint64_t name_revision = 0;
             bool name_refresh = false;
             bool names_dirty = false;
-            /// @brief 包括后台核对持久覆盖标记的时间，完成后才显示就绪。
-            bool names_active = false;
         };
         /** @brief UI 分类单列表的导航栈。每层独立保存进入子目录或搜索前的位置。 */
         struct LuaFolder {
@@ -133,13 +137,11 @@ namespace qcodex::desktop {
         void draw_lua_path(Results &);
         void draw_lua_rows(Results &, float height);
 
-        /** @brief 后台只合并快照，主线程核对需求代次后更新名称视图。 */
+        /** @brief 后台合并名称提交事件，主线程只刷新已查询的页面。 */
         struct NameDelivery {
             std::mutex mutex;
-            std::array<std::optional<application::NameSnapshot>, view_count> snapshots;
             bool dictionary_changed = false;
-            bool names_changed = false;
-            std::uint64_t epoch = 0;
+            std::set<std::filesystem::path> changed_sources;
         };
         /** @brief 绑定目录代次和搜索词的类型数量，不包含当前勾选条件。 */
         struct TypeCounts {
@@ -150,22 +152,32 @@ namespace qcodex::desktop {
             std::uint64_t sum(std::span<const std::string>) const;
         };
 
-        void activate(std::string id, bool reindex = false);
+        bool selection_from_discovery = false;
+        void activate(std::string id, bool just_added = false);
         void change_source(application::SourceUpdate);
         void poll_source_change();
         void draw_library_card(const source::InstallationFolder &);
         void draw_library_dialogs();
         bool library_busy() const;
         void publish_selection(std::optional<source::Registration>);
-        void refresh();
+        void refresh(bool fresh_discovery = false);
+        /// @brief 来源变化时按当前安装增量核对，仅在同一原生发生项上重试一次。
+        void open_browser_asset(const asset::AssetRef &, bool original, const catalog::CatalogEntry *entry = nullptr);
+        void retry_browser_asset(const asset::AssetRef &, bool original);
+        struct PendingOpen {
+            asset::AssetRef reference;
+            bool original;
+        };
+        std::optional<PendingOpen> pending_open;
         void poll_indexing();
         void finish_loading(const diagnostics::Failure & = {});
-        void reset_results(bool keep_assets = false, std::shared_ptr<const catalog::DisplayNamePlan> plan = {});
+        void reset_results();
+        /// @brief 在同一已发布安装上预取缺页，保留其余分类的导航、查询和选择。
+        void restore_pages(bool directory_changed);
         void query(View, std::optional<std::uint32_t> page = {}, bool from_pager = false);
         void fit_page(View, std::uint32_t visible_rows);
         void count(Results &);
         void poll_count(Results &);
-        void request_names(View, bool page_changed = false);
         void poll_names();
         const TypeCounts *matching_type_counts(const Results &) const;
         void draw_search(View, const char *hint);
@@ -176,7 +188,9 @@ namespace qcodex::desktop {
         bool open_entry(const catalog::CatalogEntry &,
             diagnostics::Failure &,
             const source::SourceContext * = nullptr,
-            bool original_asset = false);
+            bool original_asset = false,
+            std::optional<std::uint32_t> max_edge = {},
+            std::vector<asset::AssetRef> dependencies = {});
         std::string text(std::string_view) const;
 
         const sources::Library &library;
@@ -186,7 +200,6 @@ namespace qcodex::desktop {
         const composition::ICharacters &characters;
         const composition::IWeapons &weapons;
         const application::CatalogLoading &loading;
-        application::LoadSession name_loading;
         std::shared_ptr<NameDelivery> name_delivery = std::make_shared<NameDelivery>();
         delegates::Connection dictionary_connection;
         delegates::Connection names_connection;
@@ -202,10 +215,11 @@ namespace qcodex::desktop {
         jobs::Task<application::SourceUpdateResult> changing;
         application::SourceAction source_action = application::SourceAction::load;
         std::string source_target;
-        bool reindex_selection = false;
         jobs::Task<catalog::CatalogRefresh> indexing;
         /// @brief 当前加载作业已提交可查询的目录，文件名和业务名称可以继续在后台处理。
         std::shared_ptr<std::atomic_bool> index_directory_ready;
+        /// @brief 补齐浏览记录可能不改变目录代次，独立记录本轮是否实际发布了关系。
+        std::shared_ptr<std::atomic_bool> assembly_published;
         application::NotificationTask index_notice;
         std::map<std::string, application::CatalogLoadDurations> load_durations;
         std::shared_ptr<FolderDialog> folder;

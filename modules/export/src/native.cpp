@@ -1,3 +1,4 @@
+#include "export_inputs.hpp"
 #include <qcodex/localization/message.hpp>
 // Frozen native factory: copy provider-declared immutable byte ranges in one
 // existing item transaction. The writer never interprets native layouts.
@@ -15,18 +16,22 @@ namespace qcodex::exporting::detail::native_input {
     };
 }
 namespace qcodex::exporting::detail {
-    bool prepare_native(const SourceData &source_data,
-        const ExecuteRequest &request,
+    bool prepare_native(const PrepareRequest &input,
         NativeExport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
+        const auto &source_data = input.source;
         const auto &catalog = source_data.catalog;
         const auto &ref = source_data.ref;
-        asset::SourceNative read_1;
-        if (!catalog.native_asset(source_data.installation, ref, read_1, operation_failure, stop)) {
-            return false;
+        input.inputs.record(bool(input.inputs.native));
+        if (!input.inputs.native) {
+            auto source = std::make_shared<asset::SourceNative>();
+            if (!catalog.native_asset(source_data.installation, ref, *source, operation_failure, stop)) {
+                return false;
+            }
+            input.inputs.native = std::move(source);
         }
-        NativeExport out{std::move(read_1)};
+        NativeExport out{input.inputs.native};
         if (!out.verify(operation_failure)) {
             return false;
         }
@@ -36,13 +41,13 @@ namespace qcodex::exporting::detail {
     }
     bool NativeExport::inputs(std::string &output, diagnostics::Failure &failure) const {
         native_input::Record record;
-        if (!reference_record(source.asset, record.asset, failure) ||
-            !component_records(source.components, record.components, failure)) {
+        if (!reference_record(source->asset, record.asset, failure) ||
+            !component_records(source->components, record.components, failure)) {
             return false;
         }
-        record.input_sha256 = source.input_sha256;
-        record.adapter_revision = source.adapter_revision;
-        record.reader_revision = source.reader_revision;
+        record.input_sha256 = source->input_sha256;
+        record.adapter_revision = source->adapter_revision;
+        record.reader_revision = source->reader_revision;
         return encode_json_record(std::array{std::move(record)}, output, failure);
     }
     bool encode_native(const NativeExport &prepared,
@@ -53,7 +58,7 @@ namespace qcodex::exporting::detail {
             return false;
         }
 
-        for (const auto &file : prepared.source.files) {
+        for (const auto &file : prepared.source->files) {
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
                 return false;

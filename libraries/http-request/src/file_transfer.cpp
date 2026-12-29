@@ -1,4 +1,4 @@
-#include <qcodex/io/file_lock.hpp>
+#include <atomic>
 #include "internal.hpp"
 #include <qcodex/io/writable_file.hpp>
 #include <qcodex/serialization/json.hpp>
@@ -95,7 +95,59 @@ namespace qcodex::http::detail {
         }
     }
 
-    bool FileTransfer(Shared &shared,
+    /// @brief 任务私有的同卷临时文件或续传目录。只在明确允许恢复且网络中断时整体交还续传目录。
+    struct Staging {
+        std::filesystem::path root, resume;
+        bool directory = false;
+        ~Staging() {
+            if (root.empty()) {
+                return;
+            }
+            std::error_code ec;
+            if (directory) {
+                std::filesystem::remove(root / L"body.part", ec);
+                std::filesystem::remove(root / L"state", ec);
+            }
+            std::filesystem::remove(root, ec);
+        }
+    };
+    /// @brief 仅回收本模块命名且所属进程已退出的临时文件或续传目录。无法核实所有者时保留。
+    static void collect_abandoned(const std::filesystem::path &target) {
+        WIN32_FIND_DATAW data{};
+        const auto search = FindFirstFileW((target.wstring() + L".qcd-*.part").c_str(), &data);
+        if (search == INVALID_HANDLE_VALUE) {
+            return;
+        }
+        const auto prefix = target.filename().wstring() + L".qcd-";
+        do {
+            if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                continue;
+            }
+            const std::wstring_view name(data.cFileName);
+            if (!name.starts_with(prefix)) {
+                continue;
+            }
+            unsigned long pid = 0;
+            unsigned long long tick = 0, sequence = 0;
+            if (swscanf_s(data.cFileName + prefix.size(), L"%lu-%llu-%llu.part", &pid, &tick, &sequence) != 3 || !pid ||
+                pid == GetCurrentProcessId() || name != prefix + std::format(L"{}-{}-{}.part", pid, tick, sequence)) {
+                continue;
+            }
+            const auto process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+            const bool gone =
+                process ? WaitForSingleObject(process, 0) == WAIT_OBJECT_0 : GetLastError() == ERROR_INVALID_PARAMETER;
+            if (process) {
+                CloseHandle(process);
+            }
+            if (gone) {
+                Staging abandoned;
+                abandoned.root = target.parent_path() / data.cFileName;
+                abandoned.directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            }
+        } while (FindNextFileW(search, &data));
+        FindClose(search);
+    }
+    static bool receive(Shared &shared,
         const Parameters &p,
         std::shared_ptr<HttpResponse> &output,
         std::stop_token stop,
@@ -108,12 +160,31 @@ namespace qcodex::http::detail {
         if (ec) {
             return disk_failure(failure, "create_directories");
         }
-        const auto part = std::filesystem::path(p.file.wstring() + L".http-part");
-        const auto meta = std::filesystem::path(p.file.wstring() + L".http-state");
-        io::FileLock file_lock;
-        if (!io::FileLock::acquire(p.file.wstring() + L".http-lock", file_lock, failure, stop)) {
-            return false;
+        collect_abandoned(p.file);
+        static std::atomic_uint64_t serial{};
+        Staging stage;
+        stage.resume = p.file.wstring() + L".resume";
+        const std::filesystem::path candidate =
+            p.file.wstring() + std::format(L".qcd-{}-{}-{}.part", GetCurrentProcessId(), GetTickCount64(), ++serial);
+        if (p.resume) {
+            if (!MoveFileW(stage.resume.c_str(), candidate.c_str()) &&
+                !std::filesystem::create_directory(candidate, ec)) {
+                return disk_failure(failure, "create staging");
+            }
+            stage.directory = true;
+        } else {
+            io::WritableFile temporary;
+            if (!io::WritableFile::open(candidate, io::FileCreation::create_new, temporary, failure)) {
+                return false;
+            }
+            if (!temporary.close(failure)) {
+                stage.root = candidate;
+                return false;
+            }
         }
+        stage.root = candidate;
+        const auto part = p.resume ? stage.root / L"body.part" : stage.root;
+        const auto meta = stage.root / L"state";
         bool manual_range = false;
         for (const auto &[name, value] : p.headers) {
             if (lower(name) == "range") {
@@ -173,7 +244,9 @@ namespace qcodex::http::detail {
         if (ranges && regions.empty()) {
             // Invalidate the old interval claims before replacing their data. A
             // failed new metadata commit must never resurrect claims over zeros.
-            std::filesystem::remove(meta, ec);
+            if (p.resume) {
+                std::filesystem::remove(meta, ec);
+            }
             if (ec) {
                 return disk_failure(failure, "invalidate interval metadata");
             }
@@ -193,6 +266,9 @@ namespace qcodex::http::detail {
             }
         }
         auto persist = [&] {
+            if (!p.resume) {
+                return true;
+            }
             state = {"qcodex.http-part/1", p.url, etag, total, regions};
             return save(meta, state, failure);
         };
@@ -246,7 +322,8 @@ namespace qcodex::http::detail {
                 bool ok =
                     Exchange(shared, requests, responses, [&](std::size_t i, auto bytes, diagnostics::Failure &f) {
                     auto &r = regions[pending[i]];
-                    if (!file->write_at(r.start + r.received, std::as_bytes(bytes), f, stop) || !file->flush(f)) {
+                    if (!file->write_at(r.start + r.received, std::as_bytes(bytes), f, stop) ||
+                        (p.resume && !file->flush(f))) {
                         return false;
                     }
                     r.received += bytes.size();
@@ -286,6 +363,12 @@ namespace qcodex::http::detail {
                 }
                 if (!ok) {
                     if (stop.stop_requested() || failure.code != "http_transport_failed" || retries++ >= 2) {
+                        if (p.resume && !stop.stop_requested() && failure.code == "http_transport_failed") {
+                            file.reset();
+                            if (MoveFileW(stage.root.c_str(), stage.resume.c_str())) {
+                                stage.root.clear();
+                            }
+                        }
                         return false;
                     }
                     for (unsigned pause = 0; pause < 10 && !stop.stop_requested(); ++pause) {
@@ -306,7 +389,9 @@ namespace qcodex::http::detail {
         if (fallback) {
             // Range ignored, invalid 206/416, or no strong validator: start fresh.
             // Never append a 200 response to old interval data.
-            std::filesystem::remove(meta, ec);
+            if (p.resume) {
+                std::filesystem::remove(meta, ec);
+            }
             if (ec) {
                 return disk_failure(failure, "invalidate interval metadata");
             }
@@ -349,6 +434,10 @@ namespace qcodex::http::detail {
                 if (!responses.empty()) {
                     output = responses.front();
                 }
+                if (ok && expected && count != expected) {
+                    failure = {"http_transport_failed", "Incomplete HTTP response"};
+                    ok = false;
+                }
                 if (ok) {
                     break;
                 }
@@ -365,16 +454,140 @@ namespace qcodex::http::detail {
             failure = diagnostics::cancellation_failure();
             return false;
         }
-        // The destination becomes visible only after every region/body is complete.
-        std::filesystem::remove(meta, ec);
-        if (ec) {
-            return disk_failure(failure, "remove completed interval metadata");
+        if (!output) {
+            return disk_failure(failure, "missing response");
         }
-        if (!MoveFileExW(part.c_str(), p.file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            return disk_failure(failure, "MoveFileExW");
+        if (output->status_code < 200 || output->status_code >= 300) {
+            return true;
+        }
+        if (p.validate && !p.validate(part, failure, stop)) {
+            return false;
+        }
+        if (stop.stop_requested()) {
+            failure = diagnostics::cancellation_failure();
+            return false;
+        }
+        if (!MoveFileExW(
+                part.c_str(), p.file.c_str(), MOVEFILE_WRITE_THROUGH | (p.validate ? 0 : MOVEFILE_REPLACE_EXISTING))) {
+            if (!p.validate) {
+                return disk_failure(failure, "MoveFileExW");
+            }
+            // 同一内容可能已由其他进程发布。仅在原有副本确定损坏时修复。
+            diagnostics::Failure existing;
+            if (!p.validate(p.file, existing, stop)) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                if (existing.code != "http_content_mismatch" ||
+                    !MoveFileExW(part.c_str(), p.file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                    return disk_failure(failure, "publish verified file");
+                }
+            }
         }
         output->completed_file = p.file;
         failure = {};
         return true;
+    }
+
+    /// @brief 仅合并内容固定的 GET。每个订阅者在自身线程报告进度，最后一个取消才中断传输。
+    struct Shared::Download {
+        Parameters request;
+        std::stop_source cancel;
+        std::condition_variable changed;
+        unsigned subscribers = 0;
+        std::uint64_t received = 0, total = 0;
+        bool done = false, ok = false;
+        diagnostics::Failure failure;
+        std::shared_ptr<HttpResponse> response;
+    };
+    bool FileTransfer(Shared &shared,
+        const Parameters &p,
+        std::shared_ptr<HttpResponse> &output,
+        std::stop_token stop,
+        const TransferProgress &progress,
+        diagnostics::Failure &failure) {
+        if (!p.validate || p.identity.empty() || p.verb != "GET" || !p.body.empty()) {
+            return receive(shared, p, output, stop, progress, failure);
+        }
+        std::unique_lock lock(shared.mutex);
+        auto it = std::ranges::find_if(shared.downloads, [&](const auto &item) {
+            const auto &q = item->request;
+            return item->subscribers && q.file == p.file && q.identity == p.identity && q.limit == p.limit &&
+                q.headers == p.headers && q.url == p.url;
+        });
+        const bool owner = it == shared.downloads.end();
+        auto job = owner ? std::make_shared<Shared::Download>() : *it;
+        if (owner) {
+            job->request = p;
+            shared.downloads.push_back(job);
+        }
+        ++job->subscribers;
+        lock.unlock();
+        std::stop_callback cancel(stop, [&] {
+            bool last;
+            {
+                std::lock_guard guard(shared.mutex);
+                last = --job->subscribers == 0;
+            }
+            job->changed.notify_all();
+            if (last) {
+                job->cancel.request_stop();
+            }
+        });
+        if (owner) {
+            auto report = [&](std::uint64_t n, std::uint64_t total) {
+                {
+                    std::lock_guard guard(shared.mutex);
+                    job->received = n;
+                    job->total = total;
+                }
+                job->changed.notify_all();
+                if (progress && !stop.stop_requested()) {
+                    progress(n, total);
+                }
+            };
+            try {
+                job->ok = receive(shared, p, job->response, job->cancel.get_token(), report, job->failure);
+            } catch (...) {
+                lock.lock();
+                job->done = true;
+                job->failure.code = "http_transfer_aborted";
+                std::erase(shared.downloads, job);
+                lock.unlock();
+                job->changed.notify_all();
+                throw;
+            }
+            lock.lock();
+            job->done = true;
+            std::erase(shared.downloads, job);
+            job->changed.notify_all();
+        } else {
+            lock.lock();
+            std::uint64_t previous = 0;
+            while (!stop.stop_requested()) {
+                if (previous != job->received) {
+                    previous = job->received;
+                    const auto total = job->total;
+                    lock.unlock();
+                    if (progress) {
+                        progress(previous, total);
+                    }
+                    lock.lock();
+                } else if (job->done) {
+                    break;
+                } else {
+                    job->changed.wait(lock);
+                }
+            }
+        }
+        lock.unlock();
+        if (stop.stop_requested() && (!owner || !job->ok || !job->response || job->response->completed_file.empty())) {
+            failure = diagnostics::cancellation_failure();
+            return false;
+        }
+        output = job->response;
+        failure = job->failure;
+        return job->ok;
     }
 }

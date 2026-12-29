@@ -209,6 +209,39 @@ float4 slot_optical_depth(float2 uv) {
     return optical;
 }
 
+// E8950 的普通放置标量。原点在地图空间中量化，不随相机和几何 LOD 改变。
+float slot_instance_scalar(float2 origin, float4 controls, float value) {
+    float2 q = round(origin * 0.25) * 4.0;
+#ifdef QCODEX_TEXTURE_instance_grid
+    value = sample_instance_grid_level(q * params.instance_mapping.xy + params.instance_mapping.zw, 0.0).r;
+#endif
+    if (value >= 0.0 && controls.y > 0.0) {
+        float h = frac(52.98291778564453 * frac(dot(abs(q * controls.x), float2(0.06711056, 0.00583715))));
+        value = frac(value + (h - 0.5) * controls.y);
+    }
+    return value;
+}
+
+#ifdef QCODEX_TEXTURE_instance_palette
+// E9477 先校正查表位置，再在首层的静态 tint 和 F0 之前只调整 RGB。
+float3 slot_instance_color(Surface s, float3 rgb, float mask) {
+    float4 controls = params.instance_controls;
+    float value = slot_instance_scalar(s.source_instance_xy, controls, params.instance_default);
+    if (value < 0.0) return rgb;
+    if (value > controls.w) {
+        float3 sun = mul(frame.model_direction, float3(0, 0, 1));
+        if (frame.light_count.w != 0u && frame.light_count.x != 0u) sun = lights[0].source.xyz;
+        value = saturate(value + controls.z * 0.5 * (1.0 + dot(s.world_normal, sun)));
+    }
+    float3 target = sample_instance_palette_level(float2(value, 0.5), 0.0).rgb;
+    if (!any(target != 0.0)) return rgb;
+    float3 p = engine_source_position(s.world_position) - engine_source_position(frame.camera_exposure.xyz);
+    float weight = saturate(mask * (1.0 + saturate(dot(p, p) * 5e-7 - 0.125)));
+    float3 mapped = qcm_layer_tint(rgb, qcm_native_approx_sqrt(target), params.instance_center, params.instance_gain, 1u);
+    return lerp(rgb, mapped, weight);
+}
+#endif
+
 MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
     diffusion = 0;
     float sheen = 0;
@@ -223,7 +256,13 @@ MaterialAttributes slot_surface(Surface s, out float4 diffusion) {
     mask = sample_tint_mask(uv).r;
 #endif
 #ifdef QCODEX_TEXTURE_color
-    float4 color = slot_color(sample_color(uv), params.reflectance_word, params.tint,
+    float4 texel = sample_color(uv);
+#endif
+#ifdef QCODEX_TEXTURE_instance_palette
+    texel.rgb = slot_instance_color(s, texel.rgb, mask);
+#endif
+#ifdef QCODEX_TEXTURE_color
+    float4 color = slot_color(texel, params.reflectance_word, params.tint,
                               params.tint_bias, params.nonlinear_tint, mask);
 #else
     float4 color = float4(1.0, 1.0, 1.0, 0.0356144);

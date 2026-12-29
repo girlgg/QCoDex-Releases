@@ -6,6 +6,9 @@
 #include <qcodex/composition/weapons.hpp>
 #include <qcodex/composition/offline_sequence.hpp>
 #include <qcodex/composition/graph.hpp>
+namespace qcodex::database {
+    class AssetRepository;
+}
 namespace qcodex::catalog {
     class Service;
 }
@@ -42,6 +45,7 @@ namespace qcodex::asset_readers {
         std::shared_ptr<cache::ICache>);
     /** @brief 创建串行来源定义读取能力，原生准备的寿命只覆盖当前来源。 */
     std::unique_ptr<composition::IDefinitions> make_definitions(const catalog::Service &,
+        database::AssetRepository &artifacts,
         const assets::SourceService &,
         std::shared_ptr<cache::ICache> memory,
         std::shared_ptr<const ff25::ModelLayouts>);

@@ -32,5 +32,12 @@ namespace qcodex::material {
         std::map<std::string, std::string_view, std::less<>> files;
         std::vector<ModelDefinition> models;
         std::string provider_id;
+        /// @brief 提供方完整编写的图形阶段。文件按顺序拼接，不注入公共表面或帧接口。
+        struct GraphicsPhase {
+            std::string name;
+            std::vector<std::string> files, vertices, fragments;
+        };
+        /// @brief 按算法名装配专属入口；材质实例仍按同一声明准备和核验。
+        std::map<std::string, std::vector<GraphicsPhase>, std::less<>> graphics;
     };
 }

@@ -37,12 +37,16 @@ void cs_path_trace(uint3 id:SV_DispatchThreadID){
     }
     if(query.CommittedStatus()==COMMITTED_NOTHING){
         bool show=state.direction.w!=0.0?frame.environment.z!=0.0:(frame.viewport.w&256u)==0;
-        if(show&&frame.environment.y>0.0) {
+        if(show) {
+            bool primary = state.direction.w != 0.0;
+            float gain = primary ? frame.diffuse_sh[2].w : frame.environment.y;
+            float3 incoming = primary && frame.environment.z >= 2.0
+                ? preview_backdrop((path_pixel_coordinates(pixel).y + 0.5) / frame.viewport.y)
+                : environment_background.SampleLevel(environment_sampler,latlong(state.direction.xyz),0).rgb * gain;
 #ifdef QCODEX_PATH_SCREEN
-        float3 incoming=environment_background.SampleLevel(environment_sampler,latlong(state.direction.xyz),0).rgb*frame.environment.y;
-        path_screen_add_radiance(pixel,state,incoming);
+            path_screen_add_radiance(pixel,state,incoming);
 #else
-        state.radiance.rgb+=state.throughput.rgb*environment_background.SampleLevel(environment_sampler,latlong(state.direction.xyz),0).rgb*frame.environment.y;
+            state.radiance.rgb+=state.throughput.rgb*incoming;
 #endif
         }
         state.origin.w=0;state.hit.x=0;

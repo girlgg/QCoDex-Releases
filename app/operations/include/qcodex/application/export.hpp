@@ -7,6 +7,11 @@ namespace qcodex::application {
     /**
      * @brief CLI / Desktop 共用的导出范围、格式参数与规划选择。
      */
+    struct ExportFormat {
+        std::string exporter;
+        std::filesystem::path options_file;
+    };
+    /// @brief 同一范围内按命令行声明顺序配置文件目标。
     struct ExportOptions {
         exporting::Scope scope;
         exporting::TaskSettings settings;
@@ -16,8 +21,9 @@ namespace qcodex::application {
         exporting::AnimationConfiguration animation;
         std::string filename = "{name}";
         bool individual_directories = false;
-        std::string format, model_format, animation_format, audio_format, bind_model, exporter;
-        std::filesystem::path options_file, profile;
+        std::string format, model_format, animation_format, audio_format, bind_model;
+        std::vector<ExportFormat> formats;
+        std::filesystem::path profile;
         bool plan_only = false, all = false, configuration_flags = false;
     };
 

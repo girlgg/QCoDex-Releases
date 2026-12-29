@@ -79,7 +79,8 @@ namespace qcodex::materials {
                 overrides.address_w.value_or(sampler.address_w),
                 overrides.filter.value_or(sampler.min_filter),
                 overrides.filter.value_or(sampler.mag_filter),
-                overrides.filter.value_or(sampler.mip_filter)};
+                overrides.filter.value_or(sampler.mip_filter),
+                sampler.max_anisotropy};
         }
     };
     /**

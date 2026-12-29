@@ -64,7 +64,10 @@ struct FbxMeshView {
     const double *positions_xyz; ///< vertex_count × 3 个分量，调用期间借用。
     const float *normals_xyz;    ///< 可选 vertex_count × 3 个法线分量，nullptr 表示未提供。
     const float *tangents_xyzw;  ///< 可选 vertex_count × 4 个切线分量。
-    const float *uvs;            ///< 可选 vertex_count × 2 个 UV 分量。
+    const float *uvs;            ///< 按层连续的 vertex_count × 2 个 UV 分量，已按目标约定翻转 V。
+    int uv_count;                ///< 连续 UV 层数。
+    const std::uint32_t *const *colors; ///< 每层借用 vertex_count 个低字节在前的四通道颜色。
+    int color_count;                    ///< 顶点色层数。
     int triangle_count;
     const std::uint32_t *triangle_indices; ///< triangle_count × 3 个顶点索引。
     int material_local;                    ///< 当前 LOD 的材质索引；-1 表示无材质。

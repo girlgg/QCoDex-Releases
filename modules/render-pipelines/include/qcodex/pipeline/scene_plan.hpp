@@ -67,10 +67,20 @@ namespace qcodex::pipeline {
     };
     /// @brief 文档的检查与地图显示选项，不含工作台选择后的设备资源。
     struct SceneView : ViewRequest {
+        /// @brief 由管线按来源解析的渲染器标识，不用于解释原始数据。
+        std::string renderer;
         /// @brief 在同一视图按顺序提交多帧。单帧捕获不分配时域资源。
         bool continuous_frames = false;
+        /// @brief 显式 BF 时域运动除数，零关闭。正值来自视图参数，不能由帧号推断。
+        float bf_temporal_motion_divisor = 0;
+        /// @brief BF 运动模糊快门倍率，零关闭。
+        float bf_motion_shutter = 0;
+        /// @brief BF 原生空间近景起止、远景起止距离和全分辨率弥散圈尺度（像素）。
+        std::optional<std::array<float, 5>> bf_circular_dof;
         bool map_water_transmission = false;
         bool map_water_reflection = true;
+        /// @brief 允许粒子先累加屏幕偏移。关闭时由各批直接取样冻结的场景颜色。
+        bool effect_distortion_vectors = true;
         /// @brief 有原表时使用原方向光相函数，供固定环境的离屏对照停用。
         bool map_water_hg_phase = true;
         bool map_water_waves = true;
@@ -166,6 +176,8 @@ namespace qcodex::pipeline {
         std::optional<SceneOutputSelection> raw_outputs;
         /// @brief 单帧普通地图捕获在建立 GPU 资源前提供的冻结视锥。
         std::optional<render::VisibilityView> fixed_visibility;
+        /// @brief 单帧冻结灯表已确认没有太阳。可变视口必须保留屏外投影体。
+        bool fixed_without_sun = false;
     };
     struct SceneGeometryRecipe;
     /** @brief 本视图需要诊断材质的槽；原生准备与支持状态仍由来源报告拥有。 */
@@ -175,7 +187,7 @@ namespace qcodex::pipeline {
         std::string material_key, algorithm, program, variant;
         std::string execution_algorithm, code, message;
         std::string native_support;
-        /// @brief 原生混合技术只读深度，本次前向地图帧省略该槽的诊断绘制。
+        /// @brief 本次计划未绘制该槽的诊断替代物。可见性受限的原生缺项仍可阻止帧发布。
         bool diagnostic_draw_omitted = false;
     };
     /** @brief 准备图中本 mesh 源 buffer 的实际初始字节和 descriptor 边；执行与可见性另行报告。 */
@@ -185,13 +197,21 @@ namespace qcodex::pipeline {
             std::uint32_t group = 0, binding = 0;
         };
         std::uint32_t mesh = 0;
+        /// @brief 来源几何的局部表面序号，多个模型合入同一视图时可重复。
+        std::uint32_t surface_index = 0;
         std::string resource, initial_sha256, initial_hex;
+        /// @brief 视图来源资产、准备后的材质键与算法，独立于各通道实际的着色入口。
+        std::string source_asset, material_key, native_algorithm;
+        std::uint32_t material_slot = 0;
         /// @brief 实际顶点上传缓冲中的 position-f32x3 摘要，供同一 source buffer / BLAS 位置核验。
         std::string vertex_resource, positions_sha256;
         struct Draw {
             std::string pass;
             std::uint32_t first_vertex = 0, first_index = 0, count = 0;
             std::int32_t vertex_offset = 0;
+            /// @brief 对应录制统计中的编号，同一次绘制引用多个源缓冲时共用编号。
+            std::uint64_t observation_id = 0;
+            std::string vertex_entry, fragment_entry;
         };
         std::vector<Draw> draws;
         std::uint64_t bytes = 0;
@@ -201,8 +221,20 @@ namespace qcodex::pipeline {
         std::string scope =
             "actual immutable host upload bytes and prepared descriptor graph edges; GPU completion and visible execution are reported separately";
     };
+    /// @brief 实际打包的一个粒子的来源空间包围球，供独立视口冻结并定位。
+    struct ParticleFocus {
+        render::Point3 center{};
+        float radius = 0;
+    };
     /** @brief 与当前录制匹配的视图诊断，仅供显式捕获读取。 */
     struct ViewObservations {
+        /// @brief 已分配视图主深度附件的采样数，未建立光栅附件时缺省。
+        std::optional<std::uint32_t> raster_samples;
+        /// @brief 当前帧计划是否绑定地图天空资源，区域选择仍由视图决定。
+        bool map_sky_bound = false;
+        /// @brief 当前视图的粒子准入、模拟与提交计数。
+        std::map<std::string, std::uint32_t> particles;
+        std::optional<ParticleFocus> particle_focus;
         /// @brief 连续提交中变换或姿态是否变化。没有有效的上一帧时缺省。
         std::optional<bool> transforms_changed;
         /// @brief 本视图已规划的相机深度绘制数及分量合成状态。未使用独立表面计划时缺省。
@@ -223,6 +255,13 @@ namespace qcodex::pipeline {
         std::vector<std::uint32_t> local_shadow_ids;
         std::uint32_t local_shadow_instances = 0;
         std::uint32_t probe_regions = 0, probe_queries = 0, probe_irradiance_draws = 0, probe_sh_draws = 0;
+        /// @brief 分块光照实际接入的密集探针和网格切片，活动序号从零起，空值表示未选用网格。
+        bool dense_volume = false;
+        std::uint32_t grid_slices = 0;
+        std::optional<std::uint32_t> active_grid_slice;
+        /// @brief 当前帧参与选槽的反射盒数量、驻留槽数和本帧新填入的场景盒编号（从一起）。
+        std::uint32_t reflection_candidates = 0, resident_reflections = 0;
+        std::optional<std::uint32_t> updated_reflection;
         std::uint32_t map_reflection_selected = 0, map_reflection_irradiance_limited_selected = 0;
         std::optional<std::uint32_t> map_sky_fallback_region;
         std::optional<std::array<std::array<float, 4>, 2>> map_sky_projected_boundary;

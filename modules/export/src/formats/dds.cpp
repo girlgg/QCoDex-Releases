@@ -164,13 +164,12 @@ namespace qcodex::exporting::detail {
     void register_dds(std::vector<ExportFactory> &factories) {
         factories.push_back(source_factory<DdsExportOptions, ImageExport>(
             {"builtin.image.dds", localization::message("message.service.dds_image"), "qcodex.image", "dds"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
+            [](const PrepareRequest &input,
                 const DdsExportOptions &options,
                 ImageExport &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) {
-            return prepare_image(data, request, options.image(), false, operation_output, operation_failure, stop);
+            return prepare_image(input, options.image(), false, operation_output, operation_failure, stop);
         },
             [](ImageExport &prepared,
                 const DdsExportOptions &options,

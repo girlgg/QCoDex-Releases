@@ -109,11 +109,17 @@ namespace qcodex::asset_readers::ff25::native {
             original = std::move(spline.source_mesh);
         }
         geometry::MeshSnapshot source;
-        if (!geometry::read_mesh_snapshot({"native", "ff25.mesh", 1u, std::move(original.bytes)}, source, failure)) {
+        if (mesh.base_mesh) {
+            if (!original.bytes.empty() || !geometry::read_mesh_snapshot(mesh.base_mesh->payload, source, failure)) {
+                return false;
+            }
+        } else if (!geometry::read_mesh_snapshot(
+                       {"native", "ff25.mesh", 1u, std::move(original.bytes)}, source, failure)) {
             return false;
         }
         const auto *indices = std::get_if<geometry::ParsedIndices>(&source.native_indices);
-        if (!indices || !geometry::validate_source_indices(*indices, mesh, failure) ||
+        if (!indices ||
+            !geometry::validate_source_indices(*indices, mesh.base_mesh ? *mesh.base_mesh : mesh, failure) ||
             !geometry::validate_native_vertices(
                 source.native_vertex_inputs, geometry::index_layout(*indices), mesh.positions.size(), failure)) {
             return false;
@@ -521,9 +527,11 @@ namespace qcodex::asset_readers::ff25::native {
         asset::MeshData &mesh,
         diagnostics::Failure &failure,
         std::stop_token stop) {
+        const auto &original_mesh = mesh.base_mesh ? *mesh.base_mesh : mesh;
         const auto &wire_layout = layout.wire;
-        if (source.row.bytes.size() != wire_layout.size || !source.index || mesh.payload.provider_id != "native" ||
-            mesh.payload.format != "ff25.mesh" || mesh.payload.version != 1) {
+        if (source.row.bytes.size() != wire_layout.size || !source.index ||
+            original_mesh.payload.provider_id != "native" || original_mesh.payload.format != "ff25.mesh" ||
+            original_mesh.payload.version != 1) {
             failure = {"invalid_content", "Procedural reference geometry requires its original row and native mesh"};
             return false;
         }
@@ -556,7 +564,7 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {"invalid_content", "Procedural curve radius or coefficient is invalid"};
             return false;
         }
-        auto positions = mesh.positions;
+        auto positions = original_mesh.positions;
         std::vector<asset::Vec3> normals;
         normals.reserve(positions.size());
         // MP/SP当前vertex_deform_pass的96B分支：曲线、导数和横截面均来自原始行。
@@ -607,7 +615,8 @@ namespace qcodex::asset_readers::ff25::native {
             }
             normals.push_back(normal);
         }
-        curve_archive::ProceduralRestMesh snapshot{{mesh.payload.bytes}, source};
+        curve_archive::ProceduralRestMesh snapshot{
+            {mesh.base_mesh ? fastfile::Bytes{} : original_mesh.payload.bytes}, source};
         fastfile::Bytes wire;
         if (const auto error = glz::write_cbor(snapshot, wire)) {
             failure = {"invalid_content", glz::format_error(error, wire)};
@@ -625,13 +634,14 @@ namespace qcodex::asset_readers::ff25::native {
         std::stop_token stop,
         bool packed_frame_reference,
         const SplineRecipe *recipe) {
+        const auto &original_mesh = mesh.base_mesh ? *mesh.base_mesh : mesh;
         const auto &layout = recipe ? *recipe : legacy_spline_recipe;
         if (source.row.bytes.size() != layout.placement_size || source.bounds.bytes.size() != layout.bounds_size ||
             source.global_values.bytes.size() != 16 || source.global_coefficients.bytes.size() != 216 ||
             !layout.segment_size || source.segments.bytes.empty() ||
-            source.segments.bytes.size() % layout.segment_size || mesh.payload.provider_id != "native" ||
-            mesh.payload.format != "ff25.mesh" || mesh.payload.version != 1 || !mesh.normals ||
-            mesh.normals->size() != mesh.positions.size()) {
+            source.segments.bytes.size() % layout.segment_size || original_mesh.payload.provider_id != "native" ||
+            original_mesh.payload.format != "ff25.mesh" || original_mesh.payload.version != 1 ||
+            !original_mesh.normals || original_mesh.normals->size() != original_mesh.positions.size()) {
             failure = {"invalid_content", "Spline geometry requires its original declarations and native mesh"};
             return false;
         }
@@ -824,24 +834,25 @@ namespace qcodex::asset_readers::ff25::native {
         asset::Vec3 source_center{}, source_extent{};
         float source_radius = 0.f;
         if (packed_frame_reference) {
-            if (!geometry::read_mesh_snapshot(mesh.payload, frame_input, failure)) {
+            if (!geometry::read_mesh_snapshot(original_mesh.payload, frame_input, failure)) {
                 return false;
             }
             const auto *indices = std::get_if<geometry::ParsedIndices>(&frame_input.native_indices);
             const auto &original_frames = frame_input.native_vertex_inputs.packed_primary_qtangents;
             const auto &original_positions = frame_input.native_vertex_inputs.packed_positions;
-            if (!indices || !frame_input.static_reference_geometry || mesh.skin || original_frames.state != "decoded" ||
-                !original_frames.values || original_frames.values->size() != mesh.positions.size() ||
-                !original_positions || original_positions->state != "decoded" || !original_positions->values ||
-                original_positions->values->size() != mesh.positions.size()) {
+            if (!indices || !frame_input.static_reference_geometry || original_mesh.skin ||
+                original_frames.state != "decoded" || !original_frames.values ||
+                original_frames.values->size() != original_mesh.positions.size() || !original_positions ||
+                original_positions->state != "decoded" || !original_positions->values ||
+                original_positions->values->size() != original_mesh.positions.size()) {
                 failure = {"semantic_unknown",
                     "Spline packed-frame reference requires inspected original positions and primary Q without skin"};
                 return false;
             }
             const auto &evidence = geometry::index_layout(*indices);
-            if (!geometry::validate_source_indices(*indices, mesh, failure) ||
+            if (!geometry::validate_source_indices(*indices, original_mesh, failure) ||
                 !geometry::validate_native_vertices(
-                    frame_input.native_vertex_inputs, evidence, mesh.positions.size(), failure)) {
+                    frame_input.native_vertex_inputs, evidence, original_mesh.positions.size(), failure)) {
                 return false;
             }
             const auto &offsets = geometry::surface_evidence_offsets(evidence);
@@ -866,21 +877,21 @@ namespace qcodex::asset_readers::ff25::native {
             }
             source_radius = std::max({source_extent[0], source_extent[1], source_extent[2]});
         }
-        auto positions = mesh.positions;
-        auto normals = *mesh.normals;
-        auto tangents = mesh.tangents;
+        auto positions = original_mesh.positions;
+        auto normals = *original_mesh.normals;
+        auto tangents = original_mesh.tangents;
         std::vector<std::uint32_t> generated_frames;
         if (packed_frame_reference) {
             tangents.emplace();
-            tangents->reserve(mesh.positions.size());
-            generated_frames.reserve(mesh.positions.size());
+            tangents->reserve(original_mesh.positions.size());
+            generated_frames.reserve(original_mesh.positions.size());
         }
         for (std::size_t n = 0; n < positions.size(); ++n) {
             if ((n & 1023) == 0 && stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            auto original_position = mesh.positions[n];
+            auto original_position = original_mesh.positions[n];
             if (packed_frame_reference) {
                 const auto packed_position = (*frame_input.native_vertex_inputs.packed_positions->values)[n];
                 for (std::size_t axis = 0; axis < 3; ++axis) {
@@ -1117,13 +1128,13 @@ namespace qcodex::asset_readers::ff25::native {
                 generated_frames.push_back(generated);
                 tangents->push_back(decoded_tangent);
             } else {
-                normals[n] = project((*mesh.normals)[n]);
+                normals[n] = project((*original_mesh.normals)[n]);
                 if (!unit(normals[n])) {
                     failure = {"invalid_geometry", "Spline output normal is degenerate"};
                     return false;
                 }
                 if (tangents) {
-                    const auto &original = (*mesh.tangents)[n];
+                    const auto &original = (*original_mesh.tangents)[n];
                     auto tangent = project({original[0], original[1], original[2]});
                     if (!unit(tangent)) {
                         failure = {"invalid_geometry", "Spline output tangent is degenerate"};
@@ -1135,7 +1146,11 @@ namespace qcodex::asset_readers::ff25::native {
         }
         asset::ProviderPayload payload;
         if (packed_frame_reference) {
-            spline_source::Snapshot snapshot{{{mesh.payload.bytes}, source, std::move(generated_frames), {}}, {}};
+            spline_source::Snapshot snapshot{{{mesh.base_mesh ? fastfile::Bytes{} : original_mesh.payload.bytes},
+                                                 source,
+                                                 std::move(generated_frames),
+                                                 {}},
+                {}};
             if (layout != legacy_spline_recipe) {
                 snapshot.recipe = layout;
             }
@@ -1143,7 +1158,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
         } else {
-            curve_archive::SplineMesh snapshot{{mesh.payload.bytes}, source};
+            curve_archive::SplineMesh snapshot{
+                {mesh.base_mesh ? fastfile::Bytes{} : original_mesh.payload.bytes}, source};
             fastfile::Bytes wire;
             if (const auto error = glz::write_cbor(snapshot, wire)) {
                 failure = {"invalid_content", glz::format_error(error, wire)};

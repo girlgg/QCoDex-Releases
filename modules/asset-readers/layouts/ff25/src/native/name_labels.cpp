@@ -55,6 +55,7 @@ namespace qcodex::asset_readers::ff25::native {
                 diagnostics::Failure &operation_failure,
                 std::stop_token cancel) {
                 QCODEX_MEASURE_SCOPE(Ff25::ResolveNameLabels);
+                receipt.label_domain = "asset";
                 receipt.label_baseline = std::move(baseline);
                 qcodex::names::Snapshot snapshot;
                 if (!dictionary.lookup(keys, snapshot, operation_failure, cancel)) {

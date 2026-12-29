@@ -200,6 +200,14 @@ namespace qcodex::http {
         }
         impl->parameters.file = std::move(value);
     }
+    void HttpRequest::SetFileValidation(std::string identity, FileValidator validator) {
+        std::lock_guard lock(impl->mutex);
+        if (impl->state != RequestState::created) {
+            throw std::logic_error("HTTP request is frozen");
+        }
+        impl->parameters.identity = std::move(identity);
+        impl->parameters.validate = std::move(validator);
+    }
     void HttpRequest::SetResumeEnabled(bool value) {
         std::lock_guard lock(impl->mutex);
         if (impl->state != RequestState::created) {

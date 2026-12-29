@@ -71,6 +71,7 @@ namespace qcodex::render {
 
     private:
         friend class PassRenderer;
+        friend struct PreparedPassPlan;
         bool immutable_resource_key(const PassResource &, std::string &, diagnostics::Failure &, std::stop_token);
         std::shared_ptr<const ImmutableResourceAllocation> reuse_resource(const std::string &);
         void share_resource(const std::string &, std::shared_ptr<const ImmutableResourceAllocation>);

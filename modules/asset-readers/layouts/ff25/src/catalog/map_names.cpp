@@ -88,32 +88,45 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (ref.native_key != std::format("0x{:016x}", key)) {
                 continue;
             }
-            auto stamp = std::make_shared<MapInputLease>();
-            stamp->patch = path;
-            stamp->patch.replace_extension(L".fp");
-            std::filesystem::file_status patch_status;
-            if (!io::query_status(stamp->patch, patch_status, operation_failure)) {
-                return false;
-            }
-            stamp->patch_present = std::filesystem::exists(patch_status);
-            io::ReadOnlyFile read_3;
-            if (!io::ReadOnlyFile::open(path, read_3, operation_failure)) {
-                return false;
-            }
-            stamp->files.push_back(std::make_shared<io::ReadOnlyFile>(std::move(read_3)));
-            if (stamp->patch_present) {
-                io::ReadOnlyFile read_4;
-                if (!io::ReadOnlyFile::open(stamp->patch, read_4, operation_failure)) {
+            asset::SourceReceipt receipt;
+            if (!ref.source_observation) {
+                // 没有持久化观察时保留完整正文校验。读取器复用同轮扫描目录，并核对补丁成员和租约。
+                std::shared_ptr<const ff::SourceInput> input;
+                if (!packages.inputs().read(installation, path, input, operation_failure, stop, {})) {
                     return false;
                 }
-                stamp->files.push_back(std::make_shared<io::ReadOnlyFile>(std::move(read_4)));
-            }
-            std::vector<asset::SourceComponent> components;
-            for (const auto &file : stamp->files) {
-                const auto &observation = file->opened_observation();
-                components.push_back({file->path(), observation.size, observation.revision_key()});
-            }
-            if (ref.source_observation) {
+                if (input->receipt.input_sha256 != ref.source_revision) {
+                    operation_failure = diagnostics::Failure{"source_changed",
+                        qcodex::localization::message("message.map-names.map_input_differs_from_its_indexed_body")};
+                    return false;
+                }
+                receipt = input->receipt;
+            } else {
+                auto stamp = std::make_shared<MapInputLease>();
+                stamp->patch = path;
+                stamp->patch.replace_extension(L".fp");
+                std::filesystem::file_status patch_status;
+                if (!io::query_status(stamp->patch, patch_status, operation_failure)) {
+                    return false;
+                }
+                stamp->patch_present = std::filesystem::exists(patch_status);
+                io::ReadOnlyFile read_3;
+                if (!io::ReadOnlyFile::open(path, read_3, operation_failure)) {
+                    return false;
+                }
+                stamp->files.push_back(std::make_shared<io::ReadOnlyFile>(std::move(read_3)));
+                if (stamp->patch_present) {
+                    io::ReadOnlyFile read_4;
+                    if (!io::ReadOnlyFile::open(stamp->patch, read_4, operation_failure)) {
+                        return false;
+                    }
+                    stamp->files.push_back(std::make_shared<io::ReadOnlyFile>(std::move(read_4)));
+                }
+                std::vector<asset::SourceComponent> components;
+                for (const auto &file : stamp->files) {
+                    const auto &observation = file->opened_observation();
+                    components.push_back({file->path(), observation.size, observation.revision_key()});
+                }
                 std::optional<std::string> current;
                 if (!ff::input_observation(components, current, operation_failure)) {
                     return false;
@@ -124,33 +137,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             "message.map-names.map_display_name_source_differs_from_the_indexed_occurrence")};
                     return false;
                 }
+                receipt.identity = installation.identity;
+                receipt.adapter_revision = ref.adapter_revision;
+                receipt.reader_revision = ref.reader_revision;
+                receipt.path = path;
+                receipt.format = "IWffa100";
+                receipt.input_sha256 = ref.source_revision;
+                receipt.components = std::move(components);
+                receipt.observation_key = ref.source_observation;
+                receipt.lease = stamp;
+                receipt.patched = ff::patch_payload(stamp->files) != nullptr;
+                receipt.membership.push_back({stamp->patch, stamp->patch_present});
             }
-            asset::SourceReceipt receipt;
-            receipt.identity = installation.identity;
-            receipt.adapter_revision = ref.adapter_revision;
-            receipt.reader_revision = ref.reader_revision;
-            receipt.path = path;
-            receipt.format = "IWffa100";
-            receipt.input_sha256 = ref.source_revision;
-            receipt.components = std::move(components);
-            receipt.observation_key = ref.source_observation;
-            receipt.lease = stamp;
-            receipt.patched = ff::patch_payload(stamp->files) != nullptr;
-            if (!ref.source_observation) {
-                // Volumes without reusable file observations still use the existing
-                // complete FF/FP verification instead of rejecting a valid map.
-                ff::SourceInput input;
-                if (!packages.inputs().open(installation, path, input, operation_failure, stop, {})) {
-                    return false;
-                }
-                if (input.receipt.input_sha256 != ref.source_revision) {
-                    operation_failure = diagnostics::Failure{"source_changed",
-                        qcodex::localization::message("message.map-names.map_input_differs_from_its_indexed_body")};
-                    return false;
-                }
-                receipt = std::move(input.receipt);
-            }
-            receipt.membership.push_back({stamp->patch, stamp->patch_present});
             result.sources.push_back(std::move(receipt));
             asset::OccurrenceDisplayNames entry;
             entry.asset = ref;

@@ -7,6 +7,7 @@
 #include "texture_pane.hpp"
 #include "widgets.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/catalog.hpp>
 #include <qcodex/materials/source_materials.hpp>
 #include <qcodex/preview/material_preparation.hpp>
@@ -16,6 +17,8 @@
 #include <format>
 #include <cmath>
 #include <mutex>
+#include <atomic>
+#include <qcodex/diagnostics/log.hpp>
 #include <ranges>
 
 namespace qcodex::desktop {
@@ -106,15 +109,208 @@ namespace qcodex::desktop {
         std::optional<std::pair<std::uint64_t, application::NotificationProgress>> latest;
     };
 
+    /// @brief 标签页持有计划和通知。读取线程仅写入本窗口的字节观察值。
+    struct PreviewTab::ImageRound {
+        struct Transfer {
+            std::mutex mutex;
+            std::map<std::pair<std::size_t, std::string>, std::uint64_t> received;
+            std::set<std::size_t> cached, downloaded;
+            std::uint64_t bytes = 0;
+            void record(std::size_t position, const asset::StreamProgress &event) {
+                const std::lock_guard lock(mutex);
+                if (event.phase == asset::StreamPhase::cache) {
+                    cached.insert(position);
+                    return;
+                }
+                auto &last = received[{position, event.current}];
+                bytes += event.completed >= last ? event.completed - last : event.completed;
+                last = event.completed;
+                if (event.completed) {
+                    downloaded.insert(position);
+                }
+            }
+        };
+        std::vector<preview::UpgradeBatch> plan;
+        std::size_t cursor = 0;
+        std::shared_ptr<Transfer> transfer;
+        std::uint64_t before = 0;
+        std::shared_ptr<std::atomic_bool> cancelled = std::make_shared<std::atomic_bool>(false);
+        application::NotificationTask notice;
+        std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now(), refresh;
+    };
+
+    void PreviewTab::finish_images(bool cancelled, const diagnostics::Failure &error) {
+        if (!image_round) {
+            return;
+        }
+        auto round = std::move(image_round);
+        image_report.active = false;
+        auto &report = image_report;
+        if (round->transfer) {
+            const std::lock_guard lock(round->transfer->mutex);
+            report.bytes = round->before + round->transfer->bytes;
+        }
+        application::NotificationOutcome outcome;
+        outcome.cancelled = cancelled;
+        if (!cancelled && !error.code.empty()) {
+            outcome.failure = error;
+        } else if (!cancelled && report.failed) {
+            outcome.failure = diagnostics::Failure{"material_images_incomplete",
+                localization::message("ui.PreviewTab.hd_failed", {std::to_string(report.failed)})};
+        }
+        outcome.detail = localization::message("ui.PreviewTab.hd_result",
+            {std::to_string(report.updated),
+                std::to_string(report.cached),
+                std::to_string(report.failed),
+                std::format("{:.2f}", report.bytes / 1048576.0)});
+        round->notice.update({.count = std::pair{report.updated + report.failed, std::optional{report.total}}});
+        round->notice.finish(std::move(outcome));
+    }
+
+    void PreviewTab::poll_upgrades(
+        const preview::Service &previews, const std::shared_ptr<const preview::RenderInput> &prepared) {
+        if (!image_round) {
+            if (images_attempted || view.has_pending_input() || view.load_stage() != SceneView::LoadStage::ready) {
+                return;
+            }
+            images_attempted = true;
+            auto plan = preview::material_upgrades(*prepared);
+            if (plan.empty()) {
+                return;
+            }
+            image_round = std::make_unique<ImageRound>();
+            image_report = {};
+            image_report.active = true;
+            for (const auto &batch : plan) {
+                image_report.total += batch.images.size();
+            }
+            image_round->plan = std::move(plan);
+            auto title = localization::message("ui.PreviewTab.hd_title");
+            title += " · " + label;
+            image_round->notice =
+                application::NotificationCenter::begin(std::move(title), {.cancel = [flag = image_round->cancelled] {
+                flag->store(true);
+            }});
+            image_report.notification = image_round->notice.id();
+        }
+        auto &round = *image_round;
+        auto &report = image_report;
+        if (round.cancelled->load() && (!staged_images || view.has_pending_input())) {
+            cancel_material_images();
+            images_attempted = true;
+            return;
+        }
+        const auto &batch = round.plan[round.cursor];
+        if (!round.transfer) {
+            round.before = report.bytes;
+            round.transfer = std::make_shared<ImageRound::Transfer>();
+            image_update = previews.start_material_upgrade(*source_installation,
+                prepared,
+                batch,
+                [transfer = round.transfer](std::size_t position, const asset::StreamProgress &event) {
+                transfer->record(position, event);
+            });
+            if (!image_update.valid()) {
+                finish_images(false, {"invalid_material_images", "Invalid texture upgrade window"});
+                return;
+            }
+            jobs.manage(image_update.view());
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= round.refresh || (image_update.valid() && image_update.ready())) {
+            round.refresh = now + std::chrono::milliseconds(100);
+            {
+                const std::lock_guard lock(round.transfer->mutex);
+                report.bytes = round.before + round.transfer->bytes;
+            }
+            auto detail = localization::message(staged_images ? "ui.PreviewTab.hd_upload"
+                    : report.bytes > round.before             ? "ui.PreviewTab.loading_download"
+                                                              : "ui.PreviewTab.hd_read");
+            const auto elapsed = std::chrono::duration<double>(now - round.started).count();
+            detail += std::format(" · {} · {:.2f} MiB · {:.2f} MiB/s",
+                diagnostics::path_text(batch.source->path.filename()),
+                report.bytes / 1048576.0,
+                report.bytes / 1048576.0 / std::max(0.001, elapsed));
+            const auto done = report.updated + report.failed;
+            round.notice.update({.progress = application::NotificationProgress{.stage_id = "textures",
+                                     .detail = std::move(detail),
+                                     .unit = "items",
+                                     .completed = done,
+                                     .total = report.total,
+                                     .estimated_percent = static_cast<unsigned>(done * 100 / report.total),
+                                     .stage_started = round.started}});
+        }
+        if (image_update.valid()) {
+            if (!image_update.ready()) {
+                return;
+            }
+            auto result = image_update.get();
+            image_update = {};
+            if (!result) {
+                finish_images(result.error().kind == diagnostics::FailureKind::cancelled, result.error());
+                return;
+            }
+            auto next = std::move(result).value();
+            if (next != prepared) {
+                // 后台准备完成时及 SceneView 发布前均核验来源，桌面线程只比较本页代次和场景。
+                if (next->snapshot != snapshot || next->geometry.scene != prepared->geometry.scene) {
+                    finish_images(false, {"source_changed", "Material preview changed before publication"});
+                    return;
+                }
+                staged_images = std::move(next);
+                view.stage_input(staged_images);
+                round.refresh = {};
+                return;
+            }
+        }
+        if (staged_images && view.has_pending_input()) {
+            return;
+        }
+        if (staged_images && prepared != staged_images) {
+            staged_images.reset();
+            auto issue = view.staging_error();
+            if (issue.code.empty()) {
+                issue = {"upload_failed", "Texture update was not published"};
+            }
+            finish_images(false, issue);
+            return;
+        }
+        // 只有真正替换了视口输入才记成功，读取完成不等于 GPU 已接收。
+        {
+            const std::lock_guard lock(round.transfer->mutex);
+            report.bytes = round.before + round.transfer->bytes;
+            for (std::size_t i = 0; i < batch.images.size(); ++i) {
+                if (staged_images && std::ranges::all_of(batch.images[i].slots, [&](auto slot) {
+                    return prepared->image_leases.contains(slot) &&
+                        prepared->geometry.materials->appearance->images[slot].description.selected_mip == 0;
+                })) {
+                    ++report.updated;
+                    if (round.transfer->cached.contains(i) && !round.transfer->downloaded.contains(i)) {
+                        ++report.cached;
+                    }
+                } else {
+                    ++report.failed;
+                }
+            }
+        }
+        if (staged_images) {
+            ++report.batches;
+            staged_images.reset();
+        }
+        round.transfer.reset();
+        round.refresh = {};
+        if (++round.cursor == round.plan.size()) {
+            finish_images(false);
+        }
+    }
+
     jobs::Task<std::shared_ptr<const preview::RenderInput>> start_preview_geometry(jobs::TaskScope &jobs,
         const catalog::Service &catalog,
         const application::MaterialServices &pipelines,
         std::shared_ptr<const preview::Snapshot> snapshot,
         std::optional<std::uint32_t> material,
         std::optional<material::Values> overrides) {
-        const auto &backend = !material && !overrides && preview::accepts_geometry(*snapshot, *pipelines.ff)
-            ? pipelines.ff
-            : pipelines.workbench;
+        const auto backend = pipelines.select(*snapshot, material || overrides);
         return jobs.launch("desktop.prepare-preview",
             [snapshot = std::move(snapshot), catalog = &catalog, backend, material, overrides = std::move(overrides)](
                 jobs::TaskContext &task) -> tasks::Result<std::shared_ptr<const preview::RenderInput>> {
@@ -126,6 +322,13 @@ namespace qcodex::desktop {
                     request.source = model;
                     request.receipt = model;
                     request.appearance = std::shared_ptr<const asset::AppearanceData>(model, &*model->appearance);
+                    request.material = *material;
+                } else if (const auto projection = source<asset::SourceGeometryPreview>(snapshot);
+                    projection && projection->appearance && material) {
+                    request.source = projection;
+                    request.receipt = projection;
+                    request.appearance =
+                        std::shared_ptr<const asset::AppearanceData>(projection, &*projection->appearance);
                     request.material = *material;
                 } else if (const auto asset = source<asset::SourceMaterial>(snapshot)) {
                     request.source = asset;
@@ -275,8 +478,18 @@ namespace qcodex::desktop {
                                 ? "ui.PreviewTab.loading_download"
                                 : "ui.PreviewTab.loading_source");
                         report.unit = "bytes";
+                        if (!value.current.empty()) {
+                            report.detail += " · " + value.current;
+                        }
+                    } else if constexpr (std::same_as<std::decay_t<decltype(value)>, preview::AssemblyProgress>) {
+                        report.stage_id = value.phase;
+                        report.detail = value.message;
                     } else {
+                        report.stage_id = read_phase(value.phase);
                         report.detail = localization::message(read_phase(value.phase));
+                        if (!value.current.empty()) {
+                            report.detail += " · " + value.current;
+                        }
                     }
                     return report;
                 }, *event.progress);
@@ -295,6 +508,9 @@ namespace qcodex::desktop {
         if (closed) {
             return;
         }
+        if (map_view && (image_update.valid() || staged_images)) {
+            QCODEX_MEASURE_COUNT(Desktop::ClosedMapRequest, 1);
+        }
         closed = true;
         if (texture_pane) {
             texture_pane->cancel_upgrade();
@@ -303,6 +519,7 @@ namespace qcodex::desktop {
         session.close();
         events.Disconnect();
         geometry.cancel();
+        material_names.cancel();
         material_update.cancel();
         material_details.reset();
         if (record_inspection) {
@@ -316,9 +533,83 @@ namespace qcodex::desktop {
         view.request_shutdown();
     }
 
+    void PreviewTab::poll_material_names(const names::IDictionary &dictionary, std::uint64_t epoch) {
+        if (!snapshot || geometry.valid()) {
+            return;
+        }
+        if (label_epoch != epoch) {
+            material_names.cancel();
+            material_names = {};
+            label_epoch = epoch;
+            std::vector<names::IDictionary::LookupKey> keys;
+            for (const auto &row : model_materials.materials()) {
+                if (row.lookup) {
+                    keys.push_back(*row.lookup);
+                }
+            }
+            if (material_details && material_details->lookup) {
+                keys.push_back(*material_details->lookup);
+            }
+            if (!keys.empty()) {
+                material_names = jobs.launch("desktop.material-labels",
+                    [&dictionary, keys = std::move(keys)](jobs::TaskContext &task) -> tasks::Result<names::Snapshot> {
+                    names::Snapshot result;
+                    diagnostics::Failure issue;
+                    if (!dictionary.lookup(keys, result, issue, task.stop_token())) {
+                        return issue;
+                    }
+                    if (result.names.size() != keys.size()) {
+                        return diagnostics::Failure{"name_dictionary_failed", "Incomplete material labels"};
+                    }
+                    return result;
+                });
+            }
+        }
+        if (material_names.valid() && material_names.ready()) {
+            auto result = material_names.get();
+            material_names = {};
+            if (result) {
+                const auto &labels = result.value();
+                model_materials.apply_names(labels);
+                if (material_details && material_details->lookup && labels.names.back() &&
+                    !labels.names.back()->name.empty()) {
+                    material_details->display_name = labels.names.back()->name;
+                    label = *material_details->display_name;
+                }
+            }
+        }
+    }
     bool PreviewTab::preparing() const {
-        return !snapshot || geometry.valid() || image_update.valid() || view.has_pending_input() ||
+        // 视口发布与下一次轮询之间，待确认的取景批次仍会触发目标档重读。
+        return !snapshot || geometry.valid() || image_round || image_update.valid() || staged_images ||
+            view.has_pending_input() || (map_view && !images_attempted && preview::streams_map_geometry(*snapshot)) ||
             (texture_pane && (snapshot->read_generation != session.generation() || texture_pane->preparing()));
+    }
+
+    const char *PreviewTab::map_status() const {
+        if (!snapshot || !preview::streams_map_geometry(*snapshot)) {
+            return nullptr;
+        }
+        if (map_error()) {
+            return "ui.PreviewTab.map_failed";
+        }
+        const auto &published = view.published_input();
+        if (!published || published->snapshot != snapshot) {
+            return "ui.PreviewTab.map_opening";
+        }
+        if (image_update.valid() || staged_images || view.has_pending_input()) {
+            return "ui.PreviewTab.map_loading";
+        }
+        if (published->geometry.preview_source == source<asset::SourceGeometryPreview>(snapshot)) {
+            return "ui.PreviewTab.map_overview";
+        }
+        return preparing() ? "ui.PreviewTab.map_loading" : "ui.PreviewTab.map_ready";
+    }
+
+    const diagnostics::Failure *PreviewTab::map_error() const {
+        return map_view && snapshot && preview::streams_map_geometry(*snapshot) && !material_failure.code.empty()
+            ? &material_failure
+            : nullptr;
     }
 
     bool PreviewTab::has_texture() const {
@@ -343,12 +634,8 @@ namespace qcodex::desktop {
 
     void PreviewTab::begin_notice() {
         load_generation = session.generation();
-        load_started = std::chrono::steady_clock::now();
         notice.finish({.cancelled = true});
-        notice = application::NotificationCenter::begin(
-            localization::message("ui.Loading.viewport_wait"), {.cancel = [owner = session] {
-            owner.cancel();
-        }});
+        notice = application::NotificationCenter::begin(localization::message("ui.Loading.viewport_wait"));
         notification_id = notice.id();
         load_progress = {};
         set_progress({.stage_id = "source", .detail = localization::message("ui.PreviewTab.loading_source")});
@@ -425,7 +712,7 @@ namespace qcodex::desktop {
 
     ui::ViewportFeedback PreviewTab::load_feedback() const {
         if (failure.code.empty() &&
-            (!notice || std::chrono::steady_clock::now() - load_started < std::chrono::milliseconds(150))) {
+            !notice) {
             return {};
         }
         ui::ViewportFeedback feedback{.phase = localization::render(load_progress.detail, language),
@@ -454,6 +741,7 @@ namespace qcodex::desktop {
     void PreviewTab::poll(const preview::Service &previews, bool automatic_images) {
         if (session.generation() != load_generation) {
             cancel_material_images();
+            image_report = {};
             failure = {};
             material_update.cancel();
             material_update = {};
@@ -463,6 +751,9 @@ namespace qcodex::desktop {
             if (!animation_model) {
                 skeleton_tree = {};
             }
+            material_names.cancel();
+            material_names = {};
+            label_epoch = 0;
             snapshot = std::move(next);
             if (!material_binding && !snapshot->display_name.empty()) {
                 label = snapshot->display_name;
@@ -500,8 +791,14 @@ namespace qcodex::desktop {
                 if (material_binding) {
                     inspected_material.reset();
                     const auto model = source<asset::SourceModel>(snapshot);
-                    if (model && model->appearance && model->model.selected_lod == material_binding->lod) {
-                        const auto &appearance = *model->appearance;
+                    const auto projection = source<asset::SourceGeometryPreview>(snapshot);
+                    const auto *bound = model && model->appearance && model->model.selected_lod == material_binding->lod
+                        ? &*model->appearance
+                        : projection && projection->appearance && projection->selected_lod == material_binding->lod
+                        ? &*projection->appearance
+                        : nullptr;
+                    if (bound) {
+                        const auto &appearance = *bound;
                         const auto slot = std::ranges::find(
                             appearance.model_slots, material_binding->slot, &asset::ModelMaterialBinding::slot);
                         if (slot != appearance.model_slots.end() && slot->material &&
@@ -529,14 +826,11 @@ namespace qcodex::desktop {
                             source_installation,
                             snapshot,
                             inspected_material,
-                            pipelines.workbench->compiler());
+                            pipelines.select(*snapshot, true)->compiler());
                     }
                     geometry = start_preview_geometry(jobs, catalog, pipelines, snapshot, inspected_material);
                     set_progress(
                         {.stage_id = "geometry", .detail = localization::message("ui.PreviewTab.loading_projection")});
-                    notice.update({.actions = application::NotificationActions{.cancel = [task = geometry.view()] {
-                        task.cancel();
-                    }}});
                 }
             }
         } else if (auto error = session.error()) {
@@ -547,13 +841,17 @@ namespace qcodex::desktop {
         if (geometry.valid() && geometry.ready()) {
             auto result = geometry.get();
             geometry = {};
-            notice.update({.actions = application::NotificationActions{}});
             if (result) {
                 view.set_document(std::move(result).value());
                 if (!material_binding) {
-                    if (const auto model = source<asset::SourceModel>(snapshot)) {
-                        model_materials.publish(*model);
-                        view.set_mesh_states(model_materials.mesh_states(model->model));
+                    const auto &prepared = view.published_input();
+                    if (prepared &&
+                        (prepared->geometry.model_source || prepared->geometry.composition_source ||
+                            (prepared->geometry.preview_source &&
+                                snapshot->request.previewer_id == "builtin.preview.model"))) {
+                        model_materials.publish(prepared->geometry);
+                        label_epoch = 0;
+                        view.set_mesh_states(model_materials.mesh_states());
                     }
                 }
             } else {
@@ -578,13 +876,16 @@ namespace qcodex::desktop {
         if (media) {
             media->poll();
         }
-        const bool upgrade = automatic_images && source_installation && reference && snapshot &&
-            snapshot->read_generation == session.generation() && failure.code.empty() &&
+        const bool current = source_installation && snapshot && snapshot->read_generation == session.generation() &&
+            failure.code.empty() &&
             (session.status() == preview::Status::ready || session.status() == preview::Status::partial);
         if (texture_pane) {
-            texture_pane->poll(previews, upgrade ? source_installation.get() : nullptr);
+            texture_pane->poll(
+                previews, current && reference && automatic_images ? source_installation.get() : nullptr);
+        } else if (current) {
+            poll_material_images(previews, automatic_images);
         } else {
-            poll_material_images(previews, upgrade);
+            cancel_material_images();
         }
         if (pose_task.valid() && pose_task.ready()) {
             auto result = pose_task.get();
@@ -603,6 +904,8 @@ namespace qcodex::desktop {
     }
 
     void PreviewTab::cancel_material_images() {
+        view.restore_overview();
+        finish_images(true);
         image_update.cancel();
         image_update = {};
         if (staged_images) {
@@ -612,19 +915,75 @@ namespace qcodex::desktop {
             staged_images.reset();
         }
         images_attempted = false;
+        map_transfer.reset();
+        map_view.reset();
     }
 
-    void PreviewTab::poll_material_images(const preview::Service &previews, bool enabled) {
-        if (staged_images && !view.has_pending_input()) {
+    void PreviewTab::poll_material_images(const preview::Service &previews, bool automatic) {
+        const bool released = view.collect_map_frames();
+        if (!image_round && staged_images && !view.has_pending_input()) {
             if (view.published_input() != staged_images) {
+                map_transfer.reset();
                 material_failure = view.staging_error();
+            } else if (map_view && snapshot && preview::streams_map_geometry(*snapshot)) {
+                map_view->base = staged_images->geometry.materials->appearance;
+                if (staged_images->geometry.preview_source == source<asset::SourceGeometryPreview>(snapshot)) {
+                    // 已切回取景批次。等待旧画面退休，再以相同相机申请目标档。
+                    images_attempted = false;
+                    map_settles = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+                }
             }
             staged_images.reset();
         }
         const auto &prepared = view.published_input();
-        if (animation_model || !enabled || !prepared || prepared->snapshot != snapshot || material_update.valid() ||
-            geometry.valid()) {
+        if (animation_model || !prepared ||
+            (!automatic && !prepared->geometry.scene_source && !prepared->geometry.preview_source) ||
+            prepared->snapshot != snapshot || material_update.valid() || geometry.valid()) {
             cancel_material_images();
+            return;
+        }
+        if (!prepared->geometry.scene_source && !prepared->geometry.preview_source) {
+            poll_upgrades(previews, prepared);
+            return;
+        }
+        if (!reference) {
+            return;
+        }
+        if (!prepared->geometry.materials || !prepared->geometry.materials->appearance) {
+            return;
+        }
+        if (!map_view &&
+            (images_attempted ||
+                (!preview::streams_map_geometry(*snapshot) &&
+                    !std::ranges::any_of(prepared->geometry.materials->appearance->images, [](const auto &image) {
+            return image.description.map_mip_streamable;
+        })))) {
+            images_attempted = true;
+            return;
+        }
+        preview::MapMipView current;
+        current.base = map_view ? map_view->base : prepared->geometry.materials->appearance;
+        current.download = automatic;
+        if (!view.visibility_camera(current.camera, current.height)) {
+            return;
+        }
+        if (map_view != current) {
+            if (image_update.valid() || staged_images) {
+                QCODEX_MEASURE_COUNT(Desktop::CancelledMapRequests, 1);
+            }
+            if (staged_images) {
+                view.stage_input({});
+                staged_images.reset();
+            }
+            map_transfer.reset();
+            image_update.cancel();
+            image_update = {};
+            map_view = std::move(current);
+            material_failure = {};
+            images_attempted = false;
+            map_settles = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+        }
+        if (staged_images || std::chrono::steady_clock::now() < map_settles) {
             return;
         }
         if (image_update.valid()) {
@@ -634,24 +993,36 @@ namespace qcodex::desktop {
             auto result = image_update.get();
             image_update = {};
             if (!result) {
+                if (result.error().code == "resource_limit" && view.release_overview()) {
+                    images_attempted = false;
+                    return;
+                }
+                view.restore_overview();
                 material_failure = result.error();
                 return;
             }
             auto next = std::move(result).value();
-            if (next->snapshot == snapshot && next->geometry.scene == prepared->geometry.scene &&
+            if (next != prepared && next->snapshot == snapshot &&
+                (next->geometry.scene == prepared->geometry.scene || preview::streams_map_geometry(*snapshot)) &&
                 next->verify_sources(material_failure)) {
+                map_transfer = next->geometry.map_retry.lock();
                 staged_images = std::move(next);
                 view.stage_input(staged_images);
             }
+            view.restore_overview();
             return;
         }
-        if (images_attempted || view.load_stage() != SceneView::LoadStage::ready) {
+        if (!released || images_attempted || view.load_stage() != SceneView::LoadStage::ready) {
             return;
         }
         images_attempted = true;
-        image_update = previews.start_material_image_upgrade(*source_installation, *reference, prepared);
+        auto request = *map_view;
+        request.transfer = std::move(map_transfer);
+        image_update = previews.start_map_image_upgrade(*source_installation, *reference, prepared, std::move(request));
         if (image_update.valid()) {
             jobs.manage(image_update.view());
+        } else {
+            view.restore_overview();
         }
     }
 
@@ -707,7 +1078,6 @@ namespace qcodex::desktop {
         view.set_document(std::move(input));
         failure = {};
         begin_notice();
-        notice.update({.actions = application::NotificationActions{}});
         pose_dirty = true;
     }
 
@@ -728,6 +1098,154 @@ namespace qcodex::desktop {
             }
             return pose;
         });
+    }
+
+    namespace {
+        std::string particle_count(const SceneView::Frame &frame, const std::string &key) {
+            const auto found = frame.particles.find(key);
+            return found != frame.particles.end() ? std::to_string(found->second) : frame.particles.empty() ? "–" : "0";
+        }
+
+        void draw_particle_components(std::span<const asset::ParticleComponentRecord> components,
+            std::span<const asset::ParticleInputs> inputs,
+            std::string_view language,
+            const SceneView::Frame *frame = nullptr,
+            const pipeline::SceneEffects *effects = nullptr) {
+            const auto text = [&](std::string_view key) {
+                return localization::translate(key, language);
+            };
+            ImGui::TextDisabled("%s", text("ui.Effect.legend").c_str());
+            for (std::size_t i = 0; i < components.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                const auto &component = components[i];
+                auto title = std::format("#{}   {} {}", i, text("ui.Effect.states"), component.states);
+                for (auto type : component.state_types) {
+                    title += std::format("  [{}]", type);
+                }
+                if (effects && frame) {
+                    title += "    " +
+                        (std::ranges::contains(effects->preview_components, i) ? text("ui.Effect.packed") + " " +
+                                    particle_count(*frame, std::format("component_{}_packed", i))
+                                                                               : text("ui.Effect.unbound"));
+                }
+                if (ImGui::TreeNodeEx(
+                        "##component", i == 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0, "%s", title.c_str())) {
+                    for (const auto &module : component.modules) {
+                        ImGui::Text("%s  %u / %u    #%u",
+                            !module.enabled       ? "?"
+                                : *module.enabled ? "+"
+                                                  : "–",
+                            module.state,
+                            module.phase,
+                            module.tag);
+                        for (const auto &key : module.candidates) {
+                            ImGui::TextDisabled("   %s", key.c_str());
+                        }
+                    }
+                    if (i < inputs.size()) {
+                        const auto &input = inputs[i];
+                        for (auto index : input.materials) {
+                            ImGui::Text("%s #%u", text("ui.PreviewTab.materials").c_str(), index);
+                        }
+                        for (auto id : input.children) {
+                            ImGui::Text(
+                                "%s  %s", text("ui.Effect.child").c_str(), id ? std::format("#{}", id).c_str() : "–");
+                        }
+                    }
+                    for (const auto &issue : component.issues) {
+                        ImGui::TextWrapped("%s", issue.c_str());
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+        }
+
+        /// @brief 目录导航只消费本次收据中的精确引用，内联目标保留原始键。
+        void draw_particle_details(const asset::SourceScene &scene,
+            const SceneView::Frame &frame,
+            const pipeline::SceneEffects &effects,
+            Inspection &inspector,
+            const source::SourceContext *installation,
+            std::string_view language,
+            bool materials) {
+            const auto &preview = *scene.particle_preview;
+            const auto text = [&](std::string_view key) {
+                return localization::translate(key, language);
+            };
+            const auto link = [&](const std::string &id, const std::string &key) {
+                const auto it = std::ranges::find(scene.dependencies, id, &asset::AssetRef::asset_id);
+                if (!id.empty() && it != scene.dependencies.end()) {
+                    if (ImGui::SmallButton(key.c_str())) {
+                        inspector.show_asset(*it, installation);
+                    }
+                } else {
+                    ImGui::TextWrapped("%s", key.c_str());
+                }
+            };
+            if (materials) {
+                if (!scene.appearance) {
+                    return;
+                }
+                for (const auto &binding : preview.bindings) {
+                    ImGui::PushID(static_cast<int>(binding.material));
+                    ImGui::SeparatorText(
+                        std::format("{} #{}", text("ui.PreviewTab.materials"), binding.material).c_str());
+                    const auto &material = scene.appearance->materials.at(binding.material);
+                    link(binding.source_asset_id, material.logical_key);
+                    std::string requests = text("ui.Effect.requests");
+                    for (auto value : binding.requests) {
+                        requests += std::format("  {}", value);
+                    }
+                    ImGui::TextWrapped(
+                        "%s", binding.requests.empty() ? text("ui.Effect.unbound").c_str() : requests.c_str());
+                    ImGui::Text("%s  %s",
+                        text("ui.Effect.packed").c_str(),
+                        particle_count(frame, std::format("material_{}_packed", binding.material)).c_str());
+                    for (const auto &[slot, index] : binding.images) {
+                        ImGui::PushID(slot.c_str());
+                        const auto &image = scene.appearance->images.at(index);
+                        ImGui::Text("R%s", slot.c_str());
+                        ImGui::SameLine();
+                        link(image.source_asset_id, image.description.logical_key);
+                        ImGui::PopID();
+                    }
+                    ImGui::PopID();
+                }
+                return;
+            }
+            ImGui::Text("%s  %s    %s  %s",
+                text("ui.Effect.live").c_str(),
+                particle_count(frame, "live").c_str(),
+                text("ui.Effect.packed").c_str(),
+                particle_count(frame, "packed").c_str());
+            for (const auto &system : preview.systems) {
+                const bool root = &system == &preview.systems.front();
+                ImGui::PushID(std::to_string(system.id).c_str());
+                if (ImGui::CollapsingHeader(
+                        std::format("{} #{}", text(root ? "ui.Effect.root" : "ui.Effect.child"), system.id).c_str(),
+                        ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (!root) {
+                        link(system.source_asset_id, system.key);
+                    }
+                    draw_particle_components(
+                        system.components, system.inputs, language, root ? &frame : nullptr, root ? &effects : nullptr);
+                }
+                ImGui::PopID();
+            }
+            for (const auto &issue : scene.scene.diagnostics) {
+                ImGui::TextWrapped("%s", localization::render(issue.message, language).c_str());
+            }
+        }
+    }
+
+    void PreviewTab::apply_material_actions(const ModelMaterials::Actions &actions) {
+        if (actions.display_changed) {
+            view.set_mesh_states(model_materials.mesh_states());
+        }
+        if (actions.open && open_bound_material && snapshot) {
+            open_bound_material(*snapshot, *actions.open);
+        }
     }
 
     void PreviewTab::draw_details(Inspection &inspector, std::span<const std::unique_ptr<PreviewTab>> tabs) {
@@ -755,9 +1273,22 @@ namespace qcodex::desktop {
         if (!ImGui::BeginTabBar("##preview-details-tabs")) {
             return;
         }
+        const auto *particles = prepared && prepared->geometry.scene_source &&
+                prepared->geometry.scene_source->particle_preview && prepared->geometry.scene &&
+                prepared->geometry.scene->effects
+            ? prepared->geometry.scene_source.get()
+            : nullptr;
         if (ImGui::BeginTabItem(text("ui.RenderWorkspace.details").c_str())) {
             ui::detail(label.c_str());
-            if (prepared) {
+            if (particles) {
+                draw_particle_details(*particles,
+                    view.frame_state(),
+                    *prepared->geometry.scene->effects,
+                    inspector,
+                    source_installation.get(),
+                    language,
+                    false);
+            } else if (prepared) {
                 const auto &counts = prepared->geometry.statistics;
                 const auto info = localization::render(
                     localization::message("ui.PreviewTab.geometry_counts", {counts.vertices, counts.triangles}),
@@ -793,16 +1324,23 @@ namespace qcodex::desktop {
             }
             ImGui::EndTabItem();
         }
-        if (snapshot && !animation() && ImGui::BeginTabItem(text("ui.PreviewTab.materials").c_str())) {
-            const auto model = prepared ? source<asset::SourceModel>(prepared->snapshot) : nullptr;
-            if (model) {
-                const auto actions = model_materials.draw(language);
-                if (actions.display_changed) {
-                    view.set_mesh_states(model_materials.mesh_states(model->model));
-                }
-                if (actions.open && open_bound_material) {
-                    open_bound_material(*prepared->snapshot, *actions.open);
-                }
+        if (snapshot && !animation() &&
+            ImGui::BeginTabItem(text("ui.PreviewTab.materials").c_str(),
+                nullptr,
+                reveal_materials ? ImGuiTabItemFlags_SetSelected : 0)) {
+            reveal_materials = false;
+            if (particles) {
+                draw_particle_details(*particles,
+                    view.frame_state(),
+                    *prepared->geometry.scene->effects,
+                    inspector,
+                    source_installation.get(),
+                    language,
+                    true);
+            } else if (prepared && prepared->snapshot == snapshot &&
+                (prepared->geometry.model_source || prepared->geometry.composition_source ||
+                    !model_materials.parts().empty())) {
+                apply_material_actions(model_materials.draw(language));
             } else if (!source<asset::SourceModel>(snapshot)) {
                 inspector.draw_material(*snapshot, language);
             }
@@ -1152,6 +1690,14 @@ namespace qcodex::desktop {
                     inspector.show_asset(target, source_installation.get());
                 });
             } else if (snapshot->view_id == "builtin.view.data" || record->data) {
+                if (record->particles &&
+                    ImGui::CollapsingHeader(text("ui.Effect.root").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (ImGui::BeginChild(
+                            "##particle-components", ImVec2{0, ImGui::GetContentRegionAvail().y * .45f})) {
+                        draw_particle_components(record->particles->components, {}, language);
+                    }
+                    ImGui::EndChild();
+                }
                 if (!record_inspection) {
                     record_inspection = std::make_unique<RecordInspection>(jobs);
                 }
@@ -1187,6 +1733,18 @@ namespace qcodex::desktop {
                 frame + ImGui::GetIO().DeltaTime * document.framerate, static_cast<float>(document.sample_count()));
             pose_dirty = true;
         }
+        if (!failure.code.empty() && (!snapshot || assembly)) {
+            if (ImGui::Button(text("ui.Loading.retry").c_str())) {
+                if (snapshot) {
+                    snapshot.reset();
+                    failure = {};
+                    begin_notice();
+                } else if (session.retry(failure)) {
+                    failure = {};
+                    jobs.manage(session.task().view());
+                }
+            }
+        }
         const auto feedback = load_feedback();
         layout.draw(
             [&] {
@@ -1194,10 +1752,13 @@ namespace qcodex::desktop {
                 clip && !animation_model ? text("ui.PreviewTab.bind_model") : std::string{},
                 notice || !failure.code.empty() ? &feedback : nullptr);
         },
-            snapshot ? PreviewLayout::Draw([&] {
-            draw_details(inspector, tabs);
-        })
-                     : PreviewLayout::Draw{},
+            [&] {
+            if (snapshot) {
+                draw_details(inspector, tabs);
+            } else {
+                ui::detail(label.c_str());
+            }
+        },
             clip ? PreviewLayout::Draw([&] {
             draw_timeline();
         })

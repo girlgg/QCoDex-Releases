@@ -13,6 +13,7 @@
 #include "localized_string_algorithm.hpp"
 #include "localized_string_tables.hpp"
 #include "localized_string_a6_tables.hpp"
+#include "localized_string_cod25_tables.hpp"
 #include "localized_string_mp_tables.hpp"
 #include <bit>
 #include <format>
@@ -90,7 +91,38 @@ namespace qcodex::asset_readers::ff25::native::strings::algorithm {
             return true;
         }
 
+        Variant cod25_variant(const cod25::Selector &entry) {
+            if (entry.kind == VariantKind::Chain) {
+                return {entry.kind, entry.seed, cod25::chains[entry.rotation]};
+            }
+            return {entry.kind, entry.seed, {}};
+        }
+
+        struct CodecMarkers {
+            std::uint8_t busy;
+            std::uint8_t runtime;
+        };
+
+        CodecMarkers codec_markers(Codec selected) {
+            switch (selected) {
+            case Codec::r13_legacy:
+                return {0xb2, 0xbf};
+            case Codec::r13_a6:
+                return {0xae, 0x8e};
+            case Codec::mp_46198:
+                return {0x84, 0x8a};
+            case Codec::sp_46199:
+                return {0xae, 0x8e};
+            case Codec::cod25_29648188:
+                return {0x8f, 0x9c};
+            }
+            return {};
+        }
+
         Route route_for(Codec selected, std::uint8_t marker) {
+            if (selected == Codec::cod25_29648188) {
+                return cod25::routes[marker - 128];
+            }
             if (selected == Codec::mp_46198) {
                 return mp_46198::routes[marker - 128];
             }
@@ -121,8 +153,7 @@ namespace qcodex::asset_readers::ff25::native::strings::algorithm {
         }
         const auto marker = raw.front();
         const auto name = codec_id(selected);
-        const auto busy = selected == Codec::r13_legacy ? 0xb2 : selected == Codec::mp_46198 ? 0x84 : 0xae;
-        const auto runtime = selected == Codec::r13_legacy ? 0xbf : selected == Codec::mp_46198 ? 0x8a : 0x8e;
+        const auto [busy, runtime] = codec_markers(selected);
         if (marker == busy) {
             failure = {"string_runtime_locked", std::format("FF25 {} marker 0x{:02x} is runtime-locked", name, marker)};
             return false;
@@ -149,6 +180,11 @@ namespace qcodex::asset_readers::ff25::native::strings::algorithm {
         std::vector<std::uint8_t> text(raw.begin() + 3, raw.end());
         switch (route.kind) {
         case RouteKind::Helper: {
+            if (selected == Codec::cod25_29648188 && raw[1] == 0) {
+                failure = {"invalid_string_header",
+                    std::format("FF25 {} helper marker 0x{:02x} has a zero selector byte", name, marker)};
+                return false;
+            }
             if (!raw[2] || std::size_t(raw[2]) + 2 != raw.size()) {
                 failure = {"invalid_string_length",
                     std::format("FF25 {} helper marker 0x{:02x} declares length {} for {} wire bytes",
@@ -159,9 +195,13 @@ namespace qcodex::asset_readers::ff25::native::strings::algorithm {
                 return false;
             }
             const auto selector = raw[1] >> 3;
+            Variant selected_variant{};
             const Variant *variant;
             if (selected == Codec::mp_46198) {
                 variant = &mp_46198::helpers[route.helper][selector];
+            } else if (selected == Codec::cod25_29648188) {
+                selected_variant = cod25_variant(cod25::selectors[route.helper][selector]);
+                variant = &selected_variant;
             } else if ((selected == Codec::r13_a6 || selected == Codec::sp_46199)) {
                 const auto &entry = a6::helpers[route.helper][selector];
                 if (!entry.supported) {

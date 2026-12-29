@@ -1,3 +1,4 @@
+#include "export_inputs.hpp"
 #include <qcodex/localization/message.hpp>
 // Export source PCM16 independently of playback transforms.
 #include "audio.hpp"
@@ -20,49 +21,48 @@ namespace qcodex::exporting::detail::audio_input {
 }
 namespace qcodex::exporting::detail {
     bool AudioExport::verify(diagnostics::Failure &operation_failure) const {
-        if (!source.lease) {
+        if (!source->lease) {
             operation_failure = diagnostics::Failure{"invalid_export",
                 qcodex::localization::message("message.audio.audio_export_source_has_no_stable_lease")};
             return false;
         }
-        return source.lease->verify(operation_failure);
+        return source->lease->verify(operation_failure);
     }
     bool AudioExport::inputs(std::string &output, diagnostics::Failure &failure) const {
-        const auto &data = std::get<asset::AudioDecoded>(source.data);
+        const auto &data = std::get<asset::AudioDecoded>(source->data);
         audio_input::Record record;
-        if (!reference_record(source.asset, record.asset, failure) ||
-            !component_records(source.components, record.components, failure)) {
+        if (!reference_record(source->asset, record.asset, failure) ||
+            !component_records(source->components, record.components, failure)) {
             return false;
         }
-        record.input_sha256 = source.input_sha256;
-        record.reader_revision = source.reader_revision;
-        record.observation = source.observation_key;
+        record.input_sha256 = source->input_sha256;
+        record.reader_revision = source->reader_revision;
+        record.observation = source->observation_key;
         record.stream_source = data.stream_source;
         record.stream_sha256 = data.stream_sha256;
         return encode_json_record(std::array{std::move(record)}, output, failure);
     }
-    bool prepare_audio(const SourceData &source_data,
-        const ExecuteRequest &request,
+    bool prepare_audio(const PrepareRequest &input,
         AudioExport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        const auto &catalog = source_data.catalog;
-        const auto &ref = source_data.ref;
         AudioExport out;
-        asset::SourceAudio read_1;
-        if (!catalog.audio(source_data.installation, ref, read_1, operation_failure, stop)) {
+        input.inputs.record(bool(input.inputs.audio));
+        if (input.inputs.audio) {
+            out.source = input.inputs.audio;
+        } else if (!input.source.catalog.audio_shared(
+                       input.source.installation, input.source.ref, out.source, operation_failure, stop)) {
             return false;
         }
-        out.source = std::move(read_1);
-        if (!asset::validate_audio(out.source.data, operation_failure)) {
+        if (!asset::validate_audio(out.source->data, operation_failure)) {
             return false;
         }
 
-        if (const auto unavailable = std::get_if<asset::AudioUnavailable>(&out.source.data)) {
+        if (const auto unavailable = std::get_if<asset::AudioUnavailable>(&out.source->data)) {
             operation_failure = diagnostics::Failure{unavailable->code, unavailable->message};
             return false;
         }
-        const auto &data = std::get<asset::AudioDecoded>(out.source.data);
+        const auto &data = std::get<asset::AudioDecoded>(out.source->data);
         if (data.audio.samples.empty()) {
             operation_failure = diagnostics::Failure{"audio_pcm_absent",
                 qcodex::localization::message("message.audio.audio_document_contains_no_content_samples_for_export")};
@@ -72,6 +72,7 @@ namespace qcodex::exporting::detail {
             return false;
         }
 
+        input.inputs.audio = out.source;
         operation_output = std::move(out);
         return true;
     }
@@ -80,7 +81,7 @@ namespace qcodex::exporting::detail {
         const std::filesystem::path &file,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        const auto &data = std::get<asset::AudioDecoded>(prepared.source.data);
+        const auto &data = std::get<asset::AudioDecoded>(prepared.source->data);
         std::string pcm_hash;
         if (!crypto::sha256(std::as_bytes(std::span(data.audio.samples)), pcm_hash, operation_failure, stop)) {
             return false;

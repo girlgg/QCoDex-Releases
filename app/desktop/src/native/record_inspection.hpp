@@ -67,6 +67,11 @@ namespace qcodex::desktop {
         void choose_page(Region &, std::size_t page);
 
         jobs::TaskScope &jobs;
+        void draw_table(const asset::DataTable &, std::string_view language);
+        char filter[256]{};
+        std::vector<std::size_t> matches;
+        int column_page = 1;
+        bool structure = false;
         std::shared_ptr<const asset::SourceRecord> record;
         asset::DataValue record_descriptions;
         std::vector<Field> fields;

@@ -289,6 +289,8 @@ namespace qcodex::materials {
         bool deforms_vertices = false, dual_sample_inputs = false, fragment_depth_output = false;
         /// @brief 在主视图的不透明颜色之前只写深度，保持颜色和可见性附件原值。
         std::optional<material::CameraDepthBias> depth_only;
+        /// @brief 绑定纹理时是否需要几何主 UV。仅依赖其他坐标的程序可显式关闭。
+        bool textures_require_primary_uv = true;
         /// @brief 几何提供方必须发布本 mesh 的完整只读 buffer / 已求值局部位置。
         bool mesh_source_buffer = false, prepared_positions = false;
         /// @brief 该程序的光照图 UV 使用标准场景顶点的第二组坐标。

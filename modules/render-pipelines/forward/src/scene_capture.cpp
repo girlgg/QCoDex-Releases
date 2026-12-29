@@ -2,9 +2,13 @@
 #include <qcodex/diagnostics/crash.hpp>
 #include <qcodex/forward/scene_capture.hpp>
 #include <qcodex/pipeline/outputs.hpp>
+#include <qcodex/pipeline/pipeline.hpp>
 #include <qcodex/forward/scene_techniques.hpp>
 #include <algorithm>
+#include <ranges>
 #include <set>
+#include <string_view>
+#include <unordered_set>
 namespace qcodex::pipeline {
     using namespace materials;
     namespace {
@@ -64,7 +68,12 @@ namespace qcodex::pipeline {
         std::array<std::uint32_t, 2> samples,
         const std::string &depth,
         diagnostics::Failure &operation_failure) {
-        const auto append_scene_image = [&](SceneOutputPlan &out, const std::string &name) {
+        const auto append_scene_resource = [&](SceneOutputPlan &out, const std::string &name) {
+            // BF 的 HDR 直接读取实际颜色附件，其他管线也可能声明同名的 /hdr。
+            if (!bf_output_suffix(name).empty() && (!geometry.pipeline || geometry.pipeline->kind() != Kind::bf)) {
+                operation_failure = invalid("BF frame output requires the BF pipeline: " + name);
+                return false;
+            }
             auto actual = result.execution.passes.resources.end();
             if (scene_raw_output(name)) {
                 const auto &id = name == weather_depth_output ? result.map_weather_depth_resource
@@ -73,14 +82,22 @@ namespace qcodex::pipeline {
                     actual = std::ranges::find(result.execution.passes.resources, id, &render::PassResource::id);
                 }
             } else {
-                const auto suffix = receiver_output_suffix(name);
+                const auto suffix = scene_output_suffix(name);
                 actual = std::ranges::find_if(result.execution.passes.resources, [&](const auto &resource) {
                     return resource.id.ends_with(suffix);
                 });
             }
             if (actual == result.execution.passes.resources.end()) {
-                operation_failure = invalid("The active frame has no generated scene image " + name);
+                operation_failure = invalid("The active frame has no generated scene resource " + name);
                 return false;
+            }
+            if (const auto *buffer = std::get_if<render::PassBuffer>(&actual->value())) {
+                if (!(buffer->usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
+                    operation_failure = invalid("Scene buffer does not support readback " + name);
+                    return false;
+                }
+                out.resources.push_back({actual->id, name, false, buffer->size});
+                return true;
             }
             auto image = std::get<render::PassImage>(actual->value());
             image.description.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -91,6 +108,85 @@ namespace qcodex::pipeline {
         const ProcessingGroup *group = nullptr;
         SceneOutputPlan out;
         out.max_bytes = request.max_bytes;
+        const auto retain_inputs = [&](bool frame_attachments) {
+            out.image_sources = uploads.sources;
+            out.camera_composition_frame_resource = result.execution.camera_composition_frame_uniform;
+            std::set<std::string> bound_resources;
+            for (const auto &material : materials) {
+                out.scene_materials.push_back({material.id, material.instance, material.bound});
+                for (const auto &binding : material.bound.bindings) {
+                    bound_resources.insert(binding.resource);
+                }
+            }
+            std::set<std::string_view> needed;
+            if (frame_attachments) {
+                // 从请求的结果反查当前帧生产者，单独捕获计算输出时也保留前序几何的静态输入。
+                for (const auto &output : out.resources) {
+                    needed.insert(output.resource);
+                }
+                for (const auto &pass : result.execution.passes.passes | std::views::reverse) {
+                    if (const auto *compute = std::get_if<render::PassCompute>(&pass.value)) {
+                        if (std::ranges::any_of(compute->bindings, [&](const auto &binding) {
+                            return needed.contains(binding.resource);
+                        })) {
+                            for (const auto &binding : compute->bindings) {
+                                needed.insert(binding.resource);
+                            }
+                            if (compute->indirect) {
+                                needed.insert(compute->indirect->first);
+                            }
+                        }
+                    } else if (const auto *graphics = std::get_if<render::PassGraphics>(&pass.value)) {
+                        if (std::ranges::any_of(graphics->colors,
+                                [&](const auto &color) {
+                            return needed.contains(color.image);
+                        }) ||
+                            (graphics->depth && needed.contains(graphics->depth->image))) {
+                            for (const auto &binding : graphics->bindings) {
+                                bound_resources.insert(binding.resource);
+                            }
+                        }
+                    }
+                }
+            }
+            // Retain shared input payloads, including generated texture/processing UBOs.
+            // Per-frame UBO writes are captured after record instead of hashing defaults.
+            // 执行计划在采集期间保持不变，借用名称避免按资源重复扫描全部绘制。
+            std::unordered_set<std::string_view> frame_writes;
+            frame_writes.reserve(result.execution.frame_inputs.size() + result.execution.draw_uniforms.size() + 2);
+            frame_writes.insert(result.execution.frame_uniform);
+            frame_writes.insert(result.execution.camera_composition_frame_uniform);
+            for (const auto &input : result.execution.frame_inputs) {
+                frame_writes.insert(input);
+            }
+            for (const auto &draw : result.execution.draw_uniforms) {
+                frame_writes.insert(draw.uniform);
+            }
+            for (const auto &resource : result.execution.passes.resources) {
+                const auto *buffer = std::get_if<render::PassBuffer>(&resource.value());
+                std::size_t initialized = 0;
+                if (buffer) {
+                    std::size_t count;
+                    if (!buffer->initial_size(count, operation_failure)) {
+                        return false;
+                    }
+                    initialized = count;
+                }
+                if (!frame_writes.contains(resource.id) &&
+                    (bound_resources.contains(resource.id) ||
+                        // 计算着色器也可能直接读取静态几何表。只保留有初始内容的不可变输入。
+                        (resource.immutable && initialized && needed.contains(resource.id)) ||
+                        (buffer && (buffer->usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) && initialized))) {
+                    out.input_resources.push_back(resource);
+                }
+            }
+            for (const auto &mesh : geometry.meshes) {
+                const auto material = std::ranges::find(materials, mesh.material, &SceneMaterial::instance);
+                out.mesh_materials.push_back(
+                    material == materials.end() ? std::nullopt : std::optional<std::uint64_t>(material->id));
+            }
+            return true;
+        };
         std::set<std::string> unique;
         for (const auto &name : request.resources) {
             if (!unique.insert(name).second) {
@@ -102,12 +198,20 @@ namespace qcodex::pipeline {
         if (!request.scene_sample_depth && request.owners.empty() && !request.resources.empty() &&
             std::ranges::all_of(request.resources, is_scene_capture_output)) {
             for (const auto &name : request.resources) {
-                if (!append_scene_image(out, name)) {
+                if (!append_scene_resource(out, name)) {
                     return false;
                 }
             }
             if (!render::output_capture_peak(out.resources, out.max_bytes, out.peak_bytes, operation_failure)) {
                 return false;
+            }
+            if (std::ranges::all_of(request.resources, [](const auto &name) {
+                return !bf_output_suffix(name).empty();
+            })) {
+                out.group = "bf_frame";
+                if (!retain_inputs(true)) {
+                    return false;
+                }
             }
             result.raw_outputs = std::move(out);
             return true;
@@ -138,43 +242,8 @@ namespace qcodex::pipeline {
             group = &*found;
         }
         out.owners = request.owners;
-        out.image_sources = uploads.sources;
-        out.camera_composition_frame_resource = result.execution.camera_composition_frame_uniform;
-        std::set<std::string> bound_resources;
-        for (const auto &material : materials) {
-            out.scene_materials.push_back({material.id, material.instance, material.bound});
-            for (const auto &binding : material.bound.bindings) {
-                bound_resources.insert(binding.resource);
-            }
-        }
-        // Retain shared input payloads, including generated texture/processing UBOs.
-        // Per-frame UBO writes are captured after record instead of hashing defaults.
-        for (const auto &resource : result.execution.passes.resources) {
-            const auto *buffer = std::get_if<render::PassBuffer>(&resource.value());
-            const bool frame_write = resource.id == result.execution.frame_uniform ||
-                resource.id == result.execution.camera_composition_frame_uniform ||
-                std::ranges::contains(result.execution.frame_inputs, resource.id) ||
-                std::ranges::any_of(result.execution.draw_uniforms, [&](const auto &draw) {
-                return draw.uniform == resource.id;
-            });
-            std::size_t initialized = 0;
-            if (buffer) {
-                std::size_t count;
-                if (!buffer->initial_size(count, operation_failure)) {
-                    return false;
-                }
-                initialized = count;
-            }
-            if (!frame_write &&
-                (bound_resources.contains(resource.id) ||
-                    (buffer && (buffer->usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) && initialized))) {
-                out.input_resources.push_back(resource);
-            }
-        }
-        for (const auto &mesh : geometry.meshes) {
-            const auto material = std::ranges::find(materials, mesh.material, &SceneMaterial::instance);
-            out.mesh_materials.push_back(
-                material == materials.end() ? std::nullopt : std::optional<std::uint64_t>(material->id));
+        if (!retain_inputs(false)) {
+            return false;
         }
         for (const auto &owner : request.owners) {
             if (!owner || owner->program->description.key != first.program->description.key ||
@@ -232,7 +301,7 @@ namespace qcodex::pipeline {
         }
         for (const auto &name : request.resources) {
             if (scene_raw_output(name)) {
-                if (!append_scene_image(out, name)) {
+                if (!append_scene_resource(out, name)) {
                     return false;
                 }
                 continue;

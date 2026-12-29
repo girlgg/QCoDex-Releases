@@ -47,6 +47,9 @@ namespace qcodex::database {
     struct IndexedSource {
         std::filesystem::path path, first_dependency;
         std::string provider, family, format_version, adapter_revision;
+        /// @brief 与主单元同一快照的读取规则与依赖完整性，额外输入由提供方重新发现。
+        std::string reader_revision, layout_revision;
+        bool extra_inputs = false;
     };
     /** @brief 资产自有名称证据；language 空值表示非本地化名称，origin/import_key 保留原始来源。 */
     struct AssetName {
@@ -101,6 +104,8 @@ namespace qcodex::database {
         std::vector<AssetLocation> locations, unit_locations;
         std::optional<std::uint64_t> unit_ordinal;
         std::optional<names::Name> dictionary_name;
+        /// @brief 本次查询同组的其他根身份，不修改原始定位信息。
+        std::vector<std::string> assembly_sources;
     };
     /** @brief 固定排序位置；文件路径由同一数据库视图内的 file 身份解析。 */
     struct AssetPosition {
@@ -126,15 +131,27 @@ namespace qcodex::database {
         /// @brief 有界批次的完整 locator 身份，空集合不匹配任何资产。
         std::optional<std::vector<std::vector<std::uint8_t>>> identities;
         std::optional<std::string> native_hash, native_key;
+        /// @brief 引用预读独占的有序精确键对。仅用于无摘要、无游标的首窗口，名称键互异。
+        std::vector<std::pair<std::uint64_t, std::string>> reference_keys;
         std::optional<AssetPosition> position;
         /// @brief reverse 反向取相邻行后恢复正序；summarize=false 由冻结调用方复用已有摘要。
         bool reverse = false, summarize = true;
+        /// @brief 同一冻结视图的已有计数，仅用于选择稀疏类型的分页路径。
+        std::optional<std::uint64_t> known_matches;
         /// @brief 仅计算完整匹配数，不读取资产详情或执行分页。
         bool count_only = false;
         /// @brief 按类型聚合完整匹配集，忽略分页位置；与 count_only 一起请求时不读取资产详情。
         bool count_by_type = false;
         /// @brief 是否加载名称和附加位置；资产行的原生定位与来源绑定始终保留。
         bool include_details = true;
+        /// @brief 仅取尚未持久化组装关系的根，供目录完成后补齐。
+        bool missing_roster = false;
+        /// @brief 组装浏览时隐藏已核验无组装内容的根，保留未解析项。
+        bool hide_empty_assemblies = false;
+        /// @brief 组装浏览按当前语言显示名或内部名优先排列，空值保持原顺序。
+        std::string assembly_name_language;
+        /// @brief 由组装提供方声明，只有这些类型允许在来源范围内按完整原生键聚合。
+        std::vector<std::string> character_types;
         /// @brief UTF-8 相对路径范围；prefix 包含末尾分隔符，directory 只匹配直接子文件。
         std::string path_prefix;
         std::optional<std::string> directory;
@@ -273,11 +290,13 @@ namespace qcodex::database {
         std::string reader_revision;
     };
     /** @brief 名称成功标记按来源和读取版本聚合的覆盖；空 name_reader 表示尚未成功完成。
-     * @note 不读取资产 locator、名称正文或私有载荷。
+     * @note 仅缺少浏览投影的根读取 locator 的公开身份，不读取名称正文或私有载荷。
      */
     struct DisplayNameCoverage {
         std::string relative_path, provider, family, format_version, source_reader, name_reader, type_id;
         std::uint64_t assets = 0;
+        /// @brief 同一次覆盖查询中缺少持久浏览关系的资产身份。
+        std::vector<std::string> missing_roots;
     };
     /** @brief 名称输出与其实际源修订、读取规则一起原子结算，避免重启后重复解析已就绪数据。 */
     struct NameReadiness {
@@ -288,6 +307,11 @@ namespace qcodex::database {
     struct NameInput {
         Id version = 0;
         std::string relative_path;
+    };
+    /** @brief 已核验的本地化查找条件，用于新候选入库时逐资产失效。 */
+    struct NameLookupInput {
+        std::string type, domain;
+        std::uint64_t key = 0;
     };
     /** @brief 名称更新及真实输入；发布时核验期望 locator，阻止旧结果覆盖新资产。 */
     struct NameUpdate {
@@ -301,6 +325,8 @@ namespace qcodex::database {
         std::vector<NameInput> inputs;
         /// @brief 同批次共有的真实输入；与 inputs 合并去重后持久化，不复制整批依赖到每个目标。
         std::shared_ptr<const std::vector<NameInput>> shared_inputs;
+        /// @brief 与本目标同目录的查找条件，包含未命中项。
+        std::vector<NameLookupInput> lookups;
     };
     /** @brief 数据库来源记录；generation 只随本来源内容、配置或人工选择发布递增。 */
     struct DictionarySource {

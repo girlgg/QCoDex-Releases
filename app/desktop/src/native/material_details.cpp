@@ -1,4 +1,6 @@
 #include "material_details.hpp"
+#include <format>
+#include "model_materials.hpp"
 #include "inspection.hpp"
 #include "widgets.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -121,8 +123,15 @@ namespace qcodex::desktop {
             if (source && *source && (*source)->appearance) {
                 receipt = source->get();
                 appearance = std::shared_ptr<const asset::AppearanceData>(*source, &*(*source)->appearance);
-                index = *bound_material;
-                model = this->snapshot->display_name;
+            } else if (const auto *projection =
+                           std::get_if<std::shared_ptr<const asset::SourceGeometryPreview>>(&this->snapshot->source);
+                projection && *projection && (*projection)->appearance) {
+                receipt = projection->get();
+                appearance = std::shared_ptr<const asset::AppearanceData>(*projection, &*(*projection)->appearance);
+            }
+            index = *bound_material;
+            model = this->snapshot->display_name;
+            if (receipt) {
                 material_path = receipt->path;
             }
         } else if (const auto *source =
@@ -137,28 +146,31 @@ namespace qcodex::desktop {
             return;
         }
         material = &appearance->materials[index];
+        display_name = material->name;
+        lookup = material_label_key(*receipt, material->logical_key, index);
         const auto &adaptation = material->adaptation;
         if (!adaptation || adaptation->selected >= adaptation->candidates.size()) {
             return;
         }
-        const auto &instance = adaptation->candidates[adaptation->selected].instance;
-        materials::ProgramKey key;
-        diagnostics::Failure failure;
-        if (!instance || !compiler.select(instance->algorithm, instance->program, instance->params, key, failure)) {
-            return;
-        }
-        program = std::move(key);
-        const auto descriptions = compiler.descriptions();
-        const auto description = std::ranges::find(descriptions, *program, &materials::ProgramDescription::key);
-        if (description == descriptions.end()) {
-            return;
-        }
-        for (const auto &declaration : description->parameters) {
-            if (declaration.editable) {
-                const auto authored = instance->params.find(declaration.name);
-                const auto &base = authored == instance->params.end() ? declaration.default_value : authored->second;
-                parameters.push_back({declaration, base, base});
+        const auto &resolution = adaptation->candidates[adaptation->selected];
+        technique = resolution.technique;
+        const auto &instance = resolution.instance;
+        if (!instance) {
+            if (resolution.diagnostic) {
+                inspection_failure = {resolution.diagnostic->code, resolution.diagnostic->message};
             }
+            return;
+        }
+        if (!application::inspect_material(compiler, *instance, inspection, inspection_failure)) {
+            return;
+        }
+        const auto &description = inspection.program->description;
+        program = description.key;
+        for (const auto &declaration : description.parameters) {
+            const auto authored = instance->params.find(declaration.name);
+            const bool supplied = authored != instance->params.end();
+            const auto &base = supplied ? authored->second : declaration.default_value;
+            parameters.push_back({declaration, base, base, false, supplied});
         }
     }
 
@@ -277,7 +289,7 @@ namespace qcodex::desktop {
             return;
         }
         const float edge = ImGui::GetTextLineHeight() * 2.25F;
-        ImGui::TableSetupColumn("##slot", ImGuiTableColumnFlags_WidthFixed, edge * 1.7F);
+        ImGui::TableSetupColumn("##slot", ImGuiTableColumnFlags_WidthFixed, edge * 3.15F);
         ImGui::TableSetupColumn("##texture", ImGuiTableColumnFlags_WidthStretch);
         for (std::size_t row = 0; row < material->texture_slots.size(); ++row) {
             const auto &slot = material->texture_slots[row];
@@ -289,7 +301,30 @@ namespace qcodex::desktop {
             ImGui::TableSetColumnIndex(0);
             const auto slot_name =
                 localization::render(localization::message("ui.MaterialDetails.slot", {slot.index}), language);
-            if (ImGui::Selectable(slot_name.c_str(),
+            std::string usage, inputs;
+            if (slot.image) {
+                const auto found = inspection.image_inputs.find(*slot.image);
+                if (found != inspection.image_inputs.end()) {
+                    for (const auto &name : found->second) {
+                        if (!inputs.empty()) {
+                            inputs += ", ";
+                            usage += " / ";
+                        }
+                        inputs += name;
+                        const auto layer =
+                            name.size() > 3 && name[0] == 'l' && name[1] >= '1' && name[1] <= '9' && name[2] == '_';
+                        const auto semantic = layer ? name.substr(3) : name;
+                        if (layer) {
+                            usage += name.substr(0, 2) + " ";
+                        }
+                        const auto id = "ui.MaterialDetails.input_" + semantic;
+                        const auto label = localization::translate(id, language);
+                        usage += label.empty() || label == id ? semantic : label;
+                    }
+                }
+            }
+            const auto origin = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##select",
                     selected_texture == row,
                     ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick,
                     {0, edge})) {
@@ -299,9 +334,40 @@ namespace qcodex::desktop {
                     inspector.show_asset(*ref, installation.get());
                 }
             }
-            if (ref && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("%s", translated("ui.MaterialDetails.open_texture", language).c_str());
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                ImGui::BeginTooltip();
+                ImGui::TextUnformatted(slot_name.c_str());
+                if (!inputs.empty()) {
+                    ImGui::TextUnformatted(inputs.c_str());
+                }
+                for (const auto resource : slot.resources) {
+                    ImGui::Text("%s %u", translated("ui.MaterialDetails.resource", language).c_str(), resource);
+                }
+                if (image) {
+                    const auto &data = image->description;
+                    ImGui::Text(
+                        "%u × %u   DXGI %u   Mip %u", data.width, data.height, data.dxgi_format, data.mip_count);
+                }
+                if (slot.diagnostic) {
+                    ImGui::TextUnformatted(localization::render(slot.diagnostic->message, language).c_str());
+                }
+                if (ref) {
+                    ImGui::TextUnformatted(translated("ui.MaterialDetails.open_texture", language).c_str());
+                }
+                ImGui::EndTooltip();
             }
+            if (program && !inputs.empty() && ImGui::BeginPopupContextItem("##input")) {
+                for (const auto &input : inspection.image_inputs.at(*slot.image)) {
+                    if (ImGui::MenuItem(input.c_str())) {
+                        inspector.show_program(*program, input);
+                    }
+                }
+                ImGui::EndPopup();
+            }
+            ImGui::SetCursorScreenPos(origin);
+            ImGui::TextWrapped(
+                "%s", (usage.empty() ? translated("ui.MaterialDetails.unknown_input", language) : usage).c_str());
+            ImGui::TextDisabled("%s", slot_name.c_str());
             if (ImGui::TableSetColumnIndex(1)) {
                 const auto position = ImGui::GetCursorScreenPos();
                 if (image && ImGui::IsRectVisible(position, {position.x + edge, position.y + edge})) {
@@ -330,48 +396,117 @@ namespace qcodex::desktop {
         ImGui::EndTable();
     }
 
-    bool MaterialDetails::draw_overrides(std::string_view language) {
+    bool MaterialDetails::draw_overrides(Inspection &inspector, std::string_view language, bool can_edit) {
         bool changed = false;
-        if (!ImGui::BeginTable("##overrides", 2, detail_table)) {
-            return changed;
+        const auto label = [&](const char *id) {
+            return translated(id, language);
+        };
+        filter.Draw(
+            label("ui.MaterialDetails.filter").c_str(), std::max(70.0f, ImGui::GetContentRegionAvail().x - 155.0f));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!can_edit || std::ranges::none_of(parameters, &ParameterRow::enabled));
+        if (ImGui::SmallButton(label("ui.MaterialDetails.reset_all").c_str())) {
+            restore({});
+            changed = true;
         }
-        ImGui::TableSetupColumn("##parameter", ImGuiTableColumnFlags_WidthStretch, 1.15F);
-        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 1.0F);
-        for (auto &row : parameters) {
-            const auto &parameter = row.declaration;
-            ImGui::PushID(parameter.name.c_str());
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            changed |= ImGui::Checkbox("##enabled", &row.enabled);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("%s", translated("ui.MaterialDetails.enable_override", language).c_str());
+        ImGui::EndDisabled();
+        const auto group = [](const auto &row) {
+            if (row.declaration.editable) {
+                return 0;
             }
-            if (!row.enabled) {
-                row.value = row.base;
+            const auto &key = row.declaration.name;
+            if (key.size() > 3 && key[0] == 'l' && key[1] >= '1' && key[1] <= '3' && key[2] == '_') {
+                return key[1] - '0' + 1;
             }
-            ImGui::SameLine();
-            const auto title = localization::render(parameter.label, language);
-            ImGui::TextWrapped("%s", title.empty() ? parameter.name.c_str() : title.c_str());
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-                ImGui::SetTooltip("%s · %s", parameter.name.c_str(), parameter.type.hlsl().c_str());
+            if (key.starts_with("use_") || key.starts_with("bind_")) {
+                return 5;
             }
-            ImGui::TableSetColumnIndex(1);
-            const auto button_width = ImGui::GetFrameHeight();
-            ImGui::BeginDisabled(!row.enabled);
-            ImGui::SetNextItemWidth(
-                std::max(1.0F, ImGui::GetContentRegionAvail().x - button_width - ImGui::GetStyle().ItemSpacing.x));
-            changed |= draw_parameter_value(parameter, row.value);
-            ImGui::SameLine();
-            if (ui::tool_button(
-                    "##reset", ui::Icon::restore, translated("ui.MaterialDetails.reset_override", language).c_str())) {
-                row.enabled = false;
-                row.value = row.base;
-                changed = true;
+            return 1;
+        };
+        constexpr std::array groups{"ui.MaterialDetails.overrides",
+            "ui.MaterialDetails.effective",
+            "ui.MaterialDetails.layer1",
+            "ui.MaterialDetails.layer2",
+            "ui.MaterialDetails.layer3",
+            "ui.MaterialDetails.switches"};
+        for (int n = 0; n < static_cast<int>(groups.size()); ++n) {
+            const auto visible = [&](const auto &row) {
+                return group(row) == n &&
+                    (filter.PassFilter(row.declaration.name.c_str()) ||
+                        filter.PassFilter(localization::render(row.declaration.label, language).c_str()));
+            };
+            if (std::ranges::none_of(parameters, visible)) {
+                continue;
             }
-            ImGui::EndDisabled();
+            ImGui::PushID(n);
+            if (filter.IsActive()) {
+                ImGui::SetNextItemOpen(true);
+            }
+            if (ImGui::CollapsingHeader(label(groups[n]).c_str(), n <= 1 ? ImGuiTreeNodeFlags_DefaultOpen : 0) &&
+                ImGui::BeginTable("##values", 2, detail_table)) {
+                ImGui::TableSetupColumn("##parameter", ImGuiTableColumnFlags_WidthStretch, 1.15F);
+                ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+                for (auto &row : parameters) {
+                    if (!visible(row)) {
+                        continue;
+                    }
+                    const auto &parameter = row.declaration;
+                    ImGui::PushID(parameter.name.c_str());
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    if (parameter.editable) {
+                        ImGui::BeginDisabled(!can_edit);
+                        changed |= ImGui::Checkbox("##enabled", &row.enabled);
+                        if (!row.enabled) {
+                            row.value = row.base;
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
+                    }
+                    const auto title = localization::render(parameter.label, language);
+                    ImGui::TextWrapped("%s", title.empty() ? parameter.name.c_str() : title.c_str());
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
+                        ImGui::SetTooltip("%s · %s · %s",
+                            parameter.name.c_str(),
+                            parameter.type.hlsl().c_str(),
+                            label(row.supplied ? "ui.MaterialDetails.supplied" : "ui.MaterialDetails.default").c_str());
+                    }
+                    if (program && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+                        inspector.show_program(*program, parameter.name);
+                    }
+                    ImGui::TableSetColumnIndex(1);
+                    if (!parameter.editable) {
+                        std::string text;
+                        std::visit([&](const auto &values) {
+                            for (const auto v : values) {
+                                if (!text.empty()) {
+                                    text += ", ";
+                                }
+                                text += std::format("{}", v);
+                            }
+                        }, row.value);
+                        ImGui::TextWrapped("%s", text.c_str());
+                    } else {
+                        ImGui::BeginDisabled(!can_edit || !row.enabled);
+                        ImGui::SetNextItemWidth(std::max(1.0F,
+                            ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() -
+                                ImGui::GetStyle().ItemSpacing.x));
+                        changed |= draw_parameter_value(parameter, row.value);
+                        ImGui::SameLine();
+                        if (ui::tool_button(
+                                "##reset", ui::Icon::restore, label("ui.MaterialDetails.reset_override").c_str())) {
+                            row.enabled = false;
+                            row.value = row.base;
+                            changed = true;
+                        }
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
             ImGui::PopID();
         }
-        ImGui::EndTable();
         return changed;
     }
 
@@ -386,8 +521,8 @@ namespace qcodex::desktop {
         }
         ImGui::SeparatorText(translated("ui.MaterialDetails.information", language).c_str());
         const auto key = image_key(material->logical_key);
-        if (material->name) {
-            ImGui::TextWrapped("%s", material->name->c_str());
+        if (display_name) {
+            ImGui::TextWrapped("%s", display_name->c_str());
         } else if (!model_slot && !snapshot->display_name.empty() && snapshot->display_name != key &&
             snapshot->display_name != material->logical_key) {
             ImGui::TextWrapped("%s", snapshot->display_name.c_str());
@@ -407,22 +542,69 @@ namespace qcodex::desktop {
             }
             ImGui::EndTable();
         }
-        if (program && ImGui::Button(translated("ui.MaterialDetails.open_program", language).c_str())) {
-            inspector.show_program(*program);
+        if (!inspection_failure.code.empty()) {
+            ui::detail(localization::render(inspection_failure.message, language).c_str());
         }
-
-        ImGui::SeparatorText(translated("ui.MaterialDetails.parameters", language).c_str());
-        if (!material->texture_slots.empty() &&
-            ImGui::CollapsingHeader(
-                translated("ui.MaterialDetails.textures", language).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-            draw_textures(inspector, language);
-        }
-        if (!parameters.empty() &&
-            ImGui::CollapsingHeader(
-                translated("ui.MaterialDetails.overrides", language).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-            ImGui::BeginDisabled(!can_edit);
-            const bool changed = draw_overrides(language);
-            ImGui::EndDisabled();
+        bool changed = false;
+        if (ImGui::BeginTabBar("##material-details")) {
+            if (ImGui::BeginTabItem(translated("ui.MaterialDetails.parameters", language).c_str())) {
+                if (parameters.empty()) {
+                    ui::detail(translated("ui.MaterialDetails.no_parameters", language).c_str());
+                } else {
+                    changed = draw_overrides(inspector, language, can_edit);
+                }
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(translated("ui.MaterialDetails.textures", language).c_str())) {
+                draw_textures(inspector, language);
+                ImGui::EndTabItem();
+            }
+            if (program && ImGui::BeginTabItem(translated("ui.MaterialDetails.implementation", language).c_str())) {
+                ImGui::TextWrapped("%s / %s", program->algorithm.c_str(), program->program.c_str());
+                ImGui::TextWrapped("%s", program->variant.c_str());
+                if (technique) {
+                    ImGui::Text("Technique %u", *technique);
+                }
+                if (ImGui::Button(translated("ui.MaterialDetails.open_program", language).c_str())) {
+                    inspector.show_program(*program);
+                }
+                for (const auto &phase : inspection.program->phases) {
+                    ImGui::PushID(&phase);
+                    ImGui::SeparatorText(phase.name.c_str());
+                    for (const auto &entry : phase.entries) {
+                        if (ImGui::Selectable(entry.name.c_str())) {
+                            inspector.show_program(*program, entry.name, phase.name);
+                        }
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(translated("ui.MaterialDetails.native", language).c_str())) {
+                for (const auto &item : material->constants) {
+                    std::string bytes;
+                    for (auto byte : item.bytes) {
+                        bytes += std::format("{:02X} ", byte);
+                    }
+                    ImGui::TextDisabled("%s %u · %s %u",
+                        translated("ui.MaterialDetails.resource", language).c_str(),
+                        item.resource,
+                        translated("ui.MaterialDetails.value_slot", language).c_str(),
+                        item.slot);
+                    ImGui::TextWrapped("%s", bytes.c_str());
+                }
+                if (!material->inspection_json.empty()) {
+                    if (ImGui::CollapsingHeader("JSON")) {
+                        ImGui::PushTextWrapPos();
+                        ImGui::TextUnformatted(material->inspection_json.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                } else if (material->constants.empty()) {
+                    ui::detail(translated("ui.MaterialDetails.no_native", language).c_str());
+                }
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
             if (applying) {
                 ui::detail(translated("ui.MaterialDetails.applying", language).c_str());
             }
@@ -432,7 +614,7 @@ namespace qcodex::desktop {
             if (changed) {
                 material::Values values;
                 for (const auto &row : parameters) {
-                    if (row.enabled) {
+                    if (row.declaration.editable && row.enabled) {
                         values.emplace(row.declaration.name, row.value);
                     }
                 }

@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.skin_wind_depth",
+    "version": 1,
+    "name": "BF skinned camera and shadow depth with wind",
+    "description": "Frostbite eight-weight software skinning",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "skin_wind.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "skinWindDepth",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.ground_stem_depth",
+    "version": 1,
+    "name": "BF ground stem depth",
+    "description": "Frostbite independent position and part streams",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "ground_stem.hlsl",
+    "mesh_source_buffer": true,
+    "textures_require_primary_uv": false,
+    "vertex_entry": "groundStemDepth",
+    "param": [
+      {
+        "name": "coverage_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "ground_page",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "two_sided": true,
+    "deforms_vertices": true,
+    "texture": [
+      {
+        "name": "height_indirection",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "height_atlas",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "height_indirection"
+      }
+    ]
+  }
+}

@@ -293,7 +293,8 @@ namespace qcodex::asset_readers::ff25::native {
         std::uint32_t count = 0;
         diagnostics::Failure lookup;
         if (!map_rows(graph, key, rows, count, lookup)) {
-            if (!asset::isolatable_content_error(lookup.code)) {
+            // Scriptable 是附加摆件。缺失其目录定义时保留诊断，已核验的世界与放置仍可独立读取。
+            if (!asset::isolatable_content_error(lookup.code) && lookup.code != "dependency_index_incomplete") {
                 failure = std::move(lookup);
                 return false;
             }

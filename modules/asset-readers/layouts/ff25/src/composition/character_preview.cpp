@@ -4,8 +4,7 @@
 #include <qcodex/animation/animation.hpp>
 #include <qcodex/crypto/sha256.hpp>
 #include <map>
-#include <set>
-#include <numeric>
+#include <limits>
 
 namespace qcodex::asset_readers::ff25::characters {
     namespace {
@@ -31,7 +30,7 @@ namespace qcodex::asset_readers::ff25::characters {
                 return false;
             }
             crypto::Sha256 digest = std::move(read_1);
-            for (const auto &value : {std::string("character-bind-preview-v1"),
+            for (const auto &value : {std::string("character-bind-preview-v2"),
                      body.asset_ref().asset_id,
                      head.asset_ref().asset_id,
                      body.receipt()->input_sha256,
@@ -61,166 +60,107 @@ namespace qcodex::asset_readers::ff25::characters {
             operation_output = "character:" + std::move(read_2);
             return true;
         }
-        bool compatible(asset::BoneTransform a, asset::BoneTransform b) {
-            float distance = 0;
-            for (std::size_t i = 0; i < 3; ++i) {
-                distance += (a.translation[i] - b.translation[i]) * (a.translation[i] - b.translation[i]);
-            }
-            float rotation = INFINITY;
-            for (const float sign : {1.f, -1.f}) {
-                float error = 0;
-                for (std::size_t i = 0; i < 4; ++i) {
-                    error += (a.rotation[i] - sign * b.rotation[i]) * (a.rotation[i] - sign * b.rotation[i]);
-                }
-                rotation = std::min(rotation, error);
-            }
-            return distance < .001f * .001f && rotation < .001f * .001f;
-        }
         /**
-         * @brief 将来源声明的第三模型接入已核验头身骨架，保留每个模型的原始蒙皮索引域。
-         * @note 原生第三键和空挂接标识经 SP 4453680 / 7769E70 核验。这里依据完整骨骼标识
-         *       与参考帧求放置；不执行原生 DObj 合并，不把不一致部件放到原点。
+         * @brief 按模型顺序建立零挂点骨骼映射。普通骨和额外骨分域，同一模型内部不相互折叠。
+         * @note MP 39703 AE8B9BE、AE8BAF4、AE8DE40 生成重复骨对，AE919EB、AE92B2D 复制姿态。
+         * 这里用同一姿态索引表达复制关系。每个模型的源参考姿态留给蒙皮调色板。
          */
-        bool attach_auxiliary(composition::ModelDocument &document,
-            composition::ModelPart &auxiliary,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            const auto &body = document.parts.front();
-            if (!document.skeleton || !body.skeleton() || !auxiliary.skeleton() ||
-                !auxiliary.skeleton()->bind_pose_verified) {
-                failure = invalid("Character auxiliary model requires a verified binding skeleton");
-                return false;
-            }
-            const auto &body_skeleton = *body.skeleton();
-            const auto &auxiliary_skeleton = *auxiliary.skeleton();
-            const auto &current_skeleton = *document.skeleton;
-            std::map<std::string, std::uint32_t> body_identifiers;
-            std::set<std::string> auxiliary_identifiers;
-            for (std::size_t index = 0; index < body_skeleton.bones.size(); ++index) {
-                if (!body_identifiers
-                        .emplace(identifier(body_skeleton.bones[index].identifier), static_cast<std::uint32_t>(index))
-                        .second) {
-                    failure = invalid("Character body has ambiguous attachment bone identities");
+        bool bind_parts(
+            composition::ModelDocument &document, bool available, diagnostics::Failure &failure, std::stop_token stop) {
+            using Owner = std::pair<std::size_t, std::size_t>;
+            std::map<std::pair<bool, std::string>, Owner> registered;
+            std::vector<std::vector<Owner>> owners(document.parts.size());
+            std::array<std::vector<Owner>, 3> groups;
+            for (std::size_t p = 0; p < document.parts.size(); ++p) {
+                auto &part = document.parts[p];
+                const auto &source = part.skeleton();
+                if (!source || !source->bind_pose_verified) {
+                    const auto issue = invalid(localization::message(
+                        "message.character-preview.character_parts_require_a_verified_binding_skeleton"));
+                    if (!available || !p) {
+                        failure = issue;
+                        return false;
+                    }
+                    part.placement_error = asset::DataDiagnostic{issue.code, issue.message};
+                    continue;
+                }
+                if (!source->validate(failure)) {
                     return false;
                 }
-            }
-            for (const auto &bone : auxiliary_skeleton.bones) {
-                if (!auxiliary_identifiers.insert(identifier(bone.identifier)).second) {
-                    failure = invalid("Character auxiliary model has ambiguous bone identities");
-                    return false;
+                part.bone_map.resize(source->bones.size());
+                const auto key = [&](std::size_t i) {
+                    return std::pair{i < source->ordinary_bone_count, identifier(source->bones[i].identifier)};
+                };
+                for (std::size_t i = 0; i < source->bones.size(); ++i) {
+                    const auto found = registered.find(key(i));
+                    if (found != registered.end()) {
+                        owners[p].push_back(found->second);
+                        continue;
+                    }
+                    owners[p].emplace_back(p, i);
+                    const auto group = i < source->root_count ? 0 : i < source->ordinary_bone_count ? 1 : 2;
+                    groups[group].emplace_back(p, i);
+                }
+                for (std::size_t i = 0; i < owners[p].size(); ++i) {
+                    registered.try_emplace(key(i), owners[p][i]);
                 }
             }
-            const auto anchor = body_identifiers.find(identifier(auxiliary_skeleton.bones.front().identifier));
-            if (anchor == body_identifiers.end()) {
-                failure = invalid("Character auxiliary root has no matching body attachment bone");
-                return false;
-            }
-            const auto transform = animation::compose(body_skeleton.bones[anchor->second].reference_world,
-                animation::inverse(auxiliary_skeleton.bones.front().reference_world));
-            for (std::size_t index = 0; index < auxiliary_skeleton.bones.size(); ++index) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const auto &bone = auxiliary_skeleton.bones[index];
-                const auto matched = body_identifiers.find(identifier(bone.identifier));
-                if ((index < auxiliary_skeleton.root_count && matched == body_identifiers.end()) ||
-                    (matched != body_identifiers.end() &&
-                        !compatible(animation::compose(transform, bone.reference_world),
-                            body_skeleton.bones[matched->second].reference_world))) {
-                    failure = invalid("Character auxiliary shared reference frames do not confirm one attachment");
-                    return false;
-                }
-            }
+
             asset::SkeletonData skeleton;
             skeleton.bind_pose_verified = true;
-            skeleton.root_count = current_skeleton.root_count;
-            skeleton.ordinary_bone_count =
-                current_skeleton.ordinary_bone_count + auxiliary_skeleton.ordinary_bone_count;
-            std::vector<std::uint32_t> current_map(current_skeleton.bones.size());
-            std::vector<std::uint32_t> auxiliary_map(auxiliary_skeleton.bones.size());
-            for (const bool ordinary : {true, false}) {
-                for (const bool additional : {false, true}) {
-                    const auto &input = additional ? auxiliary_skeleton : current_skeleton;
-                    auto &indices = additional ? auxiliary_map : current_map;
-                    for (std::size_t index = 0; index < input.bones.size(); ++index) {
-                        if ((index < input.ordinary_bone_count) != ordinary) {
-                            continue;
-                        }
-                        if (stop.stop_requested()) {
-                            failure = diagnostics::cancellation_failure();
-                            return false;
-                        }
-                        if (skeleton.bones.size() > UINT16_MAX) {
-                            failure = invalid("Character auxiliary assembly exceeds the original joint range");
-                            return false;
-                        }
-                        indices[index] = static_cast<std::uint32_t>(skeleton.bones.size());
-                        skeleton.bones.push_back(input.bones[index]);
+            for (std::size_t group = 0; group < groups.size(); ++group) {
+                for (const auto &[p, i] : groups[group]) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
                     }
+                    if (skeleton.bones.size() > UINT16_MAX) {
+                        failure = invalid(localization::message(
+                            "message.character-preview.composed_skeleton_exceeds_the_original_joint_range"));
+                        return false;
+                    }
+                    auto &part = document.parts[p];
+                    auto bone = part.skeleton()->bones[i];
+                    if (bone.parent) {
+                        const auto [model, joint] = owners[p][*bone.parent];
+                        bone.parent = document.parts[model].bone_map[joint];
+                        bone.reference_world =
+                            animation::compose(skeleton.bones.at(*bone.parent).reference_world, bone.local);
+                    }
+                    part.bone_map[i] = static_cast<std::uint32_t>(skeleton.bones.size());
+                    skeleton.bones.push_back(std::move(bone));
+                    skeleton.root_count += group == 0;
+                    skeleton.ordinary_bone_count += group != 2;
                 }
             }
-            for (std::size_t index = 0; index < current_skeleton.bones.size(); ++index) {
-                auto &bone = skeleton.bones[current_map[index]];
-                if (bone.parent) {
-                    bone.parent = current_map[*bone.parent];
+            constexpr std::array labels{"body", "head", "auxiliary"};
+            for (std::size_t p = 0; p < document.parts.size(); ++p) {
+                auto &part = document.parts[p];
+                if (part.placement_error) {
+                    continue;
                 }
-            }
-            std::vector<std::uint32_t> auxiliary_scope;
-            for (std::size_t index = 0; index < auxiliary_skeleton.bones.size(); ++index) {
-                auto &bone = skeleton.bones[auxiliary_map[index]];
-                bone.reference_world = animation::compose(transform, bone.reference_world);
-                if (bone.parent) {
-                    bone.parent = auxiliary_map[*bone.parent];
-                    auxiliary_scope.push_back(auxiliary_map[index]);
-                } else {
-                    const auto matched = body_identifiers.at(identifier(bone.identifier));
-                    bone.parent = current_map[body.bone_map[matched]];
-                    bone.local = animation::compose(
-                        animation::inverse(body_skeleton.bones[matched].reference_world), bone.reference_world);
+                const auto &source = *part.skeleton();
+                for (std::size_t i = 0; i < owners[p].size(); ++i) {
+                    const auto [model, joint] = owners[p][i];
+                    part.bone_map[i] = document.parts[model].bone_map[joint];
                 }
+                if (source.root_count == 1 && owners[p].front().first != p) {
+                    const auto &anchor = skeleton.bones[part.bone_map.front()];
+                    part.mount = composition::PartMount{owners[p].front().first, anchor.identifier};
+                    part.reference = animation::compose(
+                        anchor.reference_world, animation::inverse(source.bones.front().reference_world));
+                }
+                for (auto frame : source.attachment_frames) {
+                    frame.bone = part.bone_map[frame.bone];
+                    skeleton.attachment_frames.push_back(std::move(frame));
+                }
+                document.scopes.push_back({labels[p], part.name(), part.bone_map});
             }
-            if (!skeleton.validate(failure) || !document.verify(failure) ||
-                !auxiliary.receipt()->lease->verify(failure)) {
+            if (!skeleton.validate(failure)) {
                 return false;
             }
-            for (auto &part : document.parts) {
-                for (auto &index : part.bone_map) {
-                    index = current_map[index];
-                }
-            }
-            for (auto &scope : document.scopes) {
-                for (auto &index : scope.bones) {
-                    index = current_map[index];
-                }
-            }
-            document.scopes.push_back({"auxiliary", auxiliary.name(), std::move(auxiliary_scope)});
             document.skeleton = std::move(skeleton);
-            auxiliary.reference = transform;
-            auxiliary.bone_map = std::move(auxiliary_map);
-            auxiliary.mount = composition::PartMount{0, body_skeleton.bones[anchor->second].identifier};
-            document.parts.push_back(std::move(auxiliary));
             return true;
-        }
-        /** @brief 严格读取拒绝未放置的附加模型；可用几何投影保留其来源及放置诊断。 */
-        bool finish_auxiliary(composition::ModelDocument &document,
-            std::optional<composition::ModelPart> &auxiliary,
-            bool available,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            if (!auxiliary) {
-                return true;
-            }
-            diagnostics::Failure placement_failure;
-            if (!attach_auxiliary(document, *auxiliary, placement_failure, stop)) {
-                if (!available || placement_failure.code != "character_alignment_failed") {
-                    failure = std::move(placement_failure);
-                    return false;
-                }
-                auxiliary->placement_error = asset::DataDiagnostic{placement_failure.code, placement_failure.message};
-                document.parts.push_back(std::move(*auxiliary));
-            }
-            return document.verify(failure);
         }
     } // namespace
     static bool assemble_parts(const composition::CharacterSelection &selection,
@@ -313,205 +253,19 @@ namespace qcodex::asset_readers::ff25::characters {
                 }
             }
         }
-        composition::ModelDocument assembled_value;
-        diagnostics::Failure assembled_failure;
-        const bool assembled = [&]() -> bool {
-            if (!body.skeleton() || !head.skeleton() || !body.skeleton()->bind_pose_verified ||
-                !head.skeleton()->bind_pose_verified) {
-                assembled_failure = invalid(qcodex::localization::message(
-                    "message.character-preview.character_parts_require_a_verified_binding_skeleton"));
-                return false;
-            }
-            const auto &bs = *body.skeleton();
-            const auto &hs = *head.skeleton();
-            std::map<std::string, std::uint32_t> body_ids;
-            std::set<std::string> head_ids;
-            for (std::size_t i = 0; i < bs.bones.size(); ++i) {
-                if (!body_ids.emplace(identifier(bs.bones[i].identifier), static_cast<std::uint32_t>(i)).second) {
-                    assembled_failure = invalid(qcodex::localization::message(
-                        "message.character-preview.body_skeleton_has_ambiguous_bone_identities"));
-                    return false;
-                }
-            }
-            for (const auto &bone : hs.bones) {
-                if (!head_ids.insert(identifier(bone.identifier)).second) {
-                    assembled_failure = invalid(qcodex::localization::message(
-                        "message.character-preview.head_skeleton_has_ambiguous_bone_identities"));
-                    return false;
-                }
-            }
-            const auto anchor = body_ids.find(identifier(hs.bones[0].identifier));
-            if (anchor == body_ids.end()) {
-                assembled_failure = invalid(qcodex::localization::message(
-                    "message.character-preview.head_root_has_no_matching_body_attachment_bone"));
-                return false;
-            }
-            const auto transform = animation::compose(
-                bs.bones[anchor->second].reference_world, animation::inverse(hs.bones[0].reference_world));
-            std::size_t agreement = 0;
-            std::size_t shared_identities = 0;
-            for (std::size_t i = 0; i < hs.bones.size(); ++i) {
-                if ((stop).stop_requested()) {
-                    assembled_failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-
-                const auto match = body_ids.find(identifier(hs.bones[i].identifier));
-                shared_identities += match != body_ids.end();
-                const bool agrees = match != body_ids.end() &&
-                    compatible(animation::compose(transform, hs.bones[i].reference_world),
-                        bs.bones[match->second].reference_world);
-                if (i < hs.root_count && !agrees) {
-                    assembled_failure = invalid(qcodex::localization::message(
-                        "message.character-preview.head_root_reference_frames_do_not_jointly_confirm_the_same_attachment"));
-                    return false;
-                }
-                agreement += agrees;
-            }
-            // 唯一共享的普通根帧提供完整挂接变换，头部独有的附属骨骼随根一起放置。
-            const bool root_only_binding = hs.root_count == 1 && hs.ordinary_bone_count == 1 &&
-                shared_identities == 1 && anchor->second < bs.ordinary_bone_count;
-            if (agreement < (root_only_binding ? 1u : 3u)) {
-                assembled_failure = invalid(qcodex::localization::message(
-                    "message.character-preview.character_attachment_lacks_at_least_three_consistent_reference_frames"));
-                return false;
-            }
-            asset::SkeletonData skeleton;
-            skeleton.bind_pose_verified = true;
-            skeleton.root_count = bs.root_count;
-            std::vector<std::uint32_t> body_map(bs.bones.size()), head_map(hs.bones.size());
-            std::vector<std::pair<bool, std::size_t>> order;
-            for (const bool ordinary : {true, false}) {
-                for (const bool is_head : {false, true}) {
-                    const auto &source = is_head ? hs : bs;
-                    auto &map = is_head ? head_map : body_map;
-                    for (std::size_t i = 0; i < source.bones.size(); ++i) {
-                        if ((i < source.ordinary_bone_count) != ordinary) {
-                            continue;
-                        }
-                        if (stop.stop_requested()) {
-                            assembled_failure = diagnostics::cancellation_failure();
-                            return false;
-                        }
-                        const auto &bone = source.bones[i];
-                        if (is_head) {
-                            const auto match = body_ids.find(identifier(bone.identifier));
-                            if (match != body_ids.end() && (match->second < bs.ordinary_bone_count) == ordinary) {
-                                const auto &body_bone = bs.bones[match->second];
-                                const bool same_parent = !bone.parent ||
-                                    (body_bone.parent && head_map[*bone.parent] == body_map[*body_bone.parent]);
-                                const bool same_scale = !bone.parent ||
-                                    (!bone.translation_basis && !body_bone.translation_basis) ||
-                                    (bone.translation_basis && body_bone.translation_basis &&
-                                        bone.translation_basis->scale == body_bone.translation_basis->scale);
-                                if (same_parent && same_scale &&
-                                    compatible(animation::compose(transform, bone.reference_world),
-                                        body_bone.reference_world)) {
-                                    map[i] = body_map[match->second];
-                                    continue;
-                                }
-                            }
-                        }
-                        if (skeleton.bones.size() > UINT16_MAX) {
-                            assembled_failure = invalid(qcodex::localization::message(
-                                "message.character-preview.composed_skeleton_exceeds_the_original_joint_range"));
-                            return false;
-                        }
-                        map[i] = static_cast<std::uint32_t>(skeleton.bones.size());
-                        skeleton.bones.push_back(bone);
-                        skeleton.ordinary_bone_count += ordinary;
-                        order.emplace_back(is_head, i);
-                    }
-                }
-            }
-            for (std::size_t i = 0; i < order.size(); ++i) {
-                const auto [is_head, n] = order[i];
-                auto &bone = skeleton.bones[i];
-                if (is_head) {
-                    bone.reference_world = animation::compose(transform, bone.reference_world);
-                    if (hs.bones[n].parent) {
-                        bone.parent = head_map[*hs.bones[n].parent];
-                    } else {
-                        const auto matched = body_ids.at(identifier(bone.identifier));
-                        bone.parent = body_map[matched];
-                        bone.local = animation::compose(
-                            animation::inverse(bs.bones[matched].reference_world), bone.reference_world);
-                    }
-                } else if (bone.parent) {
-                    bone.parent = body_map[*bone.parent];
-                }
-            }
-            if (!skeleton.validate(assembled_failure)) {
-                return false;
-            }
-
-            composition::ModelDocument out;
-            out.identity = body_source->identity;
-            out.selection = selection;
-            out.name = selection.display_name;
-            out.skeleton = std::move(skeleton);
-            out.scopes.push_back({"body", body.name(), body_map});
-            std::vector<std::uint32_t> head_scope;
-            for (std::size_t i = 0; i < hs.bones.size(); ++i) {
-                if (hs.bones[i].parent) {
-                    head_scope.push_back(head_map[i]);
-                }
-            }
-            out.scopes.push_back({"head", head.name(), std::move(head_scope)});
-            std::string read_1;
-            if (!logical_key(body, head, auxiliary ? &*auxiliary : nullptr, read_1, assembled_failure, stop)) {
-                return false;
-            }
-            out.logical_key = std::move(read_1);
-            body.bone_map = std::move(body_map);
-            head.reference = transform;
-            head.bone_map = std::move(head_map);
-            head.mount = composition::PartMount{0, bs.bones[anchor->second].identifier};
-            out.parts.push_back(std::move(body));
-            out.parts.push_back(std::move(head));
-            if (!out.verify(assembled_failure)) {
-                return false;
-            }
-
-            assembled_value = std::move(out);
-            return true;
-        }();
-        if (assembled) {
-            if (!finish_auxiliary(assembled_value, auxiliary, available, operation_failure, stop)) {
-                return false;
-            }
-            operation_output = std::move(assembled_value);
-            return true;
-        }
-        const auto &error = assembled_failure;
-        if (!available || error.code != "character_alignment_failed" || !body.skeleton() ||
-            !body.skeleton()->bind_pose_verified || body.meshes().empty()) {
-            operation_failure = diagnostics::Failure(error);
-            return false;
-        }
-        // The body's own reference frame is verified. Keep an unplaceable head
-        // as an explicit missing attachment, without drawing it at the origin.
         composition::ModelDocument out;
         out.identity = body_source->identity;
         out.selection = selection;
         out.name = selection.display_name;
-        out.skeleton = body.skeleton();
-        body.bone_map.resize(out.skeleton->bones.size());
-        std::iota(body.bone_map.begin(), body.bone_map.end(), 0u);
-        out.scopes.push_back({"body", body.name(), body.bone_map});
-        head.placement_error = asset::DataDiagnostic{error.code, error.message};
-        std::string read_1;
-        if (!logical_key(body, head, auxiliary ? &*auxiliary : nullptr, read_1, operation_failure, stop)) {
+        if (!logical_key(body, head, auxiliary ? &*auxiliary : nullptr, out.logical_key, operation_failure, stop)) {
             return false;
         }
-        out.logical_key = std::move(read_1);
         out.parts.push_back(std::move(body));
         out.parts.push_back(std::move(head));
-        if (!out.verify(operation_failure)) {
-            return false;
+        if (auxiliary) {
+            out.parts.push_back(std::move(*auxiliary));
         }
-
-        if (!finish_auxiliary(out, auxiliary, available, operation_failure, stop)) {
+        if (!bind_parts(out, available, operation_failure, stop) || !out.verify(operation_failure)) {
             return false;
         }
         operation_output = std::move(out);

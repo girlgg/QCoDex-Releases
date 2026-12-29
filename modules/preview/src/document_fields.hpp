@@ -86,7 +86,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.identifier, v.name, v.parent, v.local, v.reference_world)) {
             return false;
         }
-        return a(operation_failure, v.translation_basis);
+        return a(operation_failure, v.translation_basis) &&
+            (a.legacy_mesh_fields || a(operation_failure, v.source_properties));
     }
     QCP_FIELDS(asset::BoneAttachmentFrame, v.identifier, v.bone, v.local)
     template<class A, class T>
@@ -95,7 +96,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.bones, v.ordinary_bone_count, v.root_count, v.bind_pose_verified, v.payload)) {
             return false;
         }
-        return a(operation_failure, v.attachment_frames);
+        return a(operation_failure, v.attachment_frames) &&
+            (a.legacy_mesh_fields || a(operation_failure, v.source_properties));
     }
     QCP_FIELDS(asset::DeformationRestriction, v.reason, v.message)
     QCP_FIELDS(asset::WeightBlend, v.blend, v.frames)
@@ -143,19 +145,23 @@ namespace qcodex::preview::document_detail {
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::MeshData>
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
-        if (!a(failure,
-                v.surface_index,
-                v.material_slot,
-                v.positions,
-                v.normals,
-                v.tangents,
-                v.uvs,
-                v.triangles,
-                v.skin,
-                v.payload)) {
+        if (!a(failure, v.surface_index, v.material_slot, v.positions, v.normals, v.tangents)) {
             return false;
         }
-        return a(failure, v.subdivision);
+        if constexpr (A::reading) {
+            if (a.legacy_mesh_fields) {
+                std::optional<std::vector<asset::Vec2>> primary;
+                if (!a(failure, primary, v.triangles, v.skin, v.payload, v.subdivision)) {
+                    return false;
+                }
+                if (primary) {
+                    v.uv_layers.push_back(std::move(*primary));
+                }
+                return true;
+            }
+        }
+        return a(
+            failure, v.uv_layers, v.color_layers, v.triangles, v.skin, v.payload, v.subdivision, v.source_properties);
     }
     QCP_FIELDS(asset::ModelLod, v.index, v.surface_start, v.surface_count, v.unavailable_reason)
     template<class A, class T>
@@ -176,10 +182,30 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.source_units_per_meter)) {
             return false;
         }
-        return a(operation_failure, v.source_up_axis);
+        return a(operation_failure, v.source_up_axis) &&
+            (a.legacy_mesh_fields || a(operation_failure, v.source_properties));
     }
     QCP_FIELDS(asset::SceneSkyInterval, v.next_ref, v.motion_ref, v.next_color, v.motion, v.displacement)
-    QCP_FIELDS(asset::ScenePanoramaSky, v.profile, v.images, v.textures, v.panorama_uv, v.rotation_blend)
+    QCP_FIELDS(asset::SceneDistantLighting,
+        v.operation,
+        v.opacity,
+        v.upper,
+        v.lower,
+        v.direction,
+        v.color,
+        v.inverse_falloff,
+        v.lower_hemisphere)
+    QCP_FIELDS(asset::ScenePanoramaSky,
+        v.profile,
+        v.images,
+        v.textures,
+        v.panorama_uv,
+        v.gradient_uv,
+        v.solar_scattering,
+        v.distant_lighting,
+        v.direction_luminance,
+        v.preview_radiance_scale,
+        v.rotation_blend)
     QCP_FIELDS(asset::SceneSkyMaskBlend, v.color_ref, v.mask_ref, v.color, v.mask, v.position_width)
     QCP_FIELDS(asset::SceneSkyDistortion, v.vectors_ref, v.blend_ref, v.vectors, v.blend, v.sampling)
     QCP_FIELDS(asset::SceneSkyRegion, v.row, v.atlas, v.groups)
@@ -211,8 +237,22 @@ namespace qcodex::preview::document_detail {
     QCP_FIELDS(asset::ScenePartition, v.label, v.payload)
     QCP_FIELDS(asset::SceneInstance, v.mesh_index, v.partition, v.transform)
     QCP_FIELDS(asset::SceneModelLod, v.max_distance, v.meshes)
-    QCP_FIELDS(asset::SceneModel, v.reference_vertical_fov_radians, v.lods)
-    QCP_FIELDS(asset::SceneModelInstance, v.model_index, v.partition, v.transform, v.payload)
+    QCP_FIELDS(asset::SceneModel, v.reference_vertical_fov_radians, v.lods, v.dynamic_instances)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneModelInstance>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        if (!a(failure, v.model_index, v.partition, v.transform, v.payload)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (!a.has_instance_mark_flags) {
+                // 旧文档没有逐放置许可，不能推断模型允许接收。
+                v.blocks_marks = true;
+                return true;
+            }
+        }
+        return a(failure, v.blocks_marks);
+    }
     QCP_FIELDS(asset::SceneWaterImage, v.source, v.image)
     QCP_FIELDS(asset::SceneWaterHeight, v.image, v.layer, v.scale)
     QCP_FIELDS(asset::SceneWaterTileDepth, v.image, v.layer, v.scale_bias, v.code_image, v.diagnostic)
@@ -260,8 +300,12 @@ namespace qcodex::preview::document_detail {
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterLocalFoam>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if (!a(operation_failure, v.animation_enabled, v.depth_coverage_scale_bias, v.texture_coverage_scale_bias,
-                v.coverage_remap_width, v.motion)) {
+        if (!a(operation_failure,
+                v.animation_enabled,
+                v.depth_coverage_scale_bias,
+                v.texture_coverage_scale_bias,
+                v.coverage_remap_width,
+                v.motion)) {
             return false;
         }
         if (!a(operation_failure, v.detail_coverage_enabled)) {
@@ -537,15 +581,27 @@ namespace qcodex::preview::document_detail {
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherRegionRain>
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
-        if (!a(failure, v.volume, v.cache_index, v.accumulation_index, v.rain_source, v.accumulation_source,
-                v.rain_knots, v.accumulation)) {
+        if (!a(failure,
+                v.volume,
+                v.cache_index,
+                v.accumulation_index,
+                v.rain_source,
+                v.accumulation_source,
+                v.rain_knots,
+                v.accumulation)) {
             return false;
         }
         return a(failure, v.nearest_page);
     }
     QCP_FIELDS(asset::SceneWeatherTiming, v.duration_minutes, v.duration_milliseconds, v.end_policy)
     QCP_FIELDS(asset::SceneWeatherLayerImages,
-        v.slot, v.source, v.override_images, v.colour_reflectance, v.normal_surface, v.coverage, v.emission)
+        v.slot,
+        v.source,
+        v.override_images,
+        v.colour_reflectance,
+        v.normal_surface,
+        v.coverage,
+        v.emission)
     QCP_FIELDS(asset::SceneWeatherLocalMaskRamps, v.slope_only, v.smoothness_weighted)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherSpatialSurface>
@@ -559,18 +615,29 @@ namespace qcodex::preview::document_detail {
         return a(operation_failure, v.occlusion_bias);
     }
     QCP_FIELDS(asset::SceneWeatherSpatialSampling,
-        v.reflectance, v.smoothness, v.normal_scale, v.emission_scale, v.emission_rgb, v.coverage_target)
+        v.reflectance,
+        v.smoothness,
+        v.normal_scale,
+        v.emission_scale,
+        v.emission_rgb,
+        v.coverage_target)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherSpatialLayer>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if (!a(operation_failure, v.frame_slot, v.author_enabled, v.images, v.world_uv_scale,
-                v.coverage_transition_width, v.coverage_ramp, v.surface_weights)) {
+        if (!a(operation_failure,
+                v.frame_slot,
+                v.author_enabled,
+                v.images,
+                v.world_uv_scale,
+                v.coverage_transition_width,
+                v.coverage_ramp,
+                v.surface_weights)) {
             return false;
         }
         return a(operation_failure, v.sampling);
     }
-    QCP_FIELDS(asset::SceneWeatherSpatialDefaults,
-        v.lower_layer_amount, v.classified_layer_amount, v.height_mask_amount)
+    QCP_FIELDS(
+        asset::SceneWeatherSpatialDefaults, v.lower_layer_amount, v.classified_layer_amount, v.height_mask_amount)
     QCP_FIELDS(asset::SceneWeatherVolumeBounds, v.center, v.axes, v.extents)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherVolumePuddleInput>
@@ -578,13 +645,23 @@ namespace qcodex::preview::document_detail {
         return a(operation_failure, v.amount, v.claims_base, v.spatial, v.projection_channel);
     }
     QCP_FIELDS(asset::SceneWeatherVolumeNearestWetness, v.amounts, v.projection_channel)
-    QCP_FIELDS(asset::SceneWeatherVolumeSecondaryProjection, v.extent, v.scale, v.offset, v.border, v.slot_empty, v.image)
+    QCP_FIELDS(
+        asset::SceneWeatherVolumeSecondaryProjection, v.extent, v.scale, v.offset, v.border, v.slot_empty, v.image)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherVolumeClassifiedInput>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if (!a(operation_failure, v.edge_reciprocal_width, v.priority, v.contributes_base, v.subtracts_projection,
-                v.projection_extent, v.projection_scale, v.projection_offset, v.projection_border,
-                v.projection_image_index, v.projection_slot_empty, v.projection_image)) {
+        if (!a(operation_failure,
+                v.edge_reciprocal_width,
+                v.priority,
+                v.contributes_base,
+                v.subtracts_projection,
+                v.projection_extent,
+                v.projection_scale,
+                v.projection_offset,
+                v.projection_border,
+                v.projection_image_index,
+                v.projection_slot_empty,
+                v.projection_image)) {
             return false;
         }
         if (!a(operation_failure, v.secondary_projection_image_index)) {
@@ -676,8 +753,14 @@ namespace qcodex::preview::document_detail {
         return a(operation_failure, v.sparse_tiles);
     }
     QCP_FIELDS(asset::SceneSkySvdVariant,
-        v.mask, v.stream_key, v.coefficients, v.basis, v.coefficient_bias, v.coefficient_scale,
-        v.basis_bias, v.boundary_coefficients)
+        v.mask,
+        v.stream_key,
+        v.coefficients,
+        v.basis,
+        v.coefficient_bias,
+        v.coefficient_scale,
+        v.basis_bias,
+        v.boundary_coefficients)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneSkySvdBlocks>
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
@@ -1111,8 +1194,7 @@ namespace qcodex::preview::document_detail {
         return a(failure, v.center, v.half_extent, v.axes, v.extinction, v.fade_distance, v.anisotropy);
     }
     /** @brief 地图分支在公共 v39 场景字段之后保存的环境输入。 */
-    template<class A, class T>
-    bool map_environment_fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+    template<class A, class T> bool map_environment_fields(A &a, T &v, diagnostics::Failure &operation_failure) {
         if (!a(operation_failure, v.weather_clouds)) {
             return false;
         }
@@ -1252,7 +1334,7 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.decals)) {
             return false;
         }
-        if (!a(operation_failure, v.baked_lighting, v.illumination_fields)) {
+        if (!a(operation_failure, v.baked_lighting, v.illumination_fields, v.effect_sources, v.effect_images)) {
             return false;
         }
         if (!a(operation_failure, v.surface_lightmaps)) {
@@ -1322,6 +1404,7 @@ namespace qcodex::preview::document_detail {
                 v.dimension,
                 v.srgb,
                 v.mip_selectable,
+                v.map_mip_streamable,
                 v.selected_mip,
                 selected(),
                 mips(),
@@ -1346,7 +1429,6 @@ namespace qcodex::preview::document_detail {
         }
         return true;
     }
-    QCP_FIELDS(material::SamplerState, v.address_u, v.address_v, v.address_w, v.min_filter, v.mag_filter, v.mip_filter)
     QCP_FIELDS(material::SamplerOverride, v.address_u, v.address_v, v.address_w, v.filter)
     QCP_FIELDS(material::TextureRef, v.image, v.view, v.sampler)
     QCP_FIELDS(material::StencilFace, v.compare, v.fail, v.depth_fail, v.pass)
@@ -1397,7 +1479,8 @@ namespace qcodex::preview::document_detail {
                 v.inspection_json)) {
             return false;
         }
-        return a(operation_failure, v.native_read_only_blend);
+        return a(operation_failure, v.native_read_only_blend) &&
+            (a.legacy_mesh_fields || a(operation_failure, v.native_fields));
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::MaterialImage>
@@ -1448,12 +1531,10 @@ namespace qcodex::preview::document_detail {
         }
         return a(failure, v.source);
     }
-    QCP_FIELDS(asset::AppearanceData, v.model_slots, v.materials, v.images, v.inspection_json)
+    QCP_FIELDS(asset::AppearanceData, v.model_slots, v.materials, v.images, v.inspection_json, v.shading_environment)
     QCP_FIELDS(asset::SourceProperty, v.name, v.value)
-    QCP_FIELDS(asset::MeshSourceData, v.properties, v.uv_layers, v.color_layers)
-    QCP_FIELDS(asset::MaterialSourceSlot, v.index, v.image, v.cast_slot)
-    QCP_FIELDS(asset::MaterialSourceData, v.name, v.fields_json, v.texture_slots)
-    QCP_FIELDS(asset::ModelSourceData, v.properties, v.skeleton_properties, v.bone_properties, v.meshes, v.materials)
+    QCP_FIELDS(asset::MaterialSourceBinding, v.semantic, v.slot)
+    QCP_FIELDS(asset::MaterialNativeFields, v.fields_json, v.bindings)
     QCP_FIELDS(asset::RecordField, v.offset, v.width, v.role, v.value)
     QCP_FIELDS(asset::RecordDependency, v.slot_offset, v.target_type, v.reference, v.edge_kind)
     QCP_FIELDS(asset::RecordData,
@@ -1471,14 +1552,105 @@ namespace qcodex::preview::document_detail {
         v.native_rejected)
     QCP_FIELDS(asset::SourceRecord, receipt(v), v.asset, v.record)
     QCP_FIELDS(asset::SourceImage, receipt(v), v.asset, v.image)
-    QCP_FIELDS(asset::SourceModel, receipt(v), v.asset, v.model, v.appearance, v.native_export)
+    /// @brief 仅用于读取 v189 的平行属性。旧归档不含原生绑定，不能据此声明完整原生来源。
+    struct LegacyMeshFields {
+        std::vector<asset::SourceProperty> properties;
+        std::vector<std::vector<asset::Vec2>> uv_layers;
+        std::vector<std::vector<std::uint32_t>> color_layers;
+    };
+    struct LegacySlot {
+        std::uint32_t index;
+        std::optional<std::uint32_t> image;
+        std::optional<std::string> cast_slot;
+    };
+    struct LegacyMaterialFields {
+        std::string name, fields_json;
+        std::vector<LegacySlot> slots;
+    };
+    QCP_FIELDS(LegacyMeshFields, v.properties, v.uv_layers, v.color_layers)
+    QCP_FIELDS(LegacySlot, v.index, v.image, v.cast_slot)
+    QCP_FIELDS(LegacyMaterialFields, v.name, v.fields_json, v.slots)
+    template<class A> bool read_legacy_model(A &a, asset::SourceModel &v, diagnostics::Failure &failure) {
+        bool present = false;
+        if (!a(failure, present)) {
+            return false;
+        }
+        if (!present) {
+            return true;
+        }
+        auto &model = v.model;
+        std::vector<asset::SourceProperty> skeleton;
+        std::vector<std::vector<asset::SourceProperty>> bones;
+        std::vector<LegacyMeshFields> meshes;
+        std::vector<LegacyMaterialFields> materials;
+        if (!a(failure, model.source_properties, skeleton, bones, meshes, materials)) {
+            return false;
+        }
+        if (!v.appearance || materials.size() != v.appearance->materials.size() ||
+            meshes.size() != model.meshes.size() ||
+            bones.size() != (model.skeleton ? model.skeleton->bones.size() : 0) ||
+            (!model.skeleton && !skeleton.empty())) {
+            failure = {"document_invalid", "Invalid v189 native model field counts"};
+            return false;
+        }
+        if (model.skeleton) {
+            model.skeleton->source_properties = std::move(skeleton);
+            for (std::size_t i = 0; i < bones.size(); ++i) {
+                model.skeleton->bones[i].source_properties = std::move(bones[i]);
+            }
+        }
+        for (std::size_t i = 0; i < meshes.size(); ++i) {
+            auto &mesh = model.meshes[i];
+            auto &fields = meshes[i];
+            mesh.source_properties = std::move(fields.properties);
+            mesh.color_layers = std::move(fields.color_layers);
+            if (!fields.uv_layers.empty() && mesh.uv_layers.empty()) {
+                mesh.uv_layers.emplace_back();
+            }
+            for (auto &layer : fields.uv_layers) {
+                mesh.uv_layers.push_back(std::move(layer));
+            }
+        }
+        for (std::size_t i = 0; i < materials.size(); ++i) {
+            auto &material = v.appearance->materials[i];
+            auto &fields = materials[i];
+            if (fields.name != material.logical_key ||
+                !std::ranges::equal(fields.slots, material.texture_slots, [](const auto &old, const auto &slot) {
+                return old.index == slot.index && old.image == slot.image && !old.cast_slot;
+            })) {
+                failure = {"document_invalid", "Inconsistent v189 material slots"};
+                return false;
+            }
+            material.native_fields.emplace().fields_json = std::move(fields.fields_json);
+        }
+        return v.appearance->validate_native_fields(failure);
+    }
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SourceModel>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        if (!a(failure, receipt(v), v.installation_candidate, v.effective_changelist, v.asset, v.model, v.appearance)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.legacy_mesh_fields) {
+                return read_legacy_model(a, v, failure);
+            }
+        }
+        return a(failure, v.native_fields_loaded);
+    }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SourceScene>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
         if (!a(operation_failure, receipt(v), v.asset, v.scene, v.appearance)) {
             return false;
         }
-        return a(operation_failure, v.map_scene);
+        if (!a(operation_failure, v.map_scene)) {
+            return false;
+        }
+        if (!v.map_scene && !v.scene.effect_sources.empty()) {
+            return a(operation_failure, v.installation_candidate, v.effective_changelist);
+        }
+        return true;
     }
     QCP_FIELDS(asset::GeometryUnit,
         v.asset,
@@ -1494,7 +1666,16 @@ namespace qcodex::preview::document_detail {
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SourceGeometryPreview>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        return a(operation_failure, receipt(v), v.asset, v.scene, v.appearance, v.coverage, v.skeleton, v.selected_lod);
+        return a(operation_failure,
+            receipt(v),
+            v.installation_candidate,
+            v.effective_changelist,
+            v.asset,
+            v.scene,
+            v.appearance,
+            v.coverage,
+            v.skeleton,
+            v.selected_lod);
     }
     QCP_FIELDS(asset::SourceMaterial, receipt(v), v.asset, v.appearance, v.material, v.inspection_json)
     QCP_FIELDS(asset::AudioDecoded,

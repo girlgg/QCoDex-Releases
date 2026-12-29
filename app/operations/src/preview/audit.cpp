@@ -82,7 +82,7 @@ namespace qcodex::application::audit_records {
     /// @brief 已提交日志行用于恢复调度的最小固定记录，其余证据不参与调度判定。
     struct AttemptRecord {
         std::string schema = "qcodex.preview-audit-row/1", asset_id;
-        std::uint32_t lod = 0;
+        std::optional<std::uint32_t> lod;
         std::vector<std::uint32_t> discovered_lods;
         std::vector<std::string> categories;
         std::string status = "read_failed";
@@ -99,6 +99,7 @@ namespace qcodex::application::audit_records {
     /// @brief 预览模块报告中审计已经消费的字段，完整报告另行保留。
     struct InspectionFacts {
         bool conversion_ready = false;
+        std::map<std::string, std::uint32_t> particles;
         std::vector<std::string> categories;
     };
     /// @brief 完整检查正文及审计已有的 GPU 状态注记，不重新组织模块报告字段。
@@ -119,12 +120,13 @@ namespace qcodex::application::audit_records {
         std::optional<std::optional<Dictionary>> name_dictionary;
         std::optional<std::vector<LodManifest>> lod_manifest;
         std::optional<Inspection> inspection;
+        std::optional<asset::ParticleRecord> particles;
         std::optional<Diagnostic> error;
         std::uint64_t elapsed_ns = 0;
     };
     struct Inflight {
         std::string asset_id;
-        std::uint32_t lod = 0;
+        std::optional<std::uint32_t> lod;
     };
     struct PerformanceSelection {
         std::string workload = "steady";
@@ -272,6 +274,10 @@ template<> struct glz::from<glz::JSON, qcodex::application::audit_records::Lod> 
 template<> struct glz::meta<qcodex::application::audit_records::AttemptRecord> {
     using T = qcodex::application::audit_records::AttemptRecord;
     static constexpr auto read_lod = [](T &value, glz::raw_json_view raw, glz::context &ctx) {
+        if (raw.str == "null") {
+            value.lod.reset();
+            return;
+        }
         qcodex::application::audit_records::Lod lod;
         if (const auto error = glz::read<qcodex::serialization::JsonReadOptions{}>(lod, raw.str)) {
             ctx.error = error.ec;
@@ -350,13 +356,15 @@ template<> struct glz::meta<qcodex::application::audit_records::Row> {
         &T::lod_manifest,
         "inspection",
         &T::inspection,
+        "particles",
+        &T::particles,
         "error",
         &T::error,
         "elapsed_ns",
         &T::elapsed_ns);
-    template<class V> static constexpr bool skip_if(const V &value, std::string_view, const glz::meta_context &) {
+    template<class V> static constexpr bool skip_if(const V &value, std::string_view field, const glz::meta_context &) {
         if constexpr (requires { value.has_value(); }) {
-            return !value;
+            return !value && field != "lod";
         } else {
             return false;
         }
@@ -538,7 +546,7 @@ namespace qcodex::application {
                 failure = corrupt(localization::message("message.audit.unknown_audit_journal_schema"));
                 return false;
             }
-            const Key key{row.asset_id, row.lod};
+            const Key key{row.asset_id, row.lod.value_or(0)};
             if (key.first.empty()) {
                 failure = corrupt(localization::message("message.audit.empty_audit_occurrence"));
                 return false;
@@ -730,7 +738,13 @@ namespace qcodex::application {
         const auto &installation = registration.installation;
         const auto models = previews.native_types(installation, {"qcodex.preview.input.model", 1});
         const auto scenes = previews.native_types(installation, {"qcodex.preview.input.scene", 1});
-        if (models.size() != 1) {
+        const auto particles = previews.particle_types(installation);
+        if (options.particles && (particles.empty() || !options.lods.empty())) {
+            operation_failure = {
+                "invalid_arguments", "Particle audit requires declared particle types and no LOD selection"};
+            return false;
+        }
+        if (!options.particles && models.size() != 1) {
             operation_failure = diagnostics::Failure{"unsupported_operation",
                 qcodex::localization::message("message.audit.audit_requires_one_provider_declared_model_type")};
             return false;
@@ -754,16 +768,23 @@ namespace qcodex::application {
             }
             const bool scene =
                 selected_types.size() == 1 && std::ranges::find(scenes, *selected_types.begin()) != scenes.end();
-            if (!scene && std::ranges::any_of(selected_types, [&](const auto &type) {
-                return type != models.front();
+            if ((options.particles || !scene) && std::ranges::any_of(selected_types, [&](const auto &type) {
+                return options.particles ? !std::ranges::contains(particles, type) : type != models.front();
             })) {
-                operation_failure = diagnostics::Failure{"invalid_arguments",
-                    qcodex::localization::message(
-                        "message.audit.select_models_or_scenes_of_one_declared_type_per_audit")};
+                if (options.particles) {
+                    operation_failure = {
+                        "invalid_arguments", "Only declared particle assets can be selected for particle inspection"};
+                } else {
+                    operation_failure = diagnostics::Failure{"invalid_arguments",
+                        qcodex::localization::message(
+                            "message.audit.select_models_or_scenes_of_one_declared_type_per_audit")};
+                }
                 return false;
             }
             catalog::CatalogQuery query;
-            query.type_ids = {scene ? *selected_types.begin() : models.front()};
+            query.type_ids = options.particles
+                ? particles
+                : std::vector<std::string>{scene ? *selected_types.begin() : models.front()};
             if (!options.assets.empty()) {
                 query.limit = 1;
                 catalog::CatalogPage page;
@@ -804,6 +825,11 @@ namespace qcodex::application {
             return a.ref.asset_id == b.ref.asset_id;
         }),
             entries.end());
+        if (options.particles) {
+            std::ranges::stable_sort(entries, {}, [](const auto &entry) {
+                return std::tie(entry.ref.source_path, entry.ref.payload.bytes, entry.ref.ordinal);
+            });
+        }
         std::set<std::string> ids;
         std::vector<Entry> frozen;
         for (const auto &e : entries) {
@@ -840,7 +866,9 @@ namespace qcodex::application {
             return false;
         }
 
-        std::string capture_settings = "{}";
+        std::string capture_settings = options.particles && options.gpu
+            ? R"({"schema":"qcodex.preview-capture/1","pipeline":"ff","width":960,"height":540,"effect_time_seconds":0.5})"
+            : "{}";
         std::unique_ptr<io::ReadOnlyFile> settings_file;
         if (!options.capture_settings.empty()) {
             io::ReadOnlyFile read_4;
@@ -869,7 +897,6 @@ namespace qcodex::application {
                 return false;
             }
         }
-        const auto &backend = *materials.select(parsed.pipeline_kind);
         std::string performance_settings;
         std::optional<asset::AssetRef> animation_ref;
         std::shared_ptr<const asset::SourceAnimation> performance_animation;
@@ -948,7 +975,9 @@ namespace qcodex::application {
             installation.adapter_revision,
             std::move(read_11),
             {catalog_status.catalog_id, catalog_status.scope, name_state, std::move(frozen)},
-            scene ? "scene" : "model",
+            options.particles ? "particles"
+                : scene       ? "scene"
+                              : "model",
             std::move(program_path),
             program.opened_observation().size,
             program.opened_observation().modified,
@@ -960,7 +989,7 @@ namespace qcodex::application {
             frozen_animation,
             selected_lods,
             entries.size(),
-            "pending"};
+            options.particles ? "not_checked" : "pending"};
         std::error_code options_output_directory_directory_created;
         std::filesystem::create_directories(options.output_directory, options_output_directory_directory_created);
         if (options_output_directory_directory_created) {
@@ -1091,8 +1120,10 @@ namespace qcodex::application {
                 Row row;
                 row.asset_id = entry.ref.asset_id;
                 row.name = entry.name;
-                row.lod = lod;
-                if (!publish(inflight, Inflight{entry.ref.asset_id, lod}, operation_failure)) {
+                if (!options.particles) {
+                    row.lod = lod;
+                }
+                if (!publish(inflight, Inflight{entry.ref.asset_id, row.lod}, operation_failure)) {
                     return false;
                 }
 
@@ -1109,12 +1140,70 @@ namespace qcodex::application {
                             return false;
                         }
 
+                        if (options.particles) {
+                            const auto reading = Clock::now();
+                            std::shared_ptr<const asset::SourceRecord> record;
+                            if (!catalog.record_shared(installation,
+                                    entry.ref,
+                                    record,
+                                    attempt_failure,
+                                    stop,
+                                    options.assets.empty() && !options.gpu
+                                        ? asset::RecordProjection::particles
+                                        : asset::RecordProjection::particle_dependencies)) {
+                                return false;
+                            }
+                            row.content_load_ns = elapsed(reading);
+                            row.input_sha256 = record->input_sha256;
+                            row.reader_revision = record->reader_revision;
+                            row.source_revision.emplace(record->observation_key);
+                            row.logical_key = record->record.logical_key;
+                            if (!record->particles) {
+                                attempt_failure = {"unsupported_layout", "No particle structure available"};
+                                return false;
+                            }
+                            std::set<std::string> categories;
+                            for (const auto &component : record->particles->components) {
+                                for (const auto &module : component.modules) {
+                                    if (module.enabled) {
+                                        categories.insert(
+                                            std::format("{}:{}", *module.enabled ? "enabled" : "disabled", module.tag));
+                                    }
+                                }
+                                for (const auto &issue : component.issues) {
+                                    categories.insert(issue.substr(0, issue.find(':')));
+                                }
+                            }
+                            if (record->particles->dependencies && !record->particles->dependencies->issues.empty()) {
+                                categories.insert("dependency_diagnostics");
+                            }
+                            row.particles = *record->particles;
+                            row.categories.assign(categories.begin(), categories.end());
+                            row.attempt_complete = !categories.contains("incomplete");
+                            row.status = !row.attempt_complete      ? "partial"
+                                : row.particles->components.empty() ? "empty"
+                                                                    : "inspected";
+                            if (!options.gpu || row.particles->components.empty()) {
+                                return true;
+                            }
+                            // 与独立预览使用相同的声明集合。没有绑定时不创建空白 GPU 文档。
+                            if (!row.particles->dependencies || row.particles->dependencies->images.empty()) {
+                                row.status = "no_particle_bindings";
+                                return true;
+                            }
+                            row.attempt_complete = false;
+                            stage = "particle_preview_failed";
+                        }
                         preview::Request request;
                         request.origin = preview::AssetOrigin{entry.ref};
-                        request.previewer_id = scene ? "builtin.preview.scene" : "builtin.preview.model";
+                        request.previewer_id = options.particles ? "builtin.preview.particle"
+                            : scene                              ? "builtin.preview.scene"
+                                                                 : "builtin.preview.model";
                         request.max_edge = options.max_edge;
 
-                        request.configuration.values["lod"] = lod;
+                        if (!options.particles) {
+                            request.configuration.values["lod"] = lod;
+                        }
                         const auto reading = Clock::now();
                         qcodex::preview::Session session;
                         if (!previews.open(installation, std::move(request), session, attempt_failure)) {
@@ -1131,7 +1220,7 @@ namespace qcodex::application {
                             return false;
                         }
                         snapshot = std::move(loaded_snapshot_value);
-                        row.content_load_ns = elapsed(reading);
+                        row.content_load_ns = row.content_load_ns.value_or(0) + elapsed(reading);
                         if (!preview::verify_source(snapshot->source, attempt_failure)) {
                             return false;
                         }
@@ -1142,7 +1231,8 @@ namespace qcodex::application {
                             row.reader_revision = value.reader_revision;
                             row.source_revision.emplace(value.observation_key);
                             row.name_dictionary.emplace(dictionary(value.name_dictionary));
-                            if (*row.name_dictionary != name_state) {
+                            // 粒子定义可只消费文件内键。目录显示名仍由清单冻结，若读取器使用词库则必须核对版本。
+                            if ((!options.particles || value.name_dictionary) && *row.name_dictionary != name_state) {
                                 attempt_failure = diagnostics::Failure{"audit_identity_changed",
                                     qcodex::localization::message(
                                         "message.audit.name_dictionary_changed_from_the_frozen_audit_view")};
@@ -1192,6 +1282,8 @@ namespace qcodex::application {
                                     "message.audit.audit_source_is_outside_its_declared_geometry_domain")};
                             return false;
                         }
+                        auto settings = parsed;
+                        const auto &backend = *materials.select(*snapshot, settings);
                         const auto inspecting = Clock::now();
                         Inspection report;
                         if (options.gpu) {
@@ -1277,14 +1369,15 @@ namespace qcodex::application {
                                 device_programs = std::make_shared<render::DeviceCache>(context);
                             }
                             std::filesystem::path read_3;
-                            if (!io::decode_path(entry.ref.asset_id + "-lod" + std::to_string(lod) + ".png",
+                            if (!io::decode_path(entry.ref.asset_id +
+                                        (options.particles ? "" : "-lod" + std::to_string(lod)) + ".png",
                                     read_3,
                                     attempt_failure)) {
                                 return false;
                             }
                             const auto path = captures / std::move(read_3);
                             qcodex::preview::CaptureResult captured;
-                            if (!preview::capture_preview(*snapshot,
+                            if (!preview::capture_preview(snapshot,
                                     path,
                                     [&](render::RenderedFrame frame,
                                         const std::function<bool(diagnostics::Failure &)> &verify,
@@ -1294,7 +1387,7 @@ namespace qcodex::application {
                                 return publish_capture_frame(
                                     exports, path, std::move(frame), verify, publication, publication_failure, token);
                             },
-                                    parsed,
+                                    settings,
                                     catalog,
                                     backend,
                                     materials.shaders,
@@ -1350,8 +1443,37 @@ namespace qcodex::application {
                                 return false;
                             }
                         }
-                        const bool ready = report.facts.conversion_ready && !no_geometry;
                         const bool gpu_ok = !options.gpu || report.gpu_status == "submitted_and_read_back";
+                        if (options.particles) {
+                            const auto &counts = report.facts.particles;
+                            const auto any = [&](const char *key) {
+                                const auto found = counts.find(key);
+                                return found != counts.end() && found->second != 0;
+                            };
+                            row.attempt_complete = gpu_ok && counts.contains("nonblack_pixels");
+                            row.status = !row.attempt_complete               ? "render_failed"
+                                : !any("packed") && !any("impact_instances") ? "no_particle_submission"
+                                : !any("nonblack_pixels")                    ? "packed_black"
+                                                                             : "packed_nonblack";
+                            for (const auto key : {"impact_instances",
+                                     "impact_unbound",
+                                     "impact_overflow",
+                                     "impact_empty_extent",
+                                     "missing_uploads",
+                                     "overflow",
+                                     "frustum_culled",
+                                     "packed_direct_uv",
+                                     "packed_two_images",
+                                     "packed_three_images",
+                                     "packed_four_images"}) {
+                                if (any(key)) {
+                                    row.categories.emplace_back(key);
+                                }
+                            }
+                            row.inspection = std::move(report);
+                            return true;
+                        }
+                        const bool ready = report.facts.conversion_ready && !no_geometry;
                         row.attempt_complete = ready && gpu_ok;
                         row.status = no_geometry ? "no_geometry_declared"
                             : !ready             ? "conversion_incomplete"
@@ -1374,9 +1496,12 @@ namespace qcodex::application {
                         row.status = "cancelled";
                         row.categories = {"cancelled"};
                     } else {
-                        row.status = no_geometry ? "no_geometry_declared" : stage;
+                        row.status = options.particles && stage == "render_failed" && issue.code == "unsupported_layout"
+                            ? "unsupported_particle_layout"
+                            : no_geometry ? "no_geometry_declared"
+                                          : stage;
                         row.error = Diagnostic{issue.code, localization::render(issue.message, "en")};
-                        row.categories = {issue.code};
+                        row.categories.push_back(issue.code);
                     }
                 }
                 row.cancelled = row.cancelled || stop.stop_requested();
@@ -1438,20 +1563,24 @@ namespace qcodex::application {
             return false;
         }
         AuditSummary summary;
-        summary.content_kind = scene ? "scene" : "model";
+        summary.content_kind = expected.content_kind;
+        if (options.particles) {
+            summary.full_material_acceptance = "not_checked";
+            summary.visual_acceptance = "not_checked";
+        }
         summary.denominator = entries.size();
         summary.assets_attempted_total = checked.size();
         summary.unchecked_assets = entries.size() - checked.size();
         summary.selected_lods = selected_lods;
-        summary.lod_attempts_total = state.size();
+        summary.lod_attempts_total = options.particles ? 0 : state.size();
         summary.excluded_discovered_lods = excluded;
         summary.discovered_unattempted_lods = pending;
-        summary.incomplete_lods = incomplete;
-        summary.cancelled_lods = cancelled;
+        summary.incomplete_lods = options.particles ? 0 : incomplete;
+        summary.cancelled_lods = options.particles ? 0 : cancelled;
         summary.statuses = std::move(statuses);
         summary.overlapping_categories = std::move(categories);
         summary.new_asset_attempts = new_assets;
-        summary.new_lod_attempts = new_attempts;
+        summary.new_lod_attempts = options.particles ? 0 : new_attempts;
         summary.cancelled = stop.stop_requested();
         summary.gpu_validation_messages = std::move(messages);
         summary.device_initialization_ns = device_ns;

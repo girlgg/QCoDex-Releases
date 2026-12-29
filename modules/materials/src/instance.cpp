@@ -275,6 +275,7 @@ namespace qcodex::materials {
                     slot.sampler.min_filter = s.contains("min_filter") ? filter(s["min_filter"]) : common;
                     slot.sampler.mag_filter = s.contains("mag_filter") ? filter(s["mag_filter"]) : common;
                     slot.sampler.mip_filter = s.contains("mip_filter") ? filter(s["mip_filter"]) : common;
+                    slot.sampler.max_anisotropy = declarations::builtin_optional(s, "max_anisotropy", 1u);
                 }
                 slot.sampler_owner = schema.textures.size();
                 if (t.contains("sampler_share_with")) {
@@ -415,11 +416,13 @@ namespace qcodex::materials {
             if (parameters_layout == instance.program->layouts.end()) {
                 diagnostics::fatal("Composed material has no parameter layout");
             }
-            std::vector<std::byte> packed;
-            if (!pack(parameters_layout->second, packed, operation_failure)) {
-                return false;
+            if (parameters_layout->second.size) {
+                std::vector<std::byte> packed;
+                if (!pack(parameters_layout->second, packed, operation_failure)) {
+                    return false;
+                }
+                instance.bindings.push_back({BindingLayout::parameters, std::move(packed)});
             }
-            instance.bindings.push_back({BindingLayout::parameters, std::move(packed)});
             if (const auto i = instance.program->layouts.find("ResolveParams"); i != instance.program->layouts.end()) {
                 std::vector<std::byte> packed;
                 if (!pack(i->second, packed, operation_failure)) {

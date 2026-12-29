@@ -1,5 +1,6 @@
 #include <qcodex/localization/message.hpp>
 #include "scan_detail.hpp"
+#include <qcodex/application/materials.hpp>
 #include <qcodex/preview/document.hpp>
 #include <qcodex/preview/media_previewer.hpp>
 #include <qcodex/io/path.hpp>
@@ -9,6 +10,26 @@
 #include <set>
 
 namespace qcodex::application {
+    bool inspect_material(const materials::Compiler &compiler,
+        const material::InstanceDesc &instance,
+        MaterialInspection &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        materials::ProgramKey key;
+        MaterialInspection result;
+        if (!compiler.select(instance.algorithm, instance.program, instance.params, key, failure) ||
+            !compiler.compose(key, result.program, failure, stop)) {
+            return false;
+        }
+        for (const auto &input : result.program->instance_schema.textures) {
+            if (const auto binding = instance.textures.find(input.name); binding != instance.textures.end()) {
+                result.image_inputs[binding->second.image].push_back(input.name);
+            }
+        }
+        output = std::move(result);
+        return true;
+    }
+
     namespace {
         using material_scan::Geometry;
         using namespace material_scan;
@@ -20,7 +41,7 @@ namespace qcodex::application {
             std::stop_token);
         using PlacementCounts = std::vector<std::pair<std::uint64_t, std::uint64_t>>;
         bool geometry(const asset::AppearanceData &appearance,
-            std::span<const asset::MeshData> meshes,
+            asset::MeshView meshes,
             const PlacementCounts &placements,
             std::vector<Geometry> &operation_output,
             diagnostics::Failure &operation_failure,
@@ -34,7 +55,7 @@ namespace qcodex::application {
 
                 const auto &mesh = meshes[index];
                 const auto binding =
-                    std::ranges::find(appearance.model_slots, mesh.material_slot, &asset::ModelMaterialBinding::slot);
+                    std::ranges::find(appearance.model_slots, meshes.slot(index), &asset::ModelMaterialBinding::slot);
                 if (binding == appearance.model_slots.end()) {
                     operation_failure = diagnostics::Failure{"invalid_content",
                         qcodex::localization::message(
@@ -51,7 +72,7 @@ namespace qcodex::application {
                     return false;
                 }
                 auto &count = counts[*binding->material];
-                const auto triangles = static_cast<std::uint64_t>(mesh.triangles.size());
+                const auto triangles = static_cast<std::uint64_t>(mesh.faces().size());
                 if (index >= placements.size()) {
                     operation_failure =
                         diagnostics::Failure{"invalid_content", "Mesh placement counts differ from geometry"};
@@ -208,35 +229,32 @@ namespace qcodex::application {
             return true;
         }
         /** @brief 保留预览提供方逐表面发布的材质准备失败，同时保留已完成的程序编译事实。 */
-        bool report_surface_material_failures(const asset::GeometryCoverage &coverage,
-            const asset::AppearanceData &appearance,
+        template<class Source>
+        bool report_surface_material_failures(const Source &source,
+            asset::MeshView meshes,
             Materials &rows,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            std::map<std::uint32_t, std::optional<std::uint32_t>> bindings;
-            for (const auto &binding : appearance.model_slots) {
-                bindings.try_emplace(binding.slot, binding.material);
+            struct Slot {
+                const asset::ModelMaterialBinding *binding;
+                bool reported = false;
+            };
+            std::map<std::uint32_t, Slot> slots;
+            for (const auto &binding : source.appearance->model_slots) {
+                slots.try_emplace(binding.slot, Slot{&binding});
             }
             std::vector<std::uint64_t> blocked(rows.size());
-            for (const auto &unit : coverage.units) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
+            const auto report = [&](const Slot &slot, const asset::DataDiagnostic &issue, SurfaceLocation location) {
+                const auto index = slot.binding->material;
+                if (!index || *index >= rows.size()) {
+                    return true;
                 }
-                if (unit.capability != "material_source" || !unit.diagnostic || !unit.material_slot) {
-                    continue;
-                }
-                const auto binding = bindings.find(*unit.material_slot);
-                if (binding == bindings.end() || !binding->second || *binding->second >= rows.size()) {
-                    continue;
-                }
-                const auto index = *binding->second;
-                auto &row = rows[index];
+                auto &row = rows[*index];
                 if (row.error && row.validation_stage != "geometry_inputs_failed") {
-                    continue;
+                    return true;
                 }
                 Diagnostic problem;
-                if (!diagnostic(*unit.diagnostic, problem, failure)) {
+                if (!diagnostic(issue, problem, failure)) {
                     return false;
                 }
                 row.issues.push_back({"error",
@@ -244,15 +262,55 @@ namespace qcodex::application {
                     problem.code,
                     "required_geometry_or_instance_input",
                     problem.message,
-                    SurfaceLocation{
-                        unit.asset.asset_id, unit.asset.source_revision, unit.lod, unit.surface, unit.material_slot}});
+                    std::move(location)});
                 if (!row.error) {
                     row.error = std::move(problem);
                     row.status = "error";
                     row.validation_stage = "geometry_inputs_failed";
                 }
-                if (++blocked[index] == row.mesh_count && row.support_state) {
+                if (++blocked[*index] == row.mesh_count && row.support_state) {
                     row.support_state = "partial_blocked";
+                }
+                return true;
+            };
+            if constexpr (requires { source.coverage; }) {
+                for (const auto &unit : source.coverage.units) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    if (unit.capability != "material_source" || !unit.diagnostic || !unit.material_slot) {
+                        continue;
+                    }
+                    const auto it = slots.find(*unit.material_slot);
+                    if (it == slots.end()) {
+                        continue;
+                    }
+                    it->second.reported = true;
+                    if (!report(it->second,
+                            *unit.diagnostic,
+                            {unit.asset.asset_id,
+                                unit.asset.source_revision,
+                                unit.lod,
+                                unit.surface,
+                                unit.material_slot})) {
+                        return false;
+                    }
+                }
+            }
+            // 部分来源只在绑定上发布错误。按实际网格计数，避免将未使用的材质槽计作失败。
+            for (std::size_t i = 0; i < meshes.size(); ++i) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto slot = meshes.slot(i);
+                const auto it = slots.find(slot);
+                if (it == slots.end() || it->second.reported || !it->second.binding->diagnostic) {
+                    continue;
+                }
+                if (!report(it->second, *it->second.binding->diagnostic, {{}, {}, {}, {}, slot})) {
+                    return false;
                 }
             }
             return true;
@@ -269,7 +327,7 @@ namespace qcodex::application {
                         "message.document-scan.the_model_preview_has_no_published_material_appearance")};
                 return false;
             }
-            const auto meshes = [&]() -> std::span<const asset::MeshData> {
+            const auto meshes = [&]() -> asset::MeshView {
                 if constexpr (requires { source.model; }) {
                     return source.model.meshes;
                 } else {
@@ -290,11 +348,8 @@ namespace qcodex::application {
                     compiler, *source.appearance, counts, "selected_model_lod", read_1, operation_failure, stop)) {
                 return false;
             }
-            if constexpr (requires { source.coverage; }) {
-                if (!report_surface_material_failures(
-                        source.coverage, *source.appearance, read_1, operation_failure, stop)) {
-                    return false;
-                }
+            if (!report_surface_material_failures(source, meshes, read_1, operation_failure, stop)) {
+                return false;
             }
             operation_output = std::move(read_1);
             return true;
@@ -328,11 +383,11 @@ namespace qcodex::application {
                                     std::optional<std::size_t> lod,
                                     bool highest) {
                 const auto &mesh = scene.meshes[index];
-                if (auto it = failed.find(mesh.material_slot); it != failed.end()) {
+                if (auto it = failed.find(scene.meshes.slot(index)); it != failed.end()) {
                     it->second->scene_uses.push_back({index,
                         mesh.surface_index,
-                        mesh.material_slot,
-                        mesh.triangles.size(),
+                        scene.meshes.slot(index),
+                        mesh.faces().size(),
                         count,
                         model,
                         lod,
@@ -388,11 +443,8 @@ namespace qcodex::application {
             if (!scan_appearance(compiler, *source.appearance, counts, basis, read_2, operation_failure, stop)) {
                 return false;
             }
-            if constexpr (requires { source.coverage; }) {
-                if (!report_surface_material_failures(
-                        source.coverage, *source.appearance, read_2, operation_failure, stop)) {
-                    return false;
-                }
+            if (!report_surface_material_failures(source, source.scene.meshes, read_2, operation_failure, stop)) {
+                return false;
             }
             if (!locate_scene_failures(source.scene, *source.appearance, read_2, operation_failure, stop)) {
                 return false;
@@ -525,7 +577,8 @@ namespace qcodex::application {
         void source_coverage(const Source &source,
             std::uint64_t &unavailable,
             std::uint64_t &unbound,
-            std::uint64_t &unavailable_material_surfaces) {
+            std::uint64_t &unavailable_material_surfaces,
+            Coverage &report) {
             if constexpr (requires { source.coverage; }) {
                 for (const auto &unit : source.coverage.units) {
                     if (!unit.diagnostic) {
@@ -538,7 +591,7 @@ namespace qcodex::application {
                     }
                 }
             }
-            const auto meshes = [&]() -> std::span<const asset::MeshData> {
+            const auto meshes = [&]() -> asset::MeshView {
                 if constexpr (requires { source.model; }) {
                     return source.model.meshes;
                 } else {
@@ -560,19 +613,35 @@ namespace qcodex::application {
                     ++unavailable;
                 }
             }
-            for (const auto &mesh : meshes) {
-                if (!source.appearance) {
+            if (!source.appearance) {
+                unbound += meshes.size();
+                return;
+            }
+            std::map<std::uint32_t, const asset::ModelMaterialBinding *> slots;
+            for (const auto &binding : source.appearance->model_slots) {
+                slots.try_emplace(binding.slot, &binding);
+            }
+            for (std::size_t i = 0; i < meshes.size(); ++i) {
+                const auto slot = meshes.slot(i);
+                const auto binding = slots.find(slot);
+                if (binding == slots.end()) {
                     ++unbound;
                     continue;
                 }
-                const auto &slots = source.appearance->model_slots;
-                const auto binding = std::ranges::find(slots, mesh.material_slot, &asset::ModelMaterialBinding::slot);
-                if (binding == slots.end() || !binding->material) {
+                if (!binding->second->material) {
                     ++unbound;
+                    if (const auto &issue = binding->second->diagnostic) {
+                        report.unbound_slot_issues.push_back({i,
+                            meshes[i].surface_index,
+                            slot,
+                            issue->code,
+                            localization::render(issue->message, "en")});
+                    }
                 }
             }
         }
         Coverage coverage(const preview::Snapshot &snapshot) {
+            Coverage result;
             std::uint64_t unavailable = 0, unbound = 0, placement = 0, unavailable_material_surfaces = 0;
             bool supported = true;
             const auto model = [&](const composition::ModelDocument &value) {
@@ -584,7 +653,7 @@ namespace qcodex::application {
                         ++placement;
                     }
                     part.visit([&](const auto &input) {
-                        source_coverage(*input, unavailable, unbound, unavailable_material_surfaces);
+                        source_coverage(*input, unavailable, unbound, unavailable_material_surfaces, result);
                     });
                 }
             };
@@ -593,7 +662,7 @@ namespace qcodex::application {
                 if constexpr (std::is_same_v<T, const asset::SourceModel> ||
                     std::is_same_v<T, const asset::SourceScene> ||
                     std::is_same_v<T, const asset::SourceGeometryPreview>) {
-                    source_coverage(*source, unavailable, unbound, unavailable_material_surfaces);
+                    source_coverage(*source, unavailable, unbound, unavailable_material_surfaces, result);
                 } else if constexpr (std::is_same_v<T, const composition::ModelDocument>) {
                     model(*source);
                 } else if constexpr (std::is_same_v<T, const sequence::Scene>) {
@@ -607,7 +676,6 @@ namespace qcodex::application {
                     supported = false;
                 }
             }, snapshot.source);
-            Coverage result;
             result.supported_source = supported;
             result.unavailable_units = unavailable;
             result.unbound_material_slots = unbound;
@@ -650,16 +718,16 @@ namespace qcodex::application {
                 !model.verify(failure)) {
                 return false;
             }
+            auto &coverage = branch.coverage.emplace();
             std::uint64_t unavailable = model.parts.empty() ? 1 : 0, unbound = 0, placement = 0, surfaces = 0;
             for (const auto &part : model.parts) {
                 if (part.placement_error) {
                     ++placement;
                 }
                 part.visit([&](const auto &input) {
-                    source_coverage(*input, unavailable, unbound, surfaces);
+                    source_coverage(*input, unavailable, unbound, surfaces, coverage);
                 });
             }
-            auto &coverage = branch.coverage.emplace();
             coverage.unavailable_units = unavailable;
             coverage.unbound_material_slots = unbound;
             coverage.unplaced_parts = placement;
@@ -851,7 +919,7 @@ namespace qcodex::application {
                                 selection.head_asset_id = pair.head_asset_id;
                                 selection.body_asset_id = pair.body_asset_id;
                                 selection.kind = context == "variant" ? composition::CharacterKind::variant
-                                                                     : composition::CharacterKind::standard;
+                                                                      : composition::CharacterKind::standard;
                                 selection.lod = args.preview_lod.value_or(0);
                                 selection.display_name = character.display_name.value_or(character.identity) + " / " +
                                     skin.name.value_or(skin.identity);

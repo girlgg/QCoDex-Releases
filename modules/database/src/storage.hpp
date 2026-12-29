@@ -4,6 +4,7 @@
 #include <qcodex/io/path.hpp>
 #include <mutex>
 #include <map>
+#include <tuple>
 
 namespace qcodex::database {
     namespace storage {
@@ -30,6 +31,20 @@ namespace qcodex::database {
             diagnostics::Failure &,
             std::stop_token = {});
     }
+    /// @brief 组装列表按冻结视图、安装、词库、语言和查询范围复用有序根及物理成员。
+    using AssemblyScope = std::tuple<std::uint64_t,
+        Id,
+        Id,
+        std::string,
+        std::string,
+        bool,
+        std::vector<std::string>,
+        std::vector<std::string>>;
+    struct AssemblyOrder {
+        std::vector<Id> roots;
+        std::map<Id, std::vector<std::string>> members;
+        std::map<std::string, std::uint64_t> counts;
+    };
     /** @brief 数据库实例资源；会话共享所有权，连接独占租借，观察连接不参与业务写入。 */
     struct State {
         std::filesystem::path path;
@@ -44,6 +59,7 @@ namespace qcodex::database {
         /// @brief 按完整数据库快照与词库选择缓存包含搜索候选；连接始终独占使用。
         std::mutex search_mutex;
         std::map<std::string, std::shared_ptr<const std::vector<Id>>> search_candidates;
+        std::map<AssemblyScope, std::shared_ptr<const AssemblyOrder>> assembly_orders;
         std::timed_mutex writer;
         std::mutex pool_mutex;
         std::vector<storage::ConnectionOwner> pool;
@@ -55,6 +71,8 @@ namespace qcodex::database {
         struct Lease {
             std::shared_ptr<State> state;
             ConnectionOwner db;
+            /// @brief 隔离异常连接的重试跳过连接池；置位后归还时也直接关闭。
+            bool isolated = false;
             Lease() = default;
             Lease(Lease &&) = default;
             Lease(const Lease &) = delete;
@@ -88,20 +106,15 @@ namespace qcodex::database {
             return "COALESCE(MAX(CASE WHEN selected=1 THEN name END)," +
                 std::string(effective_default_name_expression) + ")";
         }
-        bool initialize_schema(Connection &, diagnostics::Failure &);
+        /// @brief 在已开启的事务内实际读取主库，令连接在准备触发器和外键之前刷新结构缓存。
+        bool pin_schema(Connection &, diagnostics::Failure &);
+        /// @brief 重开连接后在调用者的事务中确认业务身份、版本和完整列集。
+        bool verify_current_schema(Connection &, diagnostics::Failure &);
+        bool initialize_schema(Connection &, const std::filesystem::path &, diagnostics::Failure &);
         /** @brief 打开时核对独立搜索格式，必要时在写事务内重建；不修改资产及名称事实。 */
         bool initialize_asset_search(Connection &, diagnostics::Failure &);
-        /// @brief 创建名称反查索引，首次批量导入和搜索初始化共享定义。
-        bool create_dictionary_text_lookup(Connection &, diagnostics::Failure &);
         /** @brief 在调用方写事务内重建去重文本及 trigram 索引，全部成功才标记可用。 */
         bool rebuild_asset_search(Connection &, diagnostics::Failure &, const IndexObserver & = {});
-        /** @brief 在一次词库写事务内暂停逐条引用维护，按文本合并候选和派生词的变化。 */
-        bool begin_dictionary_search_delta(Connection &, diagnostics::Failure &);
-        bool record_dictionary_search_variants(Connection &, Id, bool before, diagnostics::Failure &);
-        bool record_dictionary_search_entries(Connection &, bool initial, diagnostics::Failure &);
-        /** @brief 来源删除或重置前记录该来源的全部已投影引用，由同一事务落地差量。 */
-        bool record_removed_dictionary_search(Connection &, Id, diagnostics::Failure &);
-        bool finish_dictionary_search_delta(Connection &, diagnostics::Failure &);
         /** @brief 填充已创建的内部 TEMP 候选表；命中键按当前快照解析后才关联资产。 */
         bool collect_search_candidates(
             Connection &, Id dictionary, std::string_view text, std::string_view table, diagnostics::Failure &);
@@ -166,6 +179,14 @@ namespace qcodex::database {
         storage::Lease lease;
         storage::Transaction tx;
         std::uint64_t view_id;
+        /// @brief 只在本事务中复用直接名称的反查结果，不跨目录修订保存行号。
+        struct DirectNames {
+            Id version{};
+            std::string directory, type;
+            std::uint64_t (*hash_name)(std::string_view) = nullptr;
+            memory::Lease memory;
+            std::vector<std::pair<std::uint64_t, Id>> rows;
+        } direct_names;
         Impl(storage::Lease c, storage::Transaction t, std::uint64_t g)
             : lease(std::move(c)), tx(std::move(t)), view_id(g) {}
     };

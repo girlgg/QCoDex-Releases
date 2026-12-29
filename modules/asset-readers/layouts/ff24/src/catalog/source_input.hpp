@@ -23,6 +23,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             const source::SourceContext *installation = nullptr,
             std::stop_token cancel = {},
             std::shared_ptr<const io::ReadOnlyFile> opened_file = {});
+        bool relation_inputs(asset::RelationInputs &inputs) const override {
+            inputs.files.insert(file->path());
+            if (patch) {
+                inputs.files.insert(patch->path());
+            } else {
+                auto path = file->path();
+                inputs.absent.insert(path.replace_extension(L".fp"));
+            }
+            return true;
+        }
         bool verify(diagnostics::Failure &operation_failure) const override;
         /// @brief 仅在实际读取时查找可复用的已提交逻辑修订。
         bool bind_indexed_revision(const source::SourceContext &, diagnostics::Failure &, std::stop_token);

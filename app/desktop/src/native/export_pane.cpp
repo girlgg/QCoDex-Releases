@@ -13,17 +13,22 @@
 #include <algorithm>
 
 namespace qcodex::desktop {
-    ExportPane::ExportPane(const exporting::Service &service,
+    ExportPane::ExportPane(const composition::ICompositionGraph &graph,
+        const exporting::Service &service,
         const catalog::Service &catalog,
         jobs::Executor &executor,
         std::string language)
-        : service(service), catalog(catalog), language(std::move(language)), tasks(executor, jobs::Lane::io) {}
+        : graph(graph), service(service), catalog(catalog), language(std::move(language)),
+          tasks(executor, jobs::Lane::io) {}
 
     std::string ExportPane::text(std::string_view id) const {
         return localization::translate(id, language);
     }
 
-    bool ExportPane::select(source::SourceContext installation, exporting::Scope scope, bool with_model_form) {
+    bool ExportPane::select(source::SourceContext installation,
+        exporting::Scope scope,
+        bool with_model_form,
+        std::optional<application::AssemblySelection> assembly) {
         if (exporting_task.valid() || directory) {
             return false;
         }
@@ -32,9 +37,11 @@ namespace qcodex::desktop {
         reading_lods = {};
         model_lods.clear();
         model_drafts = {};
+        live_project = false;
         original_model = false;
         prepare_model_form = with_model_form;
         request = {};
+        request.targets.emplace_back();
         request.installation = std::move(installation);
         request.scope = std::move(scope);
         inspection.reset();
@@ -43,11 +50,22 @@ namespace qcodex::desktop {
         report.reset();
         failure = {};
         inspecting = tasks.launch("desktop.export-inspection",
-            [service = &service, installation = request.installation, scope = request.scope](
-                jobs::TaskContext &task) -> tasks::Result<exporting::Inspection> {
-            exporting::Inspection result;
+            [service = &service,
+                installation = request.installation,
+                scope = request.scope,
+                graph = &graph,
+                assembly = std::move(assembly)](jobs::TaskContext &task) -> tasks::Result<CheckedScope> {
+            CheckedScope result;
             diagnostics::Failure failure;
-            if (!service->inspect(installation, scope, result, failure, task.stop_token())) {
+            if (assembly) {
+                auto snapshot = std::make_shared<composition::GraphSnapshot>();
+                if (!application::compose_selection(
+                        *graph, installation, *assembly, *snapshot, failure, task.stop_token()) ||
+                    !service->inspect_assembly(*snapshot, result.info, failure)) {
+                    return failure;
+                }
+                result.assembly = std::move(snapshot);
+            } else if (!service->inspect(installation, scope, result.info, failure, task.stop_token())) {
                 return failure;
             }
             return result;
@@ -65,11 +83,13 @@ namespace qcodex::desktop {
         if (!prepare_model_form && !io::encode_path(path, destination, failure)) {
             return false;
         }
-        request.output = std::move(path);
+        request.targets.front().output = std::move(path);
         const auto *draft = model_draft(requested_format);
-        request.filename = filename;
+        request.targets.front().filename = filename;
+        request.targets.front().live =
+            live_project && draft && (requested_format.ends_with(".blender") || requested_format.ends_with(".unreal"));
         request.scope.generation = inspection->generation;
-        request.selections.clear();
+        request.targets.front().selections.clear();
         failure = {};
         for (std::size_t i = 0; i < formats.size(); ++i) {
             const auto &group = inspection->groups[i];
@@ -87,7 +107,7 @@ namespace qcodex::desktop {
                     if (!service.validate_settings(found->id, options, group.sample, failure)) {
                         return false;
                     }
-                    request.selections.push_back({group.binding.id, found->id, std::move(options)});
+                    request.targets.front().selections.push_back({group.binding.id, found->id, std::move(options)});
                     continue;
                 }
                 load_format(i, static_cast<std::size_t>(found - group.exporters.begin()));
@@ -99,7 +119,7 @@ namespace qcodex::desktop {
                 !service.validate_settings(format.id, options, group.sample, failure)) {
                 return false;
             }
-            request.selections.push_back({group.binding.id, format.id, std::move(options)});
+            request.targets.front().selections.push_back({group.binding.id, format.id, std::move(options)});
         }
         report.reset();
         binding_request.reset();
@@ -122,7 +142,9 @@ namespace qcodex::desktop {
             auto result = inspecting.get();
             inspecting = {};
             if (result) {
-                inspection = std::move(result).value();
+                auto checked = std::move(result).value();
+                request.assembly = std::move(checked.assembly);
+                inspection = std::move(checked.info);
                 formats.resize(inspection->groups.size());
                 for (std::size_t i = 0; i < formats.size(); ++i) {
                     const auto &group = inspection->groups[i];
@@ -372,6 +394,22 @@ namespace qcodex::desktop {
                 "ui.ModelExport.result", {result.succeeded, result.failed, result.skipped, result.cancelled_items});
             ImGui::TextWrapped("%s", localization::render(summary, language).c_str());
             for (const auto &item : result.items) {
+                if (item.project) {
+                    const auto &receipt = *item.project;
+                    ImGui::TextWrapped(
+                        "%s  %s  %s", receipt.project.c_str(), receipt.state.c_str(), receipt.message.c_str());
+                    ImGui::TextDisabled("Delta  %llu B (%llu)    Reuse  %llu B (%llu)",
+                        static_cast<unsigned long long>(receipt.written_bytes),
+                        static_cast<unsigned long long>(receipt.written_blocks),
+                        static_cast<unsigned long long>(receipt.reused_bytes),
+                        static_cast<unsigned long long>(receipt.reused_blocks));
+                } else if (item.code && item.code->starts_with("live_")) {
+                    for (const auto &detail : item.diagnostics) {
+                        ImGui::TextWrapped("%s", localization::render(detail, language).c_str());
+                    }
+                }
+            }
+            for (const auto &item : result.items) {
                 if (item.failure) {
                     ImGui::TextWrapped("%s", localization::render(item.failure->message, language).c_str());
                     break;
@@ -486,7 +524,7 @@ namespace qcodex::desktop {
             ImGui::TextDisabled("%s · %llu",
                 localization::render(info.name, language).c_str(),
                 static_cast<unsigned long long>(group.count));
-            const std::string prefix = request.individual_directories ? stem + "/" : "";
+            const std::string prefix = request.targets.front().individual_directories ? stem + "/" : "";
             const auto file = [&](std::string_view extension, std::string_view suffix = {}) {
                 ImGui::TextWrapped("%s", (prefix + exporting::primary_filename(stem, extension, suffix)).c_str());
             };
@@ -554,7 +592,8 @@ namespace qcodex::desktop {
         }
         if (ImGui::BeginChild(
                 "##options", {ImGui::GetContentRegionAvail().x * 0.46F, height}, ImGuiChildFlags_Borders)) {
-            ImGui::Checkbox(text("ui.Workspace.export_separate_folders").c_str(), &request.individual_directories);
+            ImGui::Checkbox(
+                text("ui.Workspace.export_separate_folders").c_str(), &request.targets.front().individual_directories);
             for (std::size_t i = 0; i < formats.size(); ++i) {
                 const auto &group = inspection->groups[i];
                 ImGui::PushID(group.binding.id.c_str());

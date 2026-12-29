@@ -48,7 +48,7 @@ namespace qcodex::settings::storage {
     struct LightingDocument {
         std::string schema;
         int preset = 0;
-        std::array<preview::RigOptions, 7> rigs;
+        std::vector<preview::RigOptions> rigs;
         std::optional<std::string> environment_path;
         bool panel_open = false;
     };
@@ -193,21 +193,12 @@ template<> struct glz::meta<qcodex::settings::storage::WorkspaceDocument> {
 
 template<> struct glz::meta<qcodex::settings::storage::LightingDocument> {
     using T = qcodex::settings::storage::LightingDocument;
-    /// @brief Glaze 普通定长容器允许短数组；用其 vector 读取核验完整七个 rig 后才写入定长领域值。
-    static constexpr auto read_rigs =
-        [](T &document, const std::vector<qcodex::preview::RigOptions> &rigs, glz::context &context) {
-        if (rigs.size() != document.rigs.size()) {
-            context.error = glz::error_code::array_element_not_found;
-            return;
-        }
-        std::ranges::copy(rigs, document.rigs.begin());
-    };
     static constexpr auto value = glz::object("schema",
         &T::schema,
         "preset",
         qcodex::settings::storage::IntegerField<&T::preset>::value,
         "rigs",
-        glz::custom<read_rigs, &T::rigs>,
+        &T::rigs,
         "environment_path",
         &T::environment_path,
         "panel_open",
@@ -262,7 +253,33 @@ template<> struct glz::meta<qcodex::preview::RigOptions> {
         "background",
         &T::background,
         "lights",
-        &T::lights);
+        &T::lights,
+        "label",
+        &T::label,
+        "hdr_path",
+        &T::hdr_path,
+        "studio",
+        &T::studio,
+        "backdrop",
+        &T::backdrop,
+        "follow_camera",
+        &T::follow_camera,
+        "auto_exposure",
+        &T::auto_exposure,
+        "diffuse_gain",
+        &T::diffuse_gain,
+        "specular_gain",
+        &T::specular_gain,
+        "background_gain",
+        &T::background_gain,
+        "top",
+        &T::top,
+        "bottom",
+        &T::bottom);
+    static constexpr bool requires_key(std::string_view key, bool) {
+        return key == "lights" || key == "environment" || key == "exposure" || key == "angle" || key == "strength" ||
+            key == "background";
+    }
 };
 
 namespace qcodex::settings::storage {
@@ -380,11 +397,28 @@ namespace qcodex::settings::storage {
             }
             if constexpr (!std::is_same_v<T, memory::Configuration>) {
                 const auto root_schema = "qcodex.config." + std::string(name);
-                constexpr auto version = std::is_same_v<T, DesktopDocument> ? "/2" : "/1";
+                constexpr auto version =
+                    (std::is_same_v<T, DesktopDocument> || std::is_same_v<T, LightingDocument>) ? "/2" : "/1";
                 if constexpr (std::is_same_v<T, DesktopDocument>) {
                     if (candidate.schema == root_schema + "/1") {
                         candidate.width = 0;
                         candidate.height = 0;
+                        candidate.schema = root_schema + version;
+                    }
+                }
+                if constexpr (std::is_same_v<T, LightingDocument>) {
+                    if (candidate.schema == root_schema + "/1" && candidate.rigs.size() == 7 && candidate.preset >= 0 &&
+                        candidate.preset < 7) {
+                        auto updated = preview::default_lighting();
+                        for (auto &rig : candidate.rigs) {
+                            rig.label =
+                                "Legacy " + std::to_string(updated.rigs.size() - preview::lighting_presets.size() + 1);
+                            rig.background_gain = std::min(10.f, rig.strength);
+                            rig.hdr_path = candidate.environment_path.value_or("");
+                            updated.rigs.push_back(std::move(rig));
+                        }
+                        candidate.preset += static_cast<int>(preview::lighting_presets.size());
+                        candidate.rigs = std::move(updated.rigs);
                         candidate.schema = root_schema + version;
                     }
                 }
@@ -405,7 +439,8 @@ namespace qcodex::settings::storage {
                 return false;
             }
             if constexpr (!std::is_same_v<T, memory::Configuration>) {
-                constexpr auto version = std::is_same_v<T, DesktopDocument> ? "/2" : "/1";
+                constexpr auto version =
+                    (std::is_same_v<T, DesktopDocument> || std::is_same_v<T, LightingDocument>) ? "/2" : "/1";
                 document.schema = "qcodex.config." + std::string(name) + version;
             }
             std::string text;

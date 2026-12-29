@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/asset/source.hpp>
 #include <qcodex/pipeline/scene_geometry.hpp>
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/diagnostics/failure.hpp>
@@ -272,6 +273,8 @@ namespace qcodex::preview::capture_records {
     };
     struct Commands {
         std::uint64_t draw_calls = 0, submitted_triangles = 0, compute_dispatches = 0, path_samples = 0;
+        /// @brief 通过 observation_id 与来源缓冲的计划绘制关联，未录制的项不出现。
+        std::vector<render::PassStatistics::RecordedDraw> source_draws;
         std::string scope =
             "Native render graph commands after visibility selection, including depth and fullscreen passes; not visible fragment or source mesh counts";
     };
@@ -310,6 +313,13 @@ namespace qcodex::preview::capture_records {
     /// @brief 动态对象照明的区域、采样及实际接口绘制统计。
     struct ProbeLighting {
         std::uint32_t regions = 0, queries = 0, irradiance_draws = 0, sh_draws = 0;
+        /// @brief 分块光照实际接入的密集探针和网格切片，活动序号从零起，空值表示未选用网格。
+        bool dense_volume = false;
+        std::uint32_t grid_slices = 0;
+        std::optional<std::uint32_t> active_grid_slice;
+        /// @brief 当前帧参与选槽的反射盒数量、驻留槽数和本帧新填入的场景盒编号（从一起）。
+        std::uint32_t reflection_candidates = 0, resident_reflections = 0;
+        std::optional<std::uint32_t> updated_reflection;
     };
     /// @brief 逐帧影响盒命中及紧凑灯表中的源编号。
     struct LocalLightSelection {
@@ -318,15 +328,30 @@ namespace qcodex::preview::capture_records {
         std::uint32_t boxes = 0;
         std::vector<std::uint32_t> ids;
     };
+    /// @brief 捕获采用的原生动画来源、骨骼匹配数及两帧请求时间。
+    struct AnimationSample {
+        std::string asset_id, reader_revision, mode;
+        /// @brief 分别对来源修订字符串和两次求值的关节矩阵原始字节计算摘要。
+        std::string source_revision_sha256, previous_joints_sha256, joints_sha256;
+        double time_seconds, previous_time_seconds, frames_per_second;
+        std::size_t identifier_hits, misses, changed_joints = 0;
+    };
     struct Report {
+        std::optional<AnimationSample> animation;
         LocalLightSelection local_light_selection;
         ProbeLighting probe_lighting;
         std::string schema = "qcodex.preview-capture-result/1", display_name;
-        std::string actual_pipeline, recorded_display, model_format, installation_candidate;
+        std::string actual_pipeline, actual_renderer, lighting_source, recorded_display, model_format,
+            installation_candidate;
         std::optional<std::uint32_t> effective_changelist;
         std::optional<std::size_t> source_variant;
         /// @brief 本视图已规划的相机深度绘制数及分量合成状态。未使用独立表面计划时缺省。
         std::optional<std::uint32_t> camera_prepass_draws;
+        std::map<std::string, std::uint32_t> particles;
+        /// @brief 活动目录提供的候选、子系统与原生图像槽。归档回放只有运行计数。
+        std::shared_ptr<const asset::ParticlePreview> particle_preview;
+        /// @brief 按当前外观表序号回查原生键。图像声明集合可能稀疏，不能用引用列表顺序代替。
+        std::optional<std::map<std::uint32_t, std::string>> particle_image_keys;
         /// @brief 当前帧所有灯空间投影实际录入的透射绘制数。
         std::optional<std::uint32_t> transmission_draws;
         std::optional<bool> surface_components;
@@ -356,6 +381,11 @@ namespace qcodex::preview::capture_records {
         CacheChange device_programs;
         Jobs jobs;
         Commands recorded_commands;
+        std::vector<std::uint64_t> visible_by_lod, material_images_by_mip;
+        /// @brief 加载前的放置需求，各计原始档号，阴影和相机可以重合。
+        std::vector<std::uint64_t> camera_lods, shadow_lods;
+        std::uint64_t unbounded_instances = 0, rejected_instances = 0;
+        std::uint32_t requested_images = 0, upgraded_images = 0, unmet_images = 0;
         Denoising denoising;
         RenderedFrame rendered_frame;
         Validation validation;
@@ -401,8 +431,14 @@ template<> struct glz::meta<qcodex::preview::capture_records::Report> : qcodex::
         &T::schema,
         "display_name",
         &T::display_name,
+        "animation",
+        &T::animation,
         "actual_pipeline",
         &T::actual_pipeline,
+        "actual_renderer",
+        &T::actual_renderer,
+        "lighting_source",
+        &T::lighting_source,
         "recorded_display",
         &T::recorded_display,
         "local_light_selection",
@@ -411,6 +447,12 @@ template<> struct glz::meta<qcodex::preview::capture_records::Report> : qcodex::
         &T::probe_lighting,
         "camera_prepass_draws",
         &T::camera_prepass_draws,
+        "particles",
+        &T::particles,
+        "particle_preview",
+        &T::particle_preview,
+        "particle_image_keys",
+        &T::particle_image_keys,
         "transmission_draws",
         &T::transmission_draws,
         "surface_components",
@@ -473,6 +515,24 @@ template<> struct glz::meta<qcodex::preview::capture_records::Report> : qcodex::
         &T::device_programs,
         "jobs",
         &T::jobs,
+        "visible_by_lod",
+        &T::visible_by_lod,
+        "material_images_by_mip",
+        &T::material_images_by_mip,
+        "camera_lods",
+        &T::camera_lods,
+        "shadow_lods",
+        &T::shadow_lods,
+        "unbounded_instances",
+        &T::unbounded_instances,
+        "rejected_instances",
+        &T::rejected_instances,
+        "requested_images",
+        &T::requested_images,
+        "upgraded_images",
+        &T::upgraded_images,
+        "unmet_images",
+        &T::unmet_images,
         "recorded_commands",
         &T::recorded_commands,
         "denoising",

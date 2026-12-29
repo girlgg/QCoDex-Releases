@@ -1,0 +1,100 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.vehicle_shadow",
+    "version": 1,
+    "name": "BF vehicle shadow",
+    "description": "BF vehicle shadow coverage",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "vehicle_shadow.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "vehicleShadow",
+    "fragment_entry": "vehicleShadowCoverage",
+    "param": [
+      {
+        "name": "mask_words",
+        "type": {
+          "vec4u_array": 4
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "damage_words",
+        "type": {
+          "vec4u_array": 3
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "dimension": "d2_array",
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ],
+    "two_sided": true
+  }
+}

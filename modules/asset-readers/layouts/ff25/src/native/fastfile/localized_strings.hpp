@@ -13,7 +13,8 @@ namespace qcodex::asset_readers::ff25::native::strings {
         r13_legacy,
         r13_a6,
         mp_46198,
-        sp_46199
+        sp_46199,
+        cod25_29648188
     };
     bool codec(std::string_view, Codec &operation_output, diagnostics::Failure &operation_failure);
     std::string_view codec_id(Codec);

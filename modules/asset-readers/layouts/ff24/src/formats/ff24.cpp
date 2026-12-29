@@ -75,6 +75,14 @@ namespace qcodex::asset_readers::ff24::formats {
                 const source::SourceContext &value, diagnostics::Failure &operation_failure) const override {
                 return validate_source_context(value, operation_failure);
             }
+            bool discovery_inputs(const std::filesystem::path &path, std::filesystem::path &companion) const override {
+                if (!io::filename_equals(path.extension(), L".ff")) {
+                    return false;
+                }
+                companion = path;
+                companion.replace_extension(L".fp");
+                return true;
+            }
             std::filesystem::path indexed_asset_root(
                 const std::filesystem::path &path, const std::filesystem::path &) const override {
                 // 与安装扫描的非递归 FF 和流包来源范围一致；独立及内嵌索引共用物理文件父目录。

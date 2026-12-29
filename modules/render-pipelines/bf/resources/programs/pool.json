@@ -1,0 +1,77 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.pool",
+    "version": 1,
+    "name": "BF translucent pool",
+    "description": "Frostbite premultiplied forward lighting",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "pool.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "poolVertex",
+    "fragment_entry": "poolForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "fade_word",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "alpha_limit",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ]
+  }
+}

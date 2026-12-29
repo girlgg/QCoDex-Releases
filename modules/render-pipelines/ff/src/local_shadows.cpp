@@ -127,7 +127,7 @@ namespace qcodex::pipeline::ff {
         for (const auto &d : model.ordered(0)) {
             const auto &mesh = scene.meshes[d.mesh];
             const auto &instance = draft.materials[d.material].instance;
-            if (!mesh.sun_depth || instance != mesh.material ||
+            if (mesh.dynamic_capacity || !mesh.sun_depth || instance != mesh.material ||
                 (instance->state.alpha != materials::AlphaMode::opaque &&
                     instance->state.alpha != materials::AlphaMode::cutout) ||
                 !instance->program->surface_response || instance->program->conditional_surface_response) {
@@ -189,6 +189,7 @@ namespace qcodex::pipeline::ff {
             pass.vertex = "vs_main";
             pass.extent = extent;
             pass.state.depth_format = VK_FORMAT_D16_UNORM;
+            pass.state.depth_test = pass.state.depth_write = true;
             pass.depth = PassDepth{atlas, VK_ATTACHMENT_LOAD_OP_CLEAR, 0};
             model.plan.passes.push_back({atlas + "/clear", std::move(pass)});
         }

@@ -87,7 +87,9 @@ namespace qcodex::render {
                     planes[5][c] = clip[c * 4 + 3] - clip[c * 4 + 2];
                 }
             }
-            Classification classify(SpatialBounds bounds) const {
+            Classification classify(SpatialBounds bounds, Point3 ray = {}) const {
+                float first = 0;
+                float last = std::numeric_limits<float>::infinity();
                 const auto c = center(bounds), e = extent(bounds);
                 bool inside = true;
                 for (const auto &p : planes) {
@@ -104,7 +106,15 @@ namespace qcodex::render {
                     const auto tolerance = 1e-5f *
                         ((std::abs(p[0]) * std::abs(c[0]) + std::abs(p[1]) * std::abs(c[1])) +
                             std::abs(p[2]) * std::abs(c[2]) + std::abs(p[3]) + r + 1);
-                    if (d + r < -tolerance) {
+                    const auto slope = p[0] * ray[0] + p[1] * ray[1] + p[2] * ray[2];
+                    if (slope > 0) {
+                        first = std::max(first, (-tolerance - d - r) / slope);
+                    } else if (slope < 0) {
+                        last = std::min(last, (-tolerance - d - r) / slope);
+                    } else if (d + r < -tolerance) {
+                        return Classification::outside;
+                    }
+                    if (first > last) {
                         return Classification::outside;
                     }
                     if (d - r <= tolerance) {
@@ -157,12 +167,31 @@ namespace qcodex::render {
         }
         diagnostics::fatal("Distance LOD has no available level");
     }
-    std::size_t DistanceLod::select(float value) const {
+    SpatialBounds placement_bounds(SpatialBounds local, const Matrix &transform) {
+        return transformed(local, transform);
+    }
+    bool intersects_view(const VisibilityView &view, SpatialBounds bounds, Point3 ray) {
+        return !view.cull_frustum || Frustum(view.source_clip).classify(bounds, ray) != Classification::outside;
+    }
+    static std::size_t distance_level(std::span<const float> thresholds, float value) {
         const auto found = std::ranges::find_if(thresholds, [&](float limit) {
             return limit > value;
         });
-        return available_level(
-            found == thresholds.end() ? thresholds.size() - 1 : std::size_t(found - thresholds.begin()));
+        return found == thresholds.end() ? thresholds.size() - 1 : std::size_t(found - thresholds.begin());
+    }
+    std::size_t target_lod(const VisibilityView &view,
+        SpatialBounds bounds,
+        std::span<const float> thresholds,
+        float reference_tan_half_fov,
+        bool farthest) {
+        if (view.manual_lod) {
+            return std::min<std::size_t>(*view.manual_lod, thresholds.size() - 1);
+        }
+        return distance_level(
+            thresholds, distance(bounds, view.source_eye, farthest) * view.tan_half_fov / reference_tan_half_fov);
+    }
+    std::size_t DistanceLod::select(float value) const {
+        return available_level(distance_level(thresholds, value));
     }
     static Matrix source_projection(const Matrix &vp, const Matrix &model) {
         Matrix result;
@@ -353,42 +382,20 @@ namespace qcodex::render {
         operation_output = std::move(set);
         return true;
     }
-    std::optional<std::pair<float, std::uint32_t>> InstanceSet::closest_visible(const VisibilityView &view) const {
-        const Frustum frustum(view.source_clip);
-        const bool clip = this->cull && view.cull_frustum;
-        std::optional<std::pair<float, std::uint32_t>> nearest;
-        const auto visit = [&](auto &&self, std::size_t index, bool inside, float lower) -> void {
-            if (nearest && lower >= nearest->first) {
-                return;
-            }
-            const auto &node = nodes[index];
-            const auto classification = inside ? Classification::inside : frustum.classify(node.bounds);
-            if (classification == Classification::outside) {
-                return;
-            }
-            const bool contained = classification == Classification::inside;
-            if (node.children) {
-                auto [first, second] = *node.children;
-                auto first_distance = distance(nodes[first].bounds, view.source_eye, false);
-                auto second_distance = distance(nodes[second].bounds, view.source_eye, false);
-                if (second_distance < first_distance) {
-                    std::swap(first, second);
-                    std::swap(first_distance, second_distance);
-                }
-                self(self, first, contained, first_distance);
-                self(self, second, contained, second_distance);
-                return;
-            }
-            for (auto n = node.range.begin; n < node.range.end; ++n) {
-                const auto d = distance(bounds[n], view.source_eye, false);
-                if ((!nearest || d < nearest->first) &&
-                    (contained || frustum.classify(bounds[n]) != Classification::outside)) {
-                    nearest.emplace(d, n);
+    InstanceSet::NearestByLod InstanceSet::closest_visible(const VisibilityView &view) const {
+        InstanceVisibility visible;
+        visible_ranges(view, visible);
+        NearestByLod nearest(visible.levels.size());
+        for (std::size_t level = 0; level < visible.levels.size(); ++level) {
+            auto &best = nearest[level];
+            for (const auto &range : visible.levels[level]) {
+                for (auto i = range.begin; i < range.end; ++i) {
+                    const float d = distance(bounds[i], view.source_eye, false);
+                    if (!best || d < best->first) {
+                        best.emplace(d, i);
+                    }
                 }
             }
-        };
-        for (const auto root : roots) {
-            visit(visit, root, !clip, distance(nodes[root].bounds, view.source_eye, false));
         }
         return nearest;
     }
@@ -408,9 +415,8 @@ namespace qcodex::render {
         }
         out.scratch.resize(count);
         const auto selected = [&](SpatialBounds b, bool farthest) {
-            return this->lod ? view.manual_lod ? this->lod->available_level(*view.manual_lod)
-                                               : this->lod->select(distance(b, view.source_eye, farthest) *
-                                                     view.tan_half_fov / this->lod->reference_tan_half_fov)
+            return this->lod ? this->lod->available_level(target_lod(
+                                   view, b, this->lod->thresholds, this->lod->reference_tan_half_fov, farthest))
                              : std::size_t(0);
         };
         const auto visit = [&](auto &&self, std::size_t index, bool parent_inside) -> void {
@@ -458,7 +464,7 @@ namespace qcodex::render {
             ranges.resize(bindings.size());
             VisibilityView projection;
             projection.source_clip = source_projection(clips[index], model);
-            projection.manual_lod = view->manual_lod.value_or(0);
+            projection.manual_lod = view->reference_lod();
             std::unordered_set<const InstanceSet *> visited;
             for (std::size_t key = 0; key < bindings.size(); ++key) {
                 if (!draws.reference_active[key]) {
@@ -537,6 +543,16 @@ namespace qcodex::render {
             }
             return sum;
         }());
+        draws.visible_by_lod.clear();
+        for (std::size_t n = 0; n < bindings.size(); ++n) {
+            const auto level = bindings[n].level;
+            for (const auto &range : draws.ranges[n]) {
+                if (draws.visible_by_lod.size() <= level) {
+                    draws.visible_by_lod.resize(level + 1);
+                }
+                draws.visible_by_lod[level] += range.end - range.begin;
+            }
+        }
         visibility_mask.clear();
         std::ranges::transform(states, std::back_inserter(visibility_mask), &MeshViewState::visible);
         this->view = view;

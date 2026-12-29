@@ -1,9 +1,21 @@
+#include <qcodex/measurement/scope.hpp>
+#include <algorithm>
 #include "driver_cache.hpp"
 #include <qcodex/io/file.hpp>
 #include <qcodex/io/error.hpp>
 #include <qcodex/io/atomic_file.hpp>
 #include <cstring>
 namespace qcodex::vulkan {
+    namespace {
+        /// @brief 读写使用相同的快照窗口，给当前系统保留大部分可用提交量和物理内存。
+        std::uint64_t snapshot_limit() {
+            memory::SystemHeadroom available;
+            if (!memory::system_headroom(available)) {
+                return 64ull << 20;
+            }
+            return (std::min)({std::uint64_t{512} << 20, available.commit / 8, available.physical / 8});
+        }
+    }
     DriverCache::DriverCache(VkDevice device,
         const DeviceApi &api,
         const DeviceInfo &info,
@@ -18,7 +30,7 @@ namespace qcodex::vulkan {
         diagnostics::Failure ignored;
         std::error_code error;
         const auto bytes = path.empty() ? 0 : std::filesystem::file_size(path, error);
-        constexpr std::uint64_t maximum = 64 * 1024 * 1024;
+        const auto maximum = snapshot_limit() + sizeof(driver_version);
         const bool admitted = !error && bytes <= maximum && this->cpu->reserve(bytes, scratch, ignored);
         if (admitted) {
             scratch.observe(bytes);
@@ -65,7 +77,7 @@ namespace qcodex::vulkan {
                 return false;
             }
         }
-        if (size > 64 * 1024 * 1024) {
+        if (size > snapshot_limit()) {
             failure = {"pipeline_cache_size", "Driver cache snapshot exceeds its persistence window"};
             return false;
         }
@@ -102,6 +114,7 @@ namespace qcodex::vulkan {
     }
     VkResult DriverCache::create_graphics_pipeline(
         const VkGraphicsPipelineCreateInfo &create, VkPipeline &output) const {
+        QCODEX_MEASURE_SCOPE(Vulkan::CreateGraphicsPipeline);
         const std::lock_guard lock(mutex);
         return api.vkCreateGraphicsPipelines(device, cache_handle, 1, &create, nullptr, &output);
     }

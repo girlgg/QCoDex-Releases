@@ -1,0 +1,61 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.card_depth",
+    "version": 1,
+    "name": "BF hair card coverage",
+    "description": "Skinned hair card depth and shadow mask",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "card_depth.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "cardDepth",
+    "fragment_entry": "cardCoverage",
+    "param": [
+      {
+        "name": "mask_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "dual_weights",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ],
+    "two_sided": true
+  }
+}

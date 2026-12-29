@@ -10,12 +10,14 @@
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <Windows.h>
-#include <winioctl.h>
+#include <qcodex/io/writable_file.hpp>
+#include <array>
 #include <algorithm>
 #include <functional>
 #include <charconv>
-#include <condition_variable>
 #include <chrono>
+#include <condition_variable>
+
 #include <deque>
 #include <format>
 #include <map>
@@ -86,7 +88,7 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         using namespace fastfile;
         using storage::Receipt;
         constexpr std::size_t header_size = 0x7e8, index_size = 0x88000, bank_a = 0x8000, bank_b = 0x48000,
-                              bank_size = 0x40000, max_rows = bank_size / 20;
+                              max_rows = 8192;
         constexpr auto schema = "qcodex.kapi-cache-receipts/1";
         diagnostics::Failure invalid(localization::Text message) {
             return {"invalid_cdn_cache", std::move(message)};
@@ -123,19 +125,6 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
             for (unsigned i = 0; i < size; ++i) {
                 data.at(at + i) = static_cast<std::uint8_t>(value >> (i * 8));
             }
-        }
-        /// @brief 旧收据身份以整份目录摘要编码；兼容读取仍核对完整 CDN 对象描述及内容。
-        bool same_identity(const Identity &stored, const Identity &current) {
-            if (stored == current) {
-                return true;
-            }
-            const bool legacy =
-                stored.catalog_sha256.size() == 64 && std::ranges::all_of(stored.catalog_sha256, [](char c) {
-                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-            });
-            return legacy && stored.catalog == current.catalog && stored.family == current.family &&
-                stored.flags == current.flags && stored.format_version == current.format_version &&
-                stored.key == current.key && stored.provider == current.provider && stored.size == current.size;
         }
         bool index_digest(
             ByteSpan rows, Bytes &operation_output, diagnostics::Failure &operation_failure, std::stop_token stop) {
@@ -183,7 +172,6 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         };
         std::mutex cache_mutex;
         std::map<std::filesystem::path, Remembered<Index>> indices;
-        std::map<std::filesystem::path, Remembered<Metadata>> receipts;
 
         bool index(const std::shared_ptr<io::ReadOnlyFile> &file,
             std::shared_ptr<const Index> &operation_output,
@@ -294,15 +282,6 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
             std::shared_ptr<const Metadata> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) {
-            const auto revision = file->opened_observation().revision_key();
-            if (revision) {
-                const std::lock_guard lock(cache_mutex);
-                const auto old = receipts.find(file->path());
-                if (old != receipts.end() && old->second.revision == *revision) {
-                    operation_output = old->second.value;
-                    return true;
-                }
-            }
             const auto size = file->opened_observation().size;
             if (size > SIZE_MAX) {
                 operation_failure = invalid("KAPI receipts exceed addressable memory");
@@ -326,21 +305,19 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
             auto out = std::make_shared<Metadata>();
             for (auto &receipt : document.objects) {
                 const auto offset = receipt.offset;
-                out->objects[offset] = std::move(receipt);
+                if (!out->objects.emplace(offset, std::move(receipt)).second) {
+                    operation_failure = invalid("Duplicate legacy receipt offset");
+                    return false;
+                }
             }
             if (!file->verify(operation_failure)) {
                 return false;
             }
 
-            if (revision) {
-                const std::lock_guard lock(cache_mutex);
-                receipts[file->path()] = {*revision, out, static_cast<std::size_t>(size)};
-            }
             operation_output = std::move(out);
             return true;
         }
         bool packages(const std::filesystem::path &directory,
-            bool owned,
             std::vector<std::filesystem::path> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) {
@@ -378,12 +355,19 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
                     !io::filename_equals(f.path().extension(), L".xpak")) {
                     continue;
                 }
-                if (owned) {
+                {
                     std::string name;
                     if (!io::encode_path(f.path().filename(), name, operation_failure)) {
                         return false;
                     }
-                    if (!name.starts_with("cache_")) {
+                    if (!name.starts_with("cache_") || !name.ends_with("_2.xpak") || name.size() <= 13) {
+                        continue;
+                    }
+                    const auto digits = std::string_view(name).substr(6, name.size() - 13);
+                    unsigned number = 0;
+                    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+                    if (parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size() ||
+                        (digits.size() != 8 && (number >= 32 || digits != std::to_string(number)))) {
                         continue;
                     }
                 }
@@ -400,7 +384,7 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         /** @brief 仅接收当前已完成的下载；span 借用到对应 publish 同步返回。 */
         struct Pending {
             Descriptor descriptor;
-            ByteSpan wire, decoded;
+            ByteSpan wire;
             std::stop_token stop;
             bool done = false, success = false;
             diagnostics::Failure failure;
@@ -424,88 +408,473 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
             }
             failure.message = localization::Text(std::format("{} [{}]: ", operation, name)) + failure.message;
         }
-        /** @brief 本次独占的新包；索引发布前失败时仅删除本次创建的文件。中断残留没有 .xpak 入口。 */
-        struct Unpublished {
-            std::vector<std::filesystem::path> files;
-            std::filesystem::path staging_directory;
-            bool committed = false;
-            ~Unpublished() {
-                if (!committed) {
-                    for (const auto &path : files) {
-                        DeleteFileW(path.c_str());
-                    }
-                }
-                if (!staging_directory.empty()) {
-                    RemoveDirectoryW(staging_directory.c_str());
-                }
-            }
+        struct OpenedIndex {
+            std::shared_ptr<const io::ReadOnlyFile> file;
+            std::shared_ptr<const Index> table;
         };
-        /** @brief 仅对私有暂存索引启用卷的透明压缩或稀疏分配；逻辑原生字节和统一解析格式不变。 */
-        bool write_index(const std::filesystem::path &path,
-            ByteSpan native,
-            std::size_t count,
+        bool open_index(const std::filesystem::path &path,
+            OpenedIndex &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            if (stop.stop_requested()) {
-                failure = diagnostics::cancellation_failure();
+            io::ReadOnlyFile input;
+            if (!io::ReadOnlyFile::open(path, input, failure)) {
+                cache_context(failure, "open native cache index", path);
                 return false;
             }
-            const auto handle = CreateFileW(
-                path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (handle == INVALID_HANDLE_VALUE) {
-                failure = io_failure(std::error_code(static_cast<int>(GetLastError()), std::system_category()));
-                cache_context(failure, "create staged native index", path);
+            auto file = std::make_shared<io::ReadOnlyFile>(std::move(input));
+            std::shared_ptr<const Index> table;
+            if (!index(file, table, failure, stop)) {
                 return false;
             }
-            DWORD received = 0;
-            USHORT compression = COMPRESSION_FORMAT_DEFAULT;
-            const bool compressed =
-                DeviceIoControl(
-                    handle, FSCTL_SET_COMPRESSION, &compression, sizeof(compression), nullptr, 0, &received, nullptr) !=
-                0;
-            if (!compressed && !DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &received, nullptr)) {
-                // 卷不支持透明压缩或稀疏文件时仍写相同的完整原生格式。
-                CloseHandle(handle);
-                DeleteFileW(path.c_str());
-                return io::publish_new_atomically(
-                    path, [&](const io::StreamWriter &write, diagnostics::Failure &issue) {
-                    return write(std::as_bytes(native), issue);
-                }, failure, stop);
+            output = {std::move(file), std::move(table)};
+            return true;
+        }
+
+        // HQ 41136 RVA B24C400 / B253C70 / B26D1B3 / B26DFE0。第 16 个活动包留出 200 MiB。
+        constexpr unsigned slots = 32, active_slots = 16;
+        constexpr std::uint64_t capacity = 2048ULL << 20;
+        std::filesystem::path slot_path(const std::filesystem::path &dir, unsigned n) {
+            return dir / std::format(L"cache_{}_2.xpak", n);
+        }
+        bool regular(const std::filesystem::path &path, bool &present, diagnostics::Failure &failure) {
+            std::filesystem::file_status status;
+            if (!io::query_link_status(path, status, failure)) {
+                return false;
             }
-            const auto write = [&](std::uint64_t offset, ByteSpan bytes) {
-                LARGE_INTEGER at;
-                at.QuadPart = static_cast<LONGLONG>(offset);
-                DWORD written = 0;
-                if (!SetFilePointerEx(handle, at, nullptr, FILE_BEGIN) ||
-                    !WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr)) {
+            present = std::filesystem::exists(status);
+            if (present && !std::filesystem::is_regular_file(status)) {
+                failure = invalid("Unexpected link or non-file in writable XPAK cache");
+                return false;
+            }
+            if (present) {
+                std::error_code ec;
+                if (std::filesystem::hard_link_count(path, ec) != 1 || ec) {
+                    failure = invalid("Cannot write a shared XPAK cache file");
                     return false;
                 }
-                if (written != bytes.size()) {
-                    SetLastError(ERROR_WRITE_FAULT);
+            }
+            return true;
+        }
+        /// @brief 41136 RVA B24BD70 仅写 100 字节设置并扩展到 32 KiB。旧文件的访问历史原样保留。
+        bool settings(const std::filesystem::path &dir, diagnostics::Failure &failure, std::stop_token stop) {
+            const auto path = dir / L"xpak_settings.bin";
+            bool present;
+            if (!regular(path, present, failure)) {
+                return false;
+            }
+            Bytes doc(0x8000);
+            if (present) {
+                io::ReadOnlyFile file;
+                if (!io::ReadOnlyFile::open(path, file, failure)) {
+                    return false;
+                }
+                if (file.opened_observation().size < doc.size()) {
+                    failure = invalid("Truncated XPAK settings");
+                    return false;
+                }
+                if (!bytes(file, 0, 100, doc, failure, stop)) {
+                    return false;
+                }
+            } else {
+                put(doc, 0, 0xbadecab5, 4);
+                put(doc, 4, 10, 4);
+                put(doc, 12, 2, 4);
+                put(doc, 16, slots, 4);
+                put(doc, 24, active_slots, 4);
+                put(doc, 28, 2, 4);
+                put(doc, 36, active_slots, 4);
+                // RVA B24B989 / B0C3F10 以 1970-01-01 为基准，按秒保存。
+                const auto now = std::chrono::system_clock::now().time_since_epoch();
+                put(doc, 40, std::chrono::duration_cast<std::chrono::seconds>(now).count(), 4);
+            }
+            std::uint32_t sum = 0;
+            for (std::size_t i = 12; i < 100; ++i) {
+                sum = sum * 16777619u ^ doc[i];
+            }
+            if (present) {
+                std::uint32_t magic, version, checksum, series, count, enabled;
+                if (!u32(doc, 0, magic, failure) || !u32(doc, 4, version, failure) || !u32(doc, 8, checksum, failure) ||
+                    !u32(doc, 12, series, failure) || !u32(doc, 16, count, failure) ||
+                    !u32(doc, 36, enabled, failure)) {
+                    return false;
+                }
+                if (magic != 0xbadecab5 || version != 10 || checksum != sum || series != 2 || count != slots ||
+                    enabled != active_slots) {
+                    failure = invalid("Unsupported XPAK settings or checksum");
                     return false;
                 }
                 return true;
-            };
-            LARGE_INTEGER length;
-            length.QuadPart = index_size;
-            const bool written = SetFilePointerEx(handle, length, nullptr, FILE_BEGIN) && SetEndOfFile(handle) &&
-                (compressed
-                        ? write(0, native)
-                        : write(0, native.first(header_size)) && write(bank_a, native.subspan(bank_a, count * 20))) &&
-                FlushFileBuffers(handle);
-            const auto error = GetLastError();
-            const bool closed = CloseHandle(handle) != 0;
-            if (!written || !closed) {
-                failure = io_failure(
-                    std::error_code(static_cast<int>(written ? GetLastError() : error), std::system_category()));
-                cache_context(failure, "write/flush/close staged native index", path);
-                DeleteFileW(path.c_str());
+            }
+            put(doc, 8, sum, 4);
+            return io::publish_atomically(path, std::as_bytes(std::span(doc)), failure, stop);
+        }
+        struct Package {
+            std::filesystem::path path;
+            std::shared_ptr<const Index> table;
+            std::uint64_t extent = 0;
+        };
+        using Packages = std::array<Package, active_slots>;
+        /// @brief RVA B26E540 / B26DD50。先刷数据和备用索引区，再原子替换含新头部的索引，避免头部撕裂。
+        bool commit_index(const Package &pack,
+            std::vector<Row> &rows,
+            std::uint64_t extent,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            Bytes image(index_size);
+            std::uint64_t bank = bank_a;
+            std::uint32_t generation = 0;
+            if (pack.table) {
+                io::ReadOnlyFile file;
+                if (!io::ReadOnlyFile::open(pack.path, file, failure) ||
+                    !bytes(file, 0, index_size, image, failure, stop) || !u64(image, 0x7a8, bank, failure) ||
+                    !u32(image, 8, generation, failure)) {
+                    return false;
+                }
+                bank = bank == bank_a ? bank_b : bank_a;
+            }
+            std::ranges::sort(rows, {}, &Row::key);
+            const auto size = rows.size() * 20;
+            const auto padded = (size + 4095) & ~std::size_t{4095};
+            std::fill_n(image.begin() + bank, padded, 0);
+            for (std::size_t i = 0; i < rows.size(); ++i) {
+                put(image, bank + i * 20, rows[i].key);
+                put(image, bank + i * 20 + 8, rows[i].packed);
+                put(image, bank + i * 20 + 16, rows[i].decoded, 4);
+            }
+            Bytes hash;
+            if (!index_digest(ByteSpan(image).subspan(bank, size), hash, failure, stop)) {
                 return false;
             }
-            if (stop.stop_requested()) {
-                DeleteFileW(path.c_str());
-                failure = diagnostics::cancellation_failure();
+            if (pack.table) {
+                io::WritableFile index_file;
+                if (!io::WritableFile::open(pack.path, io::FileCreation::open_existing, index_file, failure) ||
+                    !index_file.write_at(bank, std::as_bytes(ByteSpan(image).subspan(bank, padded)), failure, stop) ||
+                    !index_file.flush(failure) || !index_file.close(failure)) {
+                    return false;
+                }
+            }
+            std::fill_n(image.begin(), bank_a, 0);
+            put(image, 0, 0x1700034950414bULL);
+            put(image, 8, generation + 1, 4);
+            put(image, 16, 1);
+            put(image, 24, index_size);
+            std::ranges::copy(hash, image.begin() + 0x130);
+            put(image, 0x788, rows.size());
+            put(image, 0x798, extent);
+            put(image, 0x7a0, rows.size());
+            put(image, 0x7a8, bank);
+            put(image, 0x7b0, size);
+            put(image, 0x7c0, bank_a);
+            put(image, 0x7d8, bank_a);
+            return io::publish_atomically(pack.path, std::as_bytes(std::span(image)), failure, stop);
+        }
+        bool load_package(Package &pack, diagnostics::Failure &failure, std::stop_token stop) {
+            OpenedIndex opened;
+            if (!open_index(pack.path, opened, failure, stop) ||
+                !u64(opened.table->header, 0x798, pack.extent, failure)) {
                 return false;
+            }
+            pack.table = opened.table;
+            if (pack.extent % 4096 || pack.extent > capacity ||
+                std::ranges::any_of(pack.table->rows, [&](const Row &r) {
+                return r.offset() > pack.extent || r.size() > pack.extent - r.offset();
+            })) {
+                failure = invalid("Invalid XPAK published extent");
+                return false;
+            }
+            const auto data = sibling(pack.path, L".xpakdata");
+            bool present;
+            if (!regular(data, present, failure)) {
+                return false;
+            }
+            std::error_code error;
+            if (pack.extent && (!present || std::filesystem::file_size(data, error) < pack.extent || error)) {
+                failure = invalid("Missing or truncated XPAK data");
+                return false;
+            }
+            return true;
+        }
+        bool initialize(
+            const std::filesystem::path &dir, Packages &packs, diagnostics::Failure &failure, std::stop_token stop) {
+            if (!settings(dir, failure, stop)) {
+                return false;
+            }
+            for (unsigned i = 0; i < slots; ++i) {
+                Package pack;
+                pack.path = slot_path(dir, i);
+                bool present;
+                if (!regular(pack.path, present, failure)) {
+                    return false;
+                }
+                if (!present) {
+                    std::vector<Row> empty;
+                    if (!commit_index(pack, empty, 0, failure, stop)) {
+                        return false;
+                    }
+                }
+                if (i < active_slots) {
+                    if (!load_package(pack, failure, stop)) {
+                        return false;
+                    }
+                    packs[i] = std::move(pack);
+                }
+            }
+            return true;
+        }
+        struct Object {
+            Row row;
+            ByteSpan wire;
+            /// @brief 仅下载发布时借用，旧包迁移不携带请求。
+            Pending *request = nullptr;
+        };
+        bool compare_object(const Package &pack,
+            const Row &row,
+            const Object &item,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            if (row.size() != item.wire.size() || row.decoded != item.row.decoded ||
+                ((row.packed ^ item.row.packed) & 1)) {
+                failure = invalid("Conflicting XPAK descriptor");
+                return false;
+            }
+            io::ReadOnlyFile input;
+            Bytes data;
+            if (!io::ReadOnlyFile::open(sibling(pack.path, L".xpakdata"), input, failure) ||
+                !bytes(input, row.offset(), row.size(), data, failure, stop)) {
+                return false;
+            }
+            if (!std::ranges::equal(data, item.wire)) {
+                failure = invalid("Conflicting XPAK bytes");
+                return false;
+            }
+            return true;
+        }
+        /// @brief 在锁内先按键核对已发布对象，再向有余量的槽位追加。只覆盖未发布尾部，绝不回收旧对象。
+        bool append(
+            Packages &packs, const std::vector<Object> &objects, diagnostics::Failure &failure, std::stop_token stop) {
+            std::array<std::vector<Object>, active_slots> delta;
+            std::array<std::uint64_t, active_slots> sizes{};
+            std::map<std::uint64_t, Object> seen;
+            for (const auto &obj : objects) {
+                const auto [it, added] = seen.emplace(obj.row.key, obj);
+                if (!added) {
+                    if (!std::ranges::equal(it->second.wire, obj.wire) || it->second.row.decoded != obj.row.decoded ||
+                        ((it->second.row.packed ^ obj.row.packed) & 1)) {
+                        failure = invalid("Conflicting XPAK object in batch");
+                        return false;
+                    }
+                    continue;
+                }
+                bool found = false;
+                for (const auto &pack : packs) {
+                    const auto &rows = pack.table->rows;
+                    auto match = std::ranges::lower_bound(rows, obj.row.key, {}, &Row::key);
+                    if (match != rows.end() && match->key == obj.row.key) {
+                        if (!compare_object(pack, *match, obj, failure, stop)) {
+                            return false;
+                        }
+                        if (obj.request) {
+                            obj.request->success = true;
+                        }
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) {
+                    continue;
+                }
+                const auto padded = (obj.wire.size() + 4095) & ~std::uint64_t{4095};
+                for (unsigned i = 0; i < active_slots; ++i) {
+                    const auto limit = capacity - (i + 1 == active_slots ? (200ULL << 20) : 0);
+                    if (packs[i].extent + sizes[i] + padded <= limit &&
+                        packs[i].table->rows.size() + delta[i].size() < max_rows) {
+                        sizes[i] += padded;
+                        delta[i].push_back(obj);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    failure = {"cache_full", "No writable XPAK slot has space. Existing objects were retained."};
+                    return false;
+                }
+            }
+            for (unsigned i = 0; i < active_slots; ++i) {
+                if (delta[i].empty()) {
+                    continue;
+                }
+                auto &pack = packs[i];
+                auto rows = pack.table->rows;
+                auto extent = pack.extent;
+                auto path = sibling(pack.path, L".xpakdata");
+                bool present;
+                io::WritableFile data;
+                if (!regular(path, present, failure) ||
+                    !io::WritableFile::open(path,
+                        present ? io::FileCreation::open_existing : io::FileCreation::create_new,
+                        data,
+                        failure)) {
+                    return false;
+                }
+                constexpr std::array<std::byte, 4096> zero{};
+                for (const auto &obj : delta[i]) {
+                    rows.push_back({obj.row.key,
+                        ((extent / 128) << 32) | (obj.wire.size() << 1) | (obj.row.packed & 1),
+                        obj.row.decoded});
+                    if (!data.write_at(extent, std::as_bytes(obj.wire), failure, stop)) {
+                        return false;
+                    }
+                    extent += obj.wire.size();
+                    const auto pad = (4096 - extent % 4096) % 4096;
+                    if (pad && !data.write_at(extent, std::span(zero).first(pad), failure, stop)) {
+                        return false;
+                    }
+                    extent += pad;
+                }
+                if (!data.flush(failure) || !data.close(failure) || !commit_index(pack, rows, extent, failure, stop)) {
+                    return false;
+                }
+                // 头已发布。即使调用方刚取消，也需结清该槽位的逐对象回读。
+                if (!load_package(pack, failure, {})) {
+                    return false;
+                }
+                for (const auto &obj : delta[i]) {
+                    const auto &published = pack.table->rows;
+                    auto match = std::ranges::lower_bound(published, obj.row.key, {}, &Row::key);
+                    if (match == published.end() || match->key != obj.row.key) {
+                        failure = invalid("New XPAK entry missing");
+                        return false;
+                    }
+                    if (!compare_object(pack, *match, obj, failure, {})) {
+                        return false;
+                    }
+                    if (obj.request) {
+                        obj.request->success = true;
+                    }
+                }
+            }
+            return true;
+        }
+
+        std::filesystem::path lock_path(const std::filesystem::path &dir) {
+            return dir.parent_path() / L"xpak_cache.lock";
+        }
+        /// @brief 旧回执只用于迁移。逐项检查线数据、原生解码、摘要，发布并回读一致后才退役对应的三件套。
+        bool import_legacy(const std::filesystem::path &dir,
+            const Streams &streams,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            io::FileLock writer;
+            if (!io::FileLock::acquire(lock_path(dir), writer, failure, stop)) {
+                return false;
+            }
+            std::vector<std::filesystem::path> paths;
+            if (!packages(dir, paths, failure, stop)) {
+                return false;
+            }
+            std::erase_if(paths, [](const auto &path) {
+                auto name = path.filename().native();
+                return name.size() != 21 || name.find_first_not_of(L"0123456789", 6) != 14;
+            });
+            if (paths.empty()) {
+                return true;
+            }
+            bool legacy_present;
+            if (!regular(dir / L"writer.lock", legacy_present, failure)) {
+                return false;
+            }
+            io::FileLock legacy_lock;
+            Packages packs;
+            if (!io::FileLock::acquire(dir / L"writer.lock", legacy_lock, failure, stop) ||
+                !initialize(dir, packs, failure, stop)) {
+                return false;
+            }
+            std::vector<Bytes> buffers;
+            std::vector<Object> objects;
+            std::size_t total = 0;
+            for (const auto &path : paths) {
+                for (const auto *extension : {L".xpak", L".xpakdata", L".meta"}) {
+                    bool present;
+                    if (!regular(sibling(path, extension), present, failure)) {
+                        return false;
+                    }
+                    if (!present) {
+                        failure = invalid("Incomplete legacy XPAK package");
+                        return false;
+                    }
+                }
+                OpenedIndex opened;
+                io::ReadOnlyFile data;
+                auto input = std::make_shared<io::ReadOnlyFile>();
+                std::shared_ptr<const Metadata> meta;
+                if (!open_index(path, opened, failure, stop) ||
+                    !io::ReadOnlyFile::open(sibling(path, L".meta"), *input, failure) ||
+                    !metadata(input, meta, failure, stop) ||
+                    !io::ReadOnlyFile::open(sibling(path, L".xpakdata"), data, failure)) {
+                    return false;
+                }
+                std::uint64_t published;
+                if (!u64(opened.table->header, 0x798, published, failure)) {
+                    return false;
+                }
+                if (published != data.opened_observation().size || opened.table->rows.empty()) {
+                    failure = invalid("Legacy XPAK data length mismatch");
+                    return false;
+                }
+                if (meta->objects.size() != opened.table->rows.size()) {
+                    failure = invalid("Legacy KAPI receipt count mismatch");
+                    return false;
+                }
+                for (const auto &row : opened.table->rows) {
+                    auto entry = meta->objects.find(row.offset());
+                    if (entry == meta->objects.end()) {
+                        failure = invalid("Missing legacy KAPI receipt");
+                        return false;
+                    }
+                    auto &wire = buffers.emplace_back();
+                    Bytes decoded;
+                    std::string raw_hash, decoded_hash;
+                    const auto &r = entry->second;
+                    if (!bytes(data, row.offset(), row.size(), wire, failure, stop) ||
+                        !digest(wire, raw_hash, failure, stop) ||
+                        !streams.decode_download(wire, row.key, row.decoded, decoded, failure, stop) ||
+                        !digest(decoded, decoded_hash, failure, stop)) {
+                        return false;
+                    }
+                    if (r.entry.key != std::format("{:016x}", row.key) || r.entry.flags != (row.packed & 1) ||
+                        r.entry.size != wire.size() || r.decoded_size != decoded.size() || r.wire_sha256 != raw_hash ||
+                        r.decoded_sha256 != decoded_hash) {
+                        failure = invalid("Legacy KAPI receipt validation failed");
+                        return false;
+                    }
+                    objects.push_back({row, wire});
+                    total += wire.size();
+                }
+                if (total >= 64 * 1024 * 1024 || path == paths.back()) {
+                    if (!append(packs, objects, failure, stop)) {
+                        return false;
+                    }
+                    buffers.clear();
+                    objects.clear();
+                    total = 0;
+                }
+            }
+            std::error_code error;
+            for (const auto &path : paths) {
+                for (const auto *ext : {L".xpak", L".meta", L".xpakdata"}) {
+                    std::filesystem::remove(sibling(path, ext), error);
+                    if (error) {
+                        failure = io_failure(error);
+                        return false;
+                    }
+                }
+                const std::lock_guard guard(cache_mutex);
+                indices.erase(path);
+            }
+            // 旧目录不再由旧写入器使用，成功退役后仅清理空的旧版锁文件。
+            legacy_lock = io::FileLock{};
+            if (std::filesystem::file_size(dir / L"writer.lock", error) == 0 && !error) {
+                std::filesystem::remove(dir / L"writer.lock", error);
             }
             return true;
         }
@@ -531,318 +900,45 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
                 cache_context(failure, "create native cache directory", directory);
                 return false;
             }
-            // 跨进程锁只覆盖回执复核、封包与发布，不覆盖 HTTP、解码或 GPU 工作。
+
             io::FileLock writer;
-            if (!io::FileLock::acquire(directory / L"writer.lock", writer, failure, stop)) {
-                cache_context(failure, "lock native cache publication", directory / L"writer.lock");
+            Packages packs;
+            if (!io::FileLock::acquire(lock_path(directory), writer, failure, stop) ||
+                !initialize(directory, packs, failure, stop)) {
                 return false;
             }
-            std::vector<std::filesystem::path> paths;
-            if (!packages(directory, true, paths, failure, stop)) {
-                return false;
-            }
-            std::vector<Receipt> existing;
-            for (const auto &path : paths) {
-                io::ReadOnlyFile index_input;
-                if (!io::ReadOnlyFile::open(path, index_input, failure)) {
-                    cache_context(failure, "open published native cache index", path);
-                    return false;
-                }
-                auto index_file = std::make_shared<io::ReadOnlyFile>(std::move(index_input));
-                std::shared_ptr<const Index> table;
-                if (!index(index_file, table, failure, stop)) {
-                    cache_context(failure, "read published native cache index", path);
-                    return false;
-                }
-                const bool relevant = std::ranges::any_of(batch, [&](const auto &item) {
-                    const auto &d = item->descriptor;
-                    const auto row = std::ranges::lower_bound(table->rows, d.key, {}, &Row::key);
-                    return row != table->rows.end() && row->key == d.key;
-                });
-                if (!relevant) {
-                    continue;
-                }
-                io::ReadOnlyFile input;
-                if (!io::ReadOnlyFile::open(sibling(path, L".meta"), input, failure)) {
-                    cache_context(failure, "open published native cache receipts", sibling(path, L".meta"));
-                    return false;
-                }
-                auto file = std::make_shared<io::ReadOnlyFile>(std::move(input));
-                std::shared_ptr<const Metadata> meta;
-                if (!metadata(file, meta, failure, stop)) {
-                    cache_context(failure, "read published native cache receipts", file->path());
-                    return false;
-                }
-                for (const auto &[offset, receipt] : meta->objects) {
-                    existing.push_back(receipt);
-                }
-            }
-            std::vector<std::shared_ptr<Pending>> objects;
-            std::vector<std::pair<std::shared_ptr<Pending>, std::shared_ptr<Pending>>> duplicates;
-            storage::Document document{{}, schema};
-            std::uint64_t extent = 0;
+            std::vector<Object> objects;
             for (const auto &item : batch) {
                 if (item->stop.stop_requested()) {
                     item->failure = diagnostics::cancellation_failure();
                     continue;
                 }
                 const auto &d = item->descriptor;
-                std::string wire_hash, decoded_hash;
-                if (!digest(item->wire, wire_hash, item->failure, item->stop) ||
-                    !digest(item->decoded, decoded_hash, item->failure, item->stop)) {
-                    continue;
-                }
-                const auto old = std::ranges::find_if(existing, [&](const Receipt &receipt) {
-                    return receipt.entry.extra.empty() && same_identity(receipt.entry, d.identity) &&
-                        receipt.url == d.url;
-                });
-                if (old != existing.end()) {
-                    if (old->wire_sha256 != wire_hash || old->decoded_sha256 != decoded_hash ||
-                        old->decoded_size != d.decoded_size) {
-                        item->failure = {"ambiguous_stream", "Published native cache differs from downloaded object"};
-                    } else {
-                        item->success = true;
-                    }
-                    continue;
-                }
-                const auto same = std::ranges::find_if(objects, [&](const auto &previous) {
-                    return previous->descriptor.identity == d.identity && previous->descriptor.url == d.url;
-                });
-                if (same != objects.end()) {
-                    if (!std::ranges::equal((*same)->wire, item->wire) ||
-                        !std::ranges::equal((*same)->decoded, item->decoded)) {
-                        item->failure = {"ambiguous_stream", "Concurrent native cache objects disagree"};
-                    } else {
-                        duplicates.emplace_back(item, *same);
-                    }
-                    continue;
-                }
-                objects.push_back(item);
-                Receipt receipt{extent, {d.identity, {}}, d.url, d.decoded_size, wire_hash, decoded_hash, {}};
-                document.objects.push_back(std::move(receipt));
-                extent = (extent + item->wire.size() + 4095) & ~std::uint64_t{4095};
+                objects.push_back(
+                    {{d.key, d.flags, static_cast<std::uint32_t>(d.decoded_size)}, item->wire, item.get()});
             }
-            if (objects.empty()) {
-                return true;
-            }
-            // 保留原生固定索引布局；每包最多 64 MiB（单个原生对象可超过此软目标）。
-            Bytes native(index_size);
-            std::copy_n(std::array<std::uint8_t, 8>{'K', 'A', 'P', 'I', 3, 0, 23, 0}.begin(), 8, native.begin());
-            put(native, 8, 1, 4);
-            put(native, 16, 1);
-            put(native, 24, index_size);
-            put(native, 0x788, objects.size());
-            put(native, 0x798, extent);
-            put(native, 0x7a0, objects.size());
-            put(native, 0x7a8, bank_a);
-            put(native, 0x7b0, objects.size() * 20);
-            put(native, 0x7c0, bank_a);
-            put(native, 0x7d8, bank_a);
-            std::vector<Row> rows;
-            for (std::size_t n = 0; n < objects.size(); ++n) {
-                const auto &d = objects[n]->descriptor;
-                rows.push_back({d.key,
-                    ((document.objects[n].offset / 128) << 32) | (std::uint64_t(d.wire_size) << 1) | d.flags,
-                    static_cast<std::uint32_t>(d.decoded_size)});
-            }
-            std::ranges::sort(rows, {}, &Row::key);
-            for (std::size_t n = 0; n < rows.size(); ++n) {
-                put(native, bank_a + n * 20, rows[n].key);
-                put(native, bank_a + n * 20 + 8, rows[n].packed);
-                put(native, bank_a + n * 20 + 16, rows[n].decoded, 4);
-            }
-            Bytes hash;
-            if (!index_digest(ByteSpan(native).subspan(bank_a, rows.size() * 20), hash, failure, {})) {
+            if (!append(packs, objects, failure, stop)) {
                 return false;
             }
-            std::copy(hash.begin(), hash.end(), native.begin() + 0x130);
-            std::string text;
-            if (const auto json_error = glz::write<serialization::JsonWriteOptions{}>(document, text)) {
-                failure = invalid(glz::format_error(json_error, text));
-                return false;
-            }
-            std::uint32_t next_segment = 1;
-            for (const auto &published : paths) {
-                std::string name;
-                if (!io::encode_path(published.filename(), name, failure)) {
-                    return false;
-                }
-                if (name.starts_with("cache_") && name.ends_with("_2.xpak")) {
-                    std::uint32_t number = 0;
-                    const auto digits = std::string_view(name).substr(6, name.size() - 13);
-                    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), number);
-                    if (parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size()) {
-                        if (number == UINT32_MAX) {
-                            failure = invalid(
-                                localization::message("message.cdn-cache.owned_kapi_segment_numbers_exhausted"));
-                            return false;
-                        }
-                        next_segment = (std::max)(next_segment, number + 1);
-                    }
+            for (const auto &item : batch) {
+                if (item->failure.code.empty()) {
+                    item->success = true;
                 }
             }
-            std::filesystem::path path;
-            for (std::uint32_t n = next_segment;; ++n) {
-                std::filesystem::path name;
-                if (!io::decode_path(std::format("cache_{:08}_2.xpak", n), name, failure)) {
-                    return false;
-                }
-                auto candidate = directory / name;
-                bool occupied = false;
-                for (const auto *extension : {L".xpak", L".xpakdata", L".meta"}) {
-                    std::filesystem::file_status status;
-                    if (!io::query_link_status(sibling(candidate, extension), status, failure)) {
-                        return false;
-                    }
-                    occupied = occupied || std::filesystem::exists(status);
-                }
-                std::filesystem::file_status staging_status;
-                if (!io::query_link_status(
-                        directory / (L".staging-" + candidate.stem().native()), staging_status, failure)) {
-                    return false;
-                }
-                if (!occupied && !std::filesystem::exists(staging_status)) {
-                    path = std::move(candidate);
-                    break;
-                }
-                if (n == UINT32_MAX) {
-                    failure = invalid(localization::message("message.cdn-cache.owned_kapi_segment_numbers_exhausted"));
-                    return false;
-                }
-            }
-            Unpublished publication;
-            publication.staging_directory = directory / (L".staging-" + path.stem().native());
-            if (!std::filesystem::create_directory(publication.staging_directory, error)) {
-                failure = io_failure(error ? error : std::make_error_code(std::errc::file_exists));
-                cache_context(failure, "create private native staging package", publication.staging_directory);
-                return false;
-            }
-            const auto staged_index = publication.staging_directory / path.filename();
-            const auto data_path = sibling(staged_index, L".xpakdata");
-            const auto meta_path = sibling(staged_index, L".meta");
-            // 三件套全部在不参与枚举的子目录写完、flush、关闭和核验，再逐文件发布。
-            if (!io::publish_new_atomically(data_path, [&](const io::StreamWriter &write, diagnostics::Failure &issue) {
-                const Bytes padding(4096);
-                for (const auto &item : objects) {
-                    if (!write(std::as_bytes(item->wire), issue)) {
-                        return false;
-                    }
-                    const auto tail = (4096 - item->wire.size() % 4096) % 4096;
-                    if (tail && !write(std::as_bytes(std::span(padding).first(tail)), issue)) {
-                        return false;
-                    }
-                }
-                return true;
-            }, failure, stop)) {
-                cache_context(failure, "stage/flush/publish native cache data", data_path);
-                return false;
-            }
-            publication.files.push_back(data_path);
-            if (!io::publish_new_atomically(meta_path, [&](const io::StreamWriter &write, diagnostics::Failure &issue) {
-                return write(std::as_bytes(std::span(text)), issue);
-            }, failure, stop)) {
-                cache_context(failure, "stage/flush/publish native cache receipts", meta_path);
-                return false;
-            }
-            publication.files.push_back(meta_path);
-            // 使用同一原生索引和回执解析器核验封包；校验句柄在正式索引提交前释放。
-            if (!write_index(staged_index, native, objects.size(), failure, stop)) {
-                cache_context(failure, "stage/flush native cache index", staged_index);
-                return false;
-            }
-            publication.files.push_back(staged_index);
-            const bool verified = [&](diagnostics::Failure &issue) {
-                io::ReadOnlyFile index_input, data_input, meta_input;
-                if (!io::ReadOnlyFile::open(staged_index, index_input, issue)) {
-                    return false;
-                }
-                auto index_file = std::make_shared<io::ReadOnlyFile>(std::move(index_input));
-                std::shared_ptr<const Index> parsed_index;
-                if (!index(index_file, parsed_index, issue, stop)) {
-                    return false;
-                }
-                if (!io::ReadOnlyFile::open(data_path, data_input, issue) ||
-                    !io::ReadOnlyFile::open(meta_path, meta_input, issue)) {
-                    return false;
-                }
-                auto meta_file = std::make_shared<io::ReadOnlyFile>(std::move(meta_input));
-                std::shared_ptr<const Metadata> parsed;
-                if (!metadata(meta_file, parsed, issue, stop)) {
-                    return false;
-                }
-                if (data_input.opened_observation().size != extent || parsed->objects.size() != objects.size()) {
-                    issue = invalid("Staged native cache extent or receipt count differs");
-                    return false;
-                }
-                for (std::size_t n = 0; n < objects.size(); ++n) {
-                    Bytes actual;
-                    if (!bytes(data_input, document.objects[n].offset, objects[n]->wire.size(), actual, issue, stop)) {
-                        return false;
-                    }
-                    if (!std::ranges::equal(actual, objects[n]->wire)) {
-                        issue = invalid("Staged native cache bytes differ from verified download");
-                        return false;
-                    }
-                }
-                return index_file->verify(issue) && data_input.verify(issue) && meta_file->verify(issue);
-            }(failure);
-            if (!verified) {
-                cache_context(failure, "verify complete staged native package", staged_index);
-                return false;
-            }
-            for (const auto *extension : {L".xpakdata", L".meta", L".xpak"}) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const auto from = sibling(staged_index, extension);
-                const auto to = sibling(path, extension);
-                // 不使用 REPLACE_EXISTING；索引最后可见是提交点，不是三文件原子事务。
-                if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH)) {
-                    failure = io_failure(std::error_code(static_cast<int>(GetLastError()), std::system_category()));
-                    cache_context(failure, "publish native cache destination", to);
-                    cache_context(failure, "move verified native cache staging file", from);
-                    return false;
-                }
-                publication.files.push_back(to);
-            }
-            publication.committed = true;
-            for (const auto &item : objects) {
-                item->success = true;
-            }
-            for (const auto &[duplicate, owner] : duplicates) {
-                duplicate->success = owner->success;
-            }
-            return true;
-        }
-        struct OpenedIndex {
-            std::shared_ptr<const io::ReadOnlyFile> file;
-            std::shared_ptr<const Index> table;
-        };
-        bool open_index(const std::filesystem::path &path,
-            OpenedIndex &output,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            io::ReadOnlyFile input;
-            if (!io::ReadOnlyFile::open(path, input, failure)) {
-                cache_context(failure, "open native cache index", path);
-                return false;
-            }
-            auto file = std::make_shared<io::ReadOnlyFile>(std::move(input));
-            std::shared_ptr<const Index> table;
-            if (!index(file, table, failure, stop)) {
-                return false;
-            }
-            output = {std::move(file), std::move(table)};
             return true;
         }
     } // namespace
-
+    bool migrate(
+        const std::filesystem::path &dir, const Streams &streams, diagnostics::Failure &failure, std::stop_token stop) {
+        return import_legacy(dir, streams, failure, stop);
+    }
     struct ReadSession::Directory {
         std::filesystem::path path;
         bool owned = false;
         std::vector<std::filesystem::path> paths;
         std::vector<OpenedIndex> indices;
+        std::unordered_map<std::uint64_t, std::vector<std::size_t>> by_key;
+        std::vector<std::size_t> unavailable;
     };
 
     bool ReadSession::prepare(
@@ -850,7 +946,7 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         auto input = std::make_shared<Directory>();
         input->path = path;
         input->owned = owned;
-        if (!packages(path, owned, input->paths, failure, stop)) {
+        if (!packages(path, input->paths, failure, stop)) {
             return false;
         }
         input->indices.resize(input->paths.size());
@@ -863,16 +959,30 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
                 return false;
             }
         }
+        for (std::size_t i = 0; i < input->indices.size(); ++i) {
+            auto &entry = input->indices[i];
+            if (!entry.table) {
+                input->unavailable.push_back(i);
+                continue;
+            }
+            for (const auto &row : entry.table->rows) {
+                input->by_key[row.key].push_back(i);
+            }
+            // 自有包只追加，快照持有已发布的偏移；不把阻止后续写入的文件句柄带到预览文档中。
+            if (owned) {
+                entry.file.reset();
+            }
+        }
         directory = std::move(input);
         return true;
     }
 
     bool ReadSession::verify(diagnostics::Failure &failure, std::stop_token stop) const {
-        if (!directory) {
+        if (!directory || directory->owned) {
             return true;
         }
         std::vector<std::filesystem::path> paths;
-        if (!packages(directory->path, directory->owned, paths, failure, stop)) {
+        if (!packages(directory->path, paths, failure, stop)) {
             return false;
         }
         if (paths != directory->paths) {
@@ -899,11 +1009,22 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         std::optional<diagnostics::Failure> mismatch;
         const auto *snapshot = session ? session->directory.get() : nullptr;
         std::vector<std::filesystem::path> paths;
-        if (!snapshot && !packages(directory, owned, paths, operation_failure, stop)) {
+        if (!snapshot && !packages(directory, paths, operation_failure, stop)) {
             return false;
         }
         const auto &candidates = snapshot ? snapshot->paths : paths;
-        for (std::size_t i = 0; i < candidates.size(); ++i) {
+        std::vector<std::size_t> selected;
+        if (snapshot) {
+            if (auto it = snapshot->by_key.find(d.key); it != snapshot->by_key.end()) {
+                selected = it->second;
+            }
+            selected.insert(selected.end(), snapshot->unavailable.begin(), snapshot->unavailable.end());
+        } else {
+            for (std::size_t i = 0; i < candidates.size(); ++i) {
+                selected.push_back(i);
+            }
+        }
+        for (const auto i : selected) {
             const auto &path = candidates[i];
             if (diagnostics::Failure loaded_failure; ![&]() -> bool {
                 OpenedIndex opened;
@@ -918,21 +1039,6 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
                 auto row = std::ranges::lower_bound(table->rows, d.key, {}, &Row::key);
                 if (row == table->rows.end() || row->key != d.key) {
                     return true;
-                }
-                std::shared_ptr<io::ReadOnlyFile> meta_file;
-                std::shared_ptr<const Metadata> meta;
-                if (owned) {
-                    io::ReadOnlyFile input;
-                    if (!io::ReadOnlyFile::open(sibling(path, L".meta"), input, loaded_failure)) {
-                        cache_context(loaded_failure, "open native cache receipts", sibling(path, L".meta"));
-                        return false;
-                    }
-                    meta_file = std::make_shared<io::ReadOnlyFile>(std::move(input));
-                    std::shared_ptr<const Metadata> receipt;
-                    if (!metadata(meta_file, receipt, loaded_failure, stop)) {
-                        return false;
-                    }
-                    meta = std::move(receipt);
                 }
                 io::ReadOnlyFile data_file;
                 if (!io::ReadOnlyFile::open(sibling(path, L".xpakdata"), data_file, loaded_failure)) {
@@ -968,49 +1074,13 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
                             invalid(localization::message("message.cdn-cache.kapi_object_exceeds_published_extent"));
                         return false;
                     }
-                    const Receipt *receipt = nullptr;
-                    if (owned) {
-                        const auto item = meta->objects.find(row->offset());
-                        if (item == meta->objects.end()) {
-                            loaded_failure =
-                                invalid(localization::message("message.cdn-cache.owned_kapi_receipt_missing"));
-                            return false;
-                        }
-                        receipt = &item->second;
-                        if (!receipt->entry.extra.empty() || !same_identity(receipt->entry, d.identity) ||
-                            receipt->url != d.url) {
-                            continue;
-                        }
-                    }
                     Bytes wire;
                     if (!bytes(*data, row->offset(), row->size(), wire, loaded_failure, stop)) {
                         return false;
                     }
-                    if (receipt) {
-                        std::string actual;
-                        if (!digest(wire, actual, loaded_failure, stop)) {
-                            return false;
-                        }
-                        if (receipt->wire_sha256 != actual) {
-                            loaded_failure =
-                                invalid(localization::message("message.cdn-cache.owned_kapi_wire_digest_differs"));
-                            return false;
-                        }
-                    }
                     std::vector<std::uint8_t> decoded;
                     if (!streams.decode_download(wire, d.key, d.decoded_size, decoded, loaded_failure, stop)) {
                         return false;
-                    }
-                    if (receipt) {
-                        std::string actual;
-                        if (!digest(decoded, actual, loaded_failure, stop)) {
-                            return false;
-                        }
-                        if (receipt->decoded_size != decoded.size() || receipt->decoded_sha256 != actual) {
-                            loaded_failure =
-                                invalid(localization::message("message.cdn-cache.owned_kapi_decoded_digest_differs"));
-                            return false;
-                        }
                     }
                     if (found && found->data.bytes != decoded) {
                         loaded_failure = diagnostics::Failure{"ambiguous_stream",
@@ -1026,18 +1096,14 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
                         return false;
                     }
 
-                    if (meta_file) {
-                        if (!meta_file->verify(loaded_failure)) {
-                            return false;
-                        }
-                    }
                     std::string name;
                     if (!io::encode_path(data->path(), name, loaded_failure)) {
                         return false;
                     }
                     CdnData current{{std::move(decoded), std::format("{}#{:016x}", name, d.key)}, {file, data}};
-                    if (meta_file) {
-                        current.leases.push_back(meta_file);
+                    if (owned) {
+                        // 已按键和目录描述解码成独立快照；继续保留 CDN 目录租约，释放可追加包的共享读句柄。
+                        current.leases.clear();
                     }
                     found = std::move(current);
                 }
@@ -1068,8 +1134,8 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         ByteSpan decoded,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        if (wire.size() != d.wire_size || decoded.size() != d.decoded_size || wire.empty() ||
-            wire.size() > 0x3fffffff || decoded.size() > UINT32_MAX || d.flags > 1) {
+        if (wire.size() != d.wire_size || decoded.size() != d.decoded_size || wire.empty() || wire.size() > 0x4000000 ||
+            decoded.size() > 0x3fffffff || d.flags > 1) {
             operation_failure = invalid(localization::message("message.cdn-cache.owned_kapi_publication_sizes_differ"));
             return false;
         }
@@ -1088,7 +1154,7 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         auto item = std::make_shared<Pending>();
         item->descriptor = d;
         item->wire = wire;
-        item->decoded = decoded;
+
         item->stop = stop;
         std::unique_lock lock(state->mutex);
         state->ready.push_back(item);
@@ -1100,10 +1166,7 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
                 continue;
             }
             state->writing = true;
-            // 上限固定，不因后续到达延长；单线程调用也可自行完成首包。
-            state->changed.wait_until(lock, std::chrono::steady_clock::now() + std::chrono::milliseconds(12), [] {
-                return false;
-            });
+            // 只合并已就绪对象，批次预算不影响原生槽位选择。
             std::vector<std::shared_ptr<Pending>> batch;
             std::uint64_t size = 0;
             while (!state->ready.empty() && batch.size() < max_rows) {
@@ -1151,6 +1214,5 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
             }
         };
         trim(indices);
-        trim(receipts);
     }
 } // namespace qcodex::asset_readers::ff25::native::cdn_cache

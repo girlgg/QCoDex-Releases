@@ -1,0 +1,57 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.terrain_holes",
+    "version": 1,
+    "name": "BF terrain hole coverage",
+    "description": "VisualTerrain primary height grid depth",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "terrain.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "terrainMaskedDepth",
+    "param": [
+      {
+        "name": "mask_xz",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false,
+    "fragment_entry": "terrainCoverage",
+    "texture": [
+      {
+        "name": "hole_mask",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

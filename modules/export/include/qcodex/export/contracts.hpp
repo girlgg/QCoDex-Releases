@@ -6,6 +6,9 @@
 #include <stop_token>
 #include <qcodex/export/options.hpp>
 
+namespace qcodex::composition {
+    struct GraphSnapshot;
+}
 namespace qcodex::exporting {
     /**
      * @brief 既有目标的跳过、报错、覆盖或重命名策略。
@@ -22,6 +25,7 @@ namespace qcodex::exporting {
     struct TaskSettings {
         ExistingFiles existing = ExistingFiles::skip;
         bool stop_on_failure = false;
+        bool live = false;
     };
     /**
      * @brief 提供方声明的格式身份、资产类型及可用导出器绑定。
@@ -63,6 +67,8 @@ namespace qcodex::exporting {
         std::optional<Binding> binding;
         std::optional<Selection> selection;
         std::string output_name;
+        /// @brief 冻结输入序号与请求目标下标，均从零开始。
+        std::uint64_t input_index = 0, target_index = 0;
     };
     /**
      * @brief 按资产标识、完整冻结引用或目录筛选选择导出范围。
@@ -83,16 +89,32 @@ namespace qcodex::exporting {
         std::optional<std::uint64_t> generation;
     };
     /**
-     * @brief 一次完整导出请求，按值捕获来源上下文、范围、输出和格式参数。
+     * @brief 一个文件目标的输出路径、命名与冲突策略，按绑定选择导出格式。
      */
-    struct Request {
-        source::SourceContext installation;
-        Scope scope;
+    struct TargetRequest {
         std::filesystem::path output;
-        TaskSettings settings;
         std::vector<Selection> selections;
         std::string filename = "{name}";
         bool individual_directories = false;
+        ExistingFiles existing = ExistingFiles::skip;
+        /// @brief 通过目录关联的本机工程会话提交并等待回执，不发布独立文件。
+        bool live = false;
+    };
+    /// @brief 插件确认的工程操作，saved 区分内存修改与已保存的内容包。
+    struct ProjectReceipt {
+        std::string id, revision, state, project, message;
+        bool saved = false;
+        /// @brief 实时附件的实际写入与本机复用，不含入口清单。
+        std::uint64_t written_blocks = 0, reused_blocks = 0, written_bytes = 0, reused_bytes = 0;
+    };
+    /// @brief 一次目录快照，按资产顺序依次交付每个文件目标。空目标列表无效。
+    struct Request {
+        source::SourceContext installation;
+        Scope scope;
+        std::vector<TargetRequest> targets;
+        /// @brief 完整拼装由图提供根和成员范围。规划时冻结副本并保留来源租约。
+        std::shared_ptr<const composition::GraphSnapshot> assembly;
+        bool stop_on_failure = false;
     };
     /**
      * @brief 能力检查中同一绑定的分组、样例引用和可用导出器。
@@ -127,6 +149,8 @@ namespace qcodex::exporting {
      */
     struct PlanInfo {
         Request request;
+        /// @brief 来源数。total 和 unsupported 以交付为单位。
+        std::uint64_t input_count = 0;
         std::uint64_t total = 0, unsupported = 0;
         std::optional<std::uint64_t> generation;
         std::string sha256;
@@ -164,11 +188,20 @@ namespace qcodex::exporting {
         std::vector<localization::Text> diagnostics;
         /// @brief 本次执行的原始失败，供消费边界记录系统错误和消息身份；未尝试 / 取消项不记录。
         std::optional<diagnostics::Failure> failure;
+        /// @brief 对应计划中的来源与交付目标，跳过及失败也保留。
+        std::uint64_t input_index = 0, target_index = 0;
+        std::optional<ProjectReceipt> project;
     };
     /**
      * @brief 批量导出实际成果与取消状态，已写出文件不因迟到取消被伪装为回滚。
      */
     struct Report {
+        /// @brief 根来源、模型 LOD 与绑定骨架的读取尝试及复用次数，含预取，不含附件。
+        std::uint64_t source_reads = 0, source_reuses = 0;
+        /// @brief 准备时实际打开和复核复用的冻结来源组次数，与编码次数分开统计。
+        std::uint64_t opened_groups = 0, reused_groups = 0;
+        /// @brief 批量配置读取实际构建、复用的提供方解析结果数。
+        std::uint64_t package_builds = 0, package_hits = 0;
         std::uint64_t total = 0, succeeded = 0, failed = 0, skipped = 0, unsupported = 0, cancelled_items = 0;
         bool cancelled = false;
         std::filesystem::path report_path;

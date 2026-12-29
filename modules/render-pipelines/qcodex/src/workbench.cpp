@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/localization/message.hpp>
+#include <qcodex/forward/scene_decals.hpp>
 #include <set>
 
 namespace qcodex::pipeline {
@@ -24,6 +25,18 @@ namespace qcodex::pipeline {
         std::stop_token stop) const {
         SceneGeometry result;
         if (!project_forward(shared_from_this(), input, materials, display, result, operation_failure, stop)) {
+            return false;
+        }
+        // 只有工作台消费静态投射图集。地形贴花由地形路径独立准备。
+        const auto decals =
+            std::visit([]<class T>(const std::shared_ptr<const T> &source) -> std::span<const asset::SceneDecals> {
+            if constexpr (std::is_same_v<T, asset::SourceModel>) {
+                return {};
+            } else {
+                return source->scene.decals;
+            }
+        }, input);
+        if (!decals.empty() && !prepare_static_decals(decals, result.decals, operation_failure, stop)) {
             return false;
         }
         // 只有工作台的线框 pass 使用去重边表。索引已经包含细分网格的顶点偏移。
@@ -62,7 +75,7 @@ namespace qcodex::pipeline {
         SceneGeometry &output,
         diagnostics::Failure &failure,
         std::stop_token stop) const {
-        if (!prepare_material_primitive(std::move(instance), shape, output, failure, stop)) {
+        if (!prepare_material_primitive(*this, std::move(instance), shape, true, output, failure, stop)) {
             return false;
         }
         output.pipeline = shared_from_this();

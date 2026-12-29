@@ -3,6 +3,7 @@
 #include <map>
 #include "rotation_math.hpp"
 #include <limits>
+#include <xmmintrin.h>
 
 namespace qcodex::animation {
     namespace a = asset;
@@ -87,6 +88,33 @@ namespace qcodex::animation {
             return target;
         }
 
+        /** @brief 原生浮点轨道的最短弧归一化线性插值。
+         * @note 点积为零时取反后端点。保持分组求和、倒平方根估计与两次修正顺序。
+         */
+        a::Vec4 sample_quaternion(const a::Vec4 &left, const a::Vec4 &right, float t) {
+            const auto dot = [](__m128 x, __m128 y) {
+                const auto xyzw = _mm_mul_ps(x, y);
+                const auto pairs = _mm_add_ps(_mm_shuffle_ps(xyzw, xyzw, 0xb1), xyzw);
+                return _mm_add_ps(_mm_shuffle_ps(pairs, pairs, 0x4e), pairs);
+            };
+            const auto a0 = _mm_loadu_ps(left.data());
+            const auto a1 = _mm_loadu_ps(right.data());
+            const auto weight = _mm_set1_ps(t);
+            const auto q = _mm_cvtss_f32(dot(a0, a1)) > 0 ? _mm_add_ps(a0, _mm_mul_ps(_mm_sub_ps(a1, a0), weight))
+                                                          : _mm_sub_ps(a0, _mm_mul_ps(_mm_add_ps(a1, a0), weight));
+            const auto norm = dot(q, q);
+            const auto half = _mm_set1_ps(.5f);
+            const auto scaled = _mm_mul_ps(half, norm);
+            auto inv = _mm_rsqrt_ps(norm);
+            for (int i = 0; i < 2; ++i) {
+                const auto error = _mm_sub_ps(half, _mm_mul_ps(_mm_mul_ps(inv, inv), scaled));
+                inv = _mm_add_ps(inv, _mm_mul_ps(error, inv));
+            }
+            a::Vec4 output;
+            _mm_storeu_ps(output.data(), _mm_mul_ps(q, inv));
+            return output;
+        }
+
         a::Vec4 relative(a::Vec4 target, float weight) {
             const float sign = std::signbit(target[3]) ? -1.f : 1.f;
             a::Vec4 r = {sign * weight * target[0],
@@ -103,19 +131,14 @@ namespace qcodex::animation {
             return r;
         }
 
-        a::Vec3 translation_record(const SampledCurve &curve,
-            const a::Bone &bone,
-            a::AnimTranslationSpace space,
-            a::AnimPlaybackMode mode) {
+        a::Vec3 translation_record(
+            const SampledCurve &curve, const a::Bone &bone, a::AnimTranslationSpace space, a::AnimPlaybackMode mode) {
             const bool target = mode == a::AnimPlaybackMode::lerp_to_target;
-            auto value = curve.translation ? (target ? curve.translation->target : curve.translation->additive)
-                                           : a::Vec3{};
-            if (const auto &basis = bone.translation_basis;
-                basis && space == a::AnimTranslationSpace::local_position) {
+            auto value =
+                curve.translation ? (target ? curve.translation->target : curve.translation->additive) : a::Vec3{};
+            if (const auto &basis = bone.translation_basis; basis && space == a::AnimTranslationSpace::local_position) {
                 for (std::size_t c = 0; c < value.size(); ++c) {
-                    value[c] = basis->scale != 0
-                        ? (value[c] - (target ? basis->offset[c] : 0.f)) / basis->scale
-                        : 0.f;
+                    value[c] = basis->scale != 0 ? (value[c] - (target ? basis->offset[c] : 0.f)) / basis->scale : 0.f;
                 }
             }
             return value;
@@ -168,14 +191,15 @@ namespace qcodex::animation {
                     }
                 }
                 break;
+            case C::trans_float:
             case C::trans_byte:
             case C::trans_u16:
             case C::trans_static:
             case C::zero_trans: {
                 const auto value = translation_record(curve, bone, space, mode);
                 for (std::size_t n = 0; n < value.size(); ++n) {
-                    pose.translation[n] += weight *
-                        (mode == M::lerp_to_target ? value[n] - pose.translation[n] : value[n]);
+                    pose.translation[n] +=
+                        weight * (mode == M::lerp_to_target ? value[n] - pose.translation[n] : value[n]);
                 }
                 break;
             }
@@ -201,6 +225,10 @@ namespace qcodex::animation {
                     return {};
                 } else if constexpr (std::is_same_v<T, a::Vec2>) {
                     return a::Vec4{0, 0, value[0], value[1]};
+                } else if constexpr (std::is_same_v<T, a::Vec4>) {
+                    return value;
+                } else if constexpr (std::is_same_v<T, a::AnimTrack<a::Vec4>>) {
+                    return sample_track(value, frame, sample_quaternion);
                 } else if constexpr (std::is_same_v<T, a::AnimI4>) {
                     return a::Vec4{float(value[0]) / 32767.f,
                         float(value[1]) / 32767.f,
@@ -221,6 +249,10 @@ namespace qcodex::animation {
                     return {};
                 } else if constexpr (std::is_same_v<T, a::Vec3>) {
                     return SampledTranslation{value, value};
+                } else if constexpr (std::is_same_v<T, a::AnimTrack<a::Vec4>>) {
+                    const auto raw = sampled(value, frame);
+                    const a::Vec3 position{raw[0], raw[1], raw[2]};
+                    return SampledTranslation{position, position};
                 } else {
                     const auto raw = sampled(value, frame);
                     const float divisor =
@@ -315,6 +347,7 @@ namespace qcodex::animation {
                     case C::rot2d_static:
                     case C::rot3d_static:
                         return curve.rotation.has_value() && !curve.translation;
+                    case C::trans_float:
                     case C::trans_byte:
                     case C::trans_u16:
                     case C::trans_static:
@@ -360,9 +393,8 @@ namespace qcodex::animation {
                 // 将参考姿态投到曲线累积域，最终姿态再按骨骼基准还原。
                 if (const auto &basis = bone.translation_basis) {
                     for (std::size_t c = 0; c < local.translation.size(); ++c) {
-                        local.translation[c] = basis->scale != 0
-                            ? (local.translation[c] - basis->offset[c]) / basis->scale
-                            : 0.f;
+                        local.translation[c] =
+                            basis->scale != 0 ? (local.translation[c] - basis->offset[c]) / basis->scale : 0.f;
                     }
                 }
             }
@@ -687,8 +719,14 @@ namespace qcodex::animation {
                 step.weight = layer.weight;
                 step.before = pose.locals[*trace_bone];
             }
-            if (!apply_sample(
-                    skeleton, pose.locals, layer.binding, layer.sample, layer.mode, layer.weight, {}, operation_failure)) {
+            if (!apply_sample(skeleton,
+                    pose.locals,
+                    layer.binding,
+                    layer.sample,
+                    layer.mode,
+                    layer.weight,
+                    {},
+                    operation_failure)) {
                 return false;
             }
             if (tracing) {

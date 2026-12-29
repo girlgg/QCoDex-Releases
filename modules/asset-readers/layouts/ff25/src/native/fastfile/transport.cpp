@@ -236,6 +236,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 return false;
             }
             QCODEX_MEASURE_SCOPE(Ff25::DecompressBlock);
+            QCODEX_MEASURE_COUNT(Ff25::DecompressedBlocks, 1);
             if (!decode(packed, out, failure)) {
                 return false;
             }

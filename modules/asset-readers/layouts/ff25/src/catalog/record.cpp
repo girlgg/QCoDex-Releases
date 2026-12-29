@@ -1,4 +1,6 @@
+#include <qcodex/asset_readers/iw_fastfile/script_file.hpp>
 #include "../native/model_record.hpp"
+#include "../native/particle_system.hpp"
 #include <qcodex/asset/scene.hpp>
 #include <qcodex/localization/message.hpp>
 #include "record.hpp"
@@ -225,53 +227,48 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     diagnostics::Failure{"record_size_mismatch", "The source is shorter than its native text root"};
                 return true;
             }
+            if (rawfile) {
+                FileStorage storage{FileStorage::Kind::raw};
+                std::uint32_t packed;
+                if (!ff::u32(bytes, layout.at("packed_length"), packed, failure) ||
+                    !ff::u32(bytes, layout.at("plain_length"), storage.plain, failure) ||
+                    !ff::u32(bytes, layout.at("export_path_key"), storage.key, failure)) {
+                    return false;
+                }
+                storage.compressed = packed != 0;
+                record.data_partial = false;
+                return project_file(record, storage, bytes.subspan(root_size), failure, stop);
+            }
             auto fields = source_words(bytes.first(root_size), layout.words);
             locate_fields(fields, asset::DataPosition{std::nullopt, source->range.offset, true});
-            auto &slot = native_slot(fields, layout.at(rawfile ? "buffer" : "value"));
+            auto &slot = native_slot(fields, layout.at("value"));
             const auto token = data_word(slot.encoding->bytes);
             asset::DataReadRule rule{.count = bytes.size() - root_size,
                 .stride = 1,
                 .offset_base = "Immediately after the root",
                 .target = asset::DataPosition{std::nullopt, source->range.offset + root_size, true}};
             asset::LocalizedEntry localized;
-            if (!rawfile) {
-                native::strings::Codec codec;
-                if (diagnostics::Failure issue; !native::strings::codec(installation.text_encoding, codec, issue)) {
-                    record.data_failure = std::move(issue);
-                    return true;
-                }
-                if (!bounded_localize(
-                        bytes, source->range, layout, record.asset.ordinal, localized, failure, stop, codec)) {
-                    return false;
-                }
+            native::strings::Codec codec;
+            if (diagnostics::Failure issue; !native::strings::codec(installation.text_encoding, codec, issue)) {
+                record.data_failure = std::move(issue);
+                return true;
+            }
+            if (!bounded_localize(
+                    bytes, source->range, layout, record.asset.ordinal, localized, failure, stop, codec)) {
+                return false;
             }
             if (!token) {
                 slot.value = std::monostate{};
                 slot.state = DataFieldState::empty_reference;
-            } else if (rawfile || localized.raw) {
+            } else if (localized.raw) {
                 asset::DataValue::Object views;
-                if (rawfile) {
-                    const bool packed = data_word(bytes.subspan(layouts.rawfile.at("packed_length"), 4)) != 0;
-                    views.push_back(
-                        bounded_bytes(source, root_size, "Stored payload", packed ? "packed bytes" : "bytes"));
-                    rule.count_offset =
-                        packed ? layouts.rawfile.at("packed_length") : layouts.rawfile.at("plain_length");
-                    rule.count_width = 4;
-                    rule.condition = layouts.rawfile_plain_suffix == 1
-                        ? "Packed length when nonzero, otherwise plain length plus one"
-                        : std::format("Packed length when nonzero, otherwise plain length plus {}",
-                              layouts.rawfile_plain_suffix);
-                    rule.branch = packed ? "Packed inline" : "Plain inline";
-                    slot.navigation_field = 0;
-                } else {
-                    views.push_back(bounded_bytes(source, root_size, "Encoded string", "NUL-terminated bytes"));
-                    views.back().data.state = DataFieldState::decoded;
-                    if (localized.text) {
-                        views.push_back({"Decoded text", {*localized.text}, {}, asset::DataFieldRole::view});
-                    }
-                    rule.condition = "Read through the terminating NUL";
-                    rule.branch = "Inline CString";
+                views.push_back(bounded_bytes(source, root_size, "Encoded string", "NUL-terminated bytes"));
+                views.back().data.state = DataFieldState::decoded;
+                if (localized.text) {
+                    views.push_back({"Decoded text", {*localized.text}, {}, asset::DataFieldRole::view});
                 }
+                rule.condition = "Read through the terminating NUL";
+                rule.branch = "Inline CString";
                 slot.summary = asset::DataSymbol{token, {}};
                 slot.value = std::move(views);
                 slot.read_rule = std::make_shared<const asset::DataReadRule>(std::move(rule));
@@ -289,7 +286,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
             }
             record.data = std::make_shared<const asset::DataValue>(asset::DataValue{std::move(fields)});
-            record.data_partial = rawfile || localized.decode_error.has_value();
+            record.data_partial = localized.decode_error.has_value();
             return true;
         }
 
@@ -3229,7 +3226,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         const catalog::IReferences *references,
-        bool include_body) try {
+        bool include_body,
+        asset::RecordBatch *batch) try {
         qcodex::asset_readers::ff25::catalog_detail::Occurrence target;
         if (!occurrence(ref, target, operation_failure)) {
             return false;
@@ -3375,13 +3373,16 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             return true;
         }
         std::shared_ptr<const qcodex::asset_readers::ff25::native::fastfile::PackageGraph> graph;
+        // 文件载荷只读已绑定的数组，不需要为每个发生项重建字段观察图。
+        const bool file_payload = e->kind == 64 || e->kind == 65 || e->kind == 71;
         const ff::zone::Scope scope{.mode = ff::zone::Scope::Mode::available,
             .type_hash = target.type,
             .capture = target.type == 0xddc67364 || target.type == 0xd2e4d060 || target.type == 0xc69eb639 ||
                 data_record_captures_positions(target.type),
             .ordinal = static_cast<std::size_t>(target.ordinal),
             .isolate_failures = true,
-            .observe_fields = target.type == 0xddc67364 || observed_record_type(target.type)};
+            .observe_fields = target.type == 0xddc67364 || (!file_payload && observed_record_type(target.type)),
+            .batch = file_payload || target.type == 0xc8f5d7e2 || target.type == 0x0121073c ? batch : nullptr};
         std::optional<ff::PackageRequest> request;
         if ((data_record_resolves_references(target.type) || animation_definition_references(target.type) ||
                 e->kind == 259) &&
@@ -3477,7 +3478,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
         if (data_record_type(target.type)) {
             diagnostics::Failure projection_failure;
-            if (!project_record_data(*graph, header, target.type, out, projection_failure, stop, references)) {
+            if (!project_record_data(*graph,
+                    header,
+                    target.type,
+                    out,
+                    projection_failure,
+                    stop,
+                    references,
+                    installation.text_encoding)) {
                 if (projection_failure.kind == diagnostics::FailureKind::cancelled) {
                     operation_failure = std::move(projection_failure);
                     return false;
@@ -3506,13 +3514,31 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
         } else if (observed_record_type(target.type)) {
             diagnostics::Failure projection_failure;
-            if (!project_observed_record(*graph, header, out, projection_failure, stop, references)) {
+            if (!project_observed_record(
+                    *graph, header, out, projection_failure, stop, references, installation.text_encoding)) {
                 if (projection_failure.kind == diagnostics::FailureKind::cancelled) {
                     operation_failure = std::move(projection_failure);
                     return false;
                 }
                 out.dependencies.clear();
                 out.data_failure = std::move(projection_failure);
+            }
+        }
+        if (e->kind == 58 && !include_body && out.data) {
+            auto particle = std::make_shared<asset::ParticleRecord>();
+            diagnostics::Failure issue;
+            if (native::inspect_particle_components(*graph,
+                    header,
+                    native.name_key.value_or(native.key) & ff::zone::name_mask,
+                    *particle,
+                    issue,
+                    stop)) {
+                out.particles = std::move(particle);
+            } else if (!asset::isolatable_content_error(issue.code)) {
+                operation_failure = std::move(issue);
+                return false;
+            } else {
+                out.record.diagnostics.push_back({issue.code, issue.message});
             }
         }
         if (request) {

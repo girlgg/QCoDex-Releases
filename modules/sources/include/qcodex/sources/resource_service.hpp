@@ -25,6 +25,15 @@ namespace qcodex::sources {
         std::span<const source::FormatDescriptor>,
         source::SourceContext &operation_output,
         diagnostics::Failure &operation_failure);
+    /// @brief 目录持久化的已绑定输入。仅在本次枚举核对主文件和配对文件后标记为可复用。
+    struct DiscoveryInput {
+        source::FormatIdentity identity;
+        std::string adapter_revision;
+        source::ObservedFile primary;
+        std::optional<source::ObservedFile> companion;
+        bool verified = false;
+    };
+    using DiscoveryInputs = std::map<std::filesystem::path, DiscoveryInput>;
     /**
      * @brief 持有格式适配器并组织只读探测、明确根扫描与来源复核。
      */
@@ -44,7 +53,8 @@ namespace qcodex::sources {
             source::FolderDiscovery &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token cancel = {},
-            const source::LibraryProgressSink &progress = {}) const;
+            const source::LibraryProgressSink &progress = {},
+            DiscoveryInputs *prior = nullptr) const;
         [[nodiscard]] std::span<const source::FormatDescriptor> formats() const noexcept {
             return format_service;
         }

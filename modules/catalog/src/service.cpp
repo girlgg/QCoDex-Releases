@@ -14,6 +14,9 @@ namespace qcodex::catalog {
                 std::filesystem::path directory,
                 std::stop_token cancel)
                 : service(service), installation(installation), directory(std::move(directory)), cancel(cancel) {}
+            /// @brief 仅在精确查询落空并索取目录覆盖时尝试验证一次。原查询始终使用冻结视图。
+            mutable std::function<bool(diagnostics::Failure &)> check_directory;
+
             bool reference_revision(std::string &output, diagnostics::Failure &failure) const override {
                 const auto *view = session(failure);
                 if (!view || !view->reference_revision(output, failure)) {
@@ -31,7 +34,76 @@ namespace qcodex::catalog {
                 auto scoped = request;
                 scoped.source_directory = this->directory;
                 const auto *view = session(failure);
-                return view && view->query(output, failure, scoped);
+                if (!view || !view->query(output, failure, scoped)) {
+                    return false;
+                }
+                const auto &status = output.status;
+                if (!check_directory || !scoped.references_only || !scoped.count_only || !scoped.include_summary ||
+                    status.complete || !status.generation || status.freshness == "changed" || status.source_errors ||
+                    status.identity_pending_sources) {
+                    return true;
+                }
+                QCODEX_MEASURE_SCOPE(Catalog::MapDirectoryPreparation);
+                const auto check = std::move(check_directory);
+                if (!check(failure)) {
+                    return false;
+                }
+                // 只接收相同目录、来源修订和名称视图的完整性证明。发生变化时交给外层整图重读。
+                ReadSession current;
+                std::string before, after;
+                CatalogPage verified;
+                if (!service.read_session(installation, current, failure, cancel) ||
+                    !view->reference_revision(before, failure) || !current.reference_revision(after, failure) ||
+                    !current.query(verified, failure, scoped)) {
+                    return false;
+                }
+                if (before == after && verified.status.catalog_id == status.catalog_id &&
+                    verified.status.generation == status.generation && verified.status.complete) {
+                    output.status = std::move(verified.status);
+                    QCODEX_MEASURE_COUNT(Catalog::MapDirectoryVerified, 1);
+                }
+                return true;
+            }
+            bool reference_window(const std::filesystem::path &,
+                std::string_view type,
+                std::string_view domain,
+                std::span<const ReferenceKey> keys,
+                std::uint32_t limit,
+                std::vector<std::vector<asset::AssetRef>> &rows,
+                diagnostics::Failure &failure) const override {
+                const auto *view = session(failure);
+                return view && view->reference_window(this->directory, type, domain, keys, limit, rows, failure);
+            }
+            bool match_direct_names(const std::filesystem::path &,
+                std::string_view type,
+                std::uint64_t (*hash_name)(std::string_view),
+                std::uint64_t key,
+                std::vector<std::string> &ids,
+                diagnostics::Failure &failure) const override {
+                const auto *view = session(failure);
+                return view && view->match_direct_names(this->directory, type, hash_name, key, ids, failure);
+            }
+            bool reference(std::string_view id, asset::AssetRef &output, diagnostics::Failure &failure) const override {
+                const auto *view = session(failure);
+                asset::AssetRef ref;
+                if (!view || !view->reference(id, ref, failure) || !in_directory(ref, failure)) {
+                    return false;
+                }
+                output = std::move(ref);
+                return true;
+            }
+            bool verify_references(
+                std::span<const asset::AssetRef> batch, diagnostics::Failure &failure) const override {
+                const auto *view = session(failure);
+                if (!view) {
+                    return false;
+                }
+                for (const auto &ref : batch) {
+                    if (!in_directory(ref, failure)) {
+                        return false;
+                    }
+                }
+                return view->verify_references(batch, failure);
             }
             bool asset(
                 std::string_view id, catalog::CatalogEntry &output, diagnostics::Failure &failure) const override {
@@ -40,13 +112,7 @@ namespace qcodex::catalog {
                     return false;
                 }
                 catalog::CatalogEntry result;
-                if (!view->asset(id, result, failure)) {
-                    return false;
-                }
-                if (io::path_key(result.ref.source_path.parent_path()) != io::path_key(this->directory)) {
-                    failure = {"source_changed",
-                        localization::message(
-                            "message.service.referenced_asset_belongs_to_a_different_resource_directory")};
+                if (!view->asset(id, result, failure) || !in_directory(result.ref, failure)) {
                     return false;
                 }
                 output = std::move(result);
@@ -54,6 +120,16 @@ namespace qcodex::catalog {
             }
 
         private:
+            bool in_directory(const asset::AssetRef &ref, diagnostics::Failure &failure) const {
+                if (io::path_key(ref.source_path.parent_path()) != io::path_key(directory)) {
+                    failure = {"source_changed",
+                        localization::message(
+                            "message.service.referenced_asset_belongs_to_a_different_resource_directory")};
+                    return false;
+                }
+                return true;
+            }
+
             const ReadSession *session(diagnostics::Failure &failure) const {
                 if (!this->read_session) {
                     ReadSession view;
@@ -118,7 +194,8 @@ namespace qcodex::catalog {
         std::shared_ptr<const asset::SourceRecord> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        bool include_body) const {
+        asset::RecordProjection projection,
+        asset::RecordBatch *batch) const {
         SourceRead prepared;
         catalog::CatalogEntry current;
         if (!prepare_read(installation, ref, current, prepared, operation_failure, stop)) {
@@ -137,7 +214,7 @@ namespace qcodex::catalog {
         }
         SourceReferences references(*this, installation, context->asset_root, stop);
         if (!source_service.record_shared(
-                installation, ref, out_input_value, operation_failure, stop, &references, include_body)) {
+                installation, ref, out_input_value, operation_failure, stop, &references, projection, batch)) {
             return false;
         }
         auto out = std::move(out_input_value);
@@ -328,39 +405,50 @@ namespace qcodex::catalog {
         if (!prepare_read(installation, ref, current_asset_entry, prepared, operation_failure, stop)) {
             return false;
         }
-        if (std::move(current_asset_entry).ref != ref) {
-            operation_failure = diagnostics::Failure{"source_changed", "Catalog geometry preview reference changed"};
+        const source::SourceContext *member;
+        if (!source_service.context(installation, ref, member, operation_failure, stop)) {
             return false;
         }
 
-        const source::SourceContext *read_2;
-        if (!source_service.context(installation, ref, read_2, operation_failure, stop)) {
-            return false;
+        const auto read_geometry = [&](asset::GeometryPreviewSource &output) {
+            SourceReferences references(*this, installation, member->asset_root, stop);
+            const auto *scene = std::get_if<asset::SceneReadOptions>(&options);
+            if (scene && scene->map_base && scene->select_model_lods) {
+                references.check_directory = [&](diagnostics::Failure &failure) {
+                    return detail::ensure_directory(*this, *state, database, installation, failure, stop) &&
+                        verify_read(installation, ref, current_asset_entry, prepared, failure, stop);
+                };
+            }
+            return source_service.geometry_preview(
+                installation, ref, options, output, operation_failure, stop, &references);
+        };
+        asset::GeometryPreviewSource result;
+        if (!read_geometry(result)) {
+            if (operation_failure.code != "dependency_index_incomplete") {
+                return false;
+            }
+            QCODEX_MEASURE_SCOPE(Catalog::GeometryDirectoryRetry);
+            // 必须先退出旧来源图，不能把新扫描的缺失证明补进旧目录快照。
+            result = {};
+            operation_failure = {};
+            if (!detail::ensure_directory(*this, *state, database, installation, operation_failure, stop) ||
+                !verify_read(installation, ref, current_asset_entry, prepared, operation_failure, stop)) {
+                return false;
+            }
+            if (!read_geometry(result)) {
+                return false;
+            }
         }
-
-        SourceReferences references(*this, installation, (*std::move(read_2)).asset_root, stop);
-        asset::GeometryPreviewSource result_input_value;
-        if (!source_service.geometry_preview(
-                installation, ref, options, result_input_value, operation_failure, stop, &references)) {
-            return false;
-        }
-        auto result = std::move(result_input_value);
         if (!std::visit([&](const auto &value) -> bool {
             return verify_receipt(installation, *value, prepared, operation_failure, stop);
         }, result)) {
             return false;
         }
 
-        catalog::CatalogEntry read_3;
-        if (!verify_read(installation, ref, read_3, prepared, operation_failure, stop)) {
+        if (!verify_read(installation, ref, current_asset_entry, prepared, operation_failure, stop)) {
             return false;
         }
-        if (std::move(read_3).ref != ref) {
-            operation_failure =
-                diagnostics::Failure{"source_changed", "Catalog geometry preview source changed during reading"};
-            return false;
-        }
-        if ((stop).stop_requested()) {
+        if (stop.stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
         }

@@ -724,8 +724,8 @@ FFContributions ff_lighting_with_response(Surface s, MaterialSurfaceResponse a, 
     if (frame.environment.y > 0.0 && (frame.viewport.w & 256u) == 0u) {
         float3 radiance = scene_specular_environment(reflect(-s.view_dir, n), saturate(1.0 - gloss));
         result.coefficient += (sh_irradiance(n) * self.ambient.x + sh_irradiance(-n) * transmission)
-            * ff_diffuse_fraction(response) * frame.environment.y;
-        result.residual += radiance * response * frame.environment.y * (self.directional ? self.ambient.y : 1.0);
+            * ff_diffuse_fraction(response) * frame.environment.y * frame.diffuse_sh[0].w;
+        result.residual += radiance * response * frame.environment.y * frame.diffuse_sh[1].w * (self.directional ? self.ambient.y : 1.0);
     }
     if (mode == 9.0) result.residual = 0.0;
     if (mode == 10.0) result.coefficient = 0.0;

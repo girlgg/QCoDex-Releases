@@ -11,6 +11,7 @@
 #include "images.hpp"
 #include "model_record.hpp"
 #include <bit>
+#include <cmath>
 #include <format>
 #include <limits>
 
@@ -1526,11 +1527,6 @@ namespace qcodex::asset_readers::ff25::native {
             return std::bit_cast<float>(sign | (0x38000000u + (exponent << 23u) + (mantissa << 13u)));
         }
 
-        const FeatureRecord *expanded_terrain(const fastfile::PackageGraph &graph, fastfile::zone::View header) {
-            const auto *record = graph.model_layouts().features.root_for_extent(117, header.size);
-            return record && record->wire.fields.contains("avt_enabled") ? record : nullptr;
-        }
-
         template<std::size_t Count>
         std::array<std::size_t, Count> terrain_image_offsets(const iw_fastfile::RecordLayout &layout) {
             std::array<std::size_t, Count> offsets;
@@ -1621,6 +1617,20 @@ namespace qcodex::asset_readers::ff25::native {
         }
     }
 
+    const FeatureRecord *terrain_layout(
+        const fastfile::PackageGraph &graph, fastfile::zone::View header, diagnostics::Failure &failure) {
+        std::uint32_t build;
+        const auto *profile = graph.model_layouts(header, failure, &build);
+        if (!profile) {
+            return nullptr;
+        }
+        const auto *layout = profile->features.root_for_source(117, header.size, build);
+        if (!layout) {
+            failure = {"unsupported_layout", "FF25 terrain root differs from the verified source layouts"};
+        }
+        return layout;
+    }
+
     bool read_world_terrain_decal_regions(const fastfile::PackageGraph &graph,
         fastfile::zone::View header,
         std::size_t definition_count,
@@ -1632,9 +1642,8 @@ namespace qcodex::asset_readers::ff25::native {
         if (!graph.bytes(header, root, failure)) {
             return false;
         }
-        const auto *layout = expanded_terrain(graph, header);
+        const auto *layout = terrain_layout(graph, header, failure);
         if (!layout) {
-            failure = {"unsupported_layout", "FF25 terrain root differs from the verified decal region layout"};
             return false;
         }
         const auto &descriptors = *layout->child("descriptors");
@@ -1711,9 +1720,8 @@ namespace qcodex::asset_readers::ff25::native {
         if (!graph.bytes(header, root, failure)) {
             return false;
         }
-        const auto *layout = expanded_terrain(graph, header);
+        const auto *layout = terrain_layout(graph, header, failure);
         if (!layout) {
-            failure = {"unsupported_layout", "FF25 terrain root differs from the verified high LOD layouts"};
             return false;
         }
         // SP 085A55A8 / MP 08363A78 用声明的总索引数创建 16 位索引缓冲。
@@ -1759,6 +1767,67 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
+    bool read_world_color_distribution(const fastfile::PackageGraph &graph,
+        fastfile::zone::View header,
+        WorldColorDistribution &output,
+        diagnostics::Failure &failure) {
+        namespace ff = fastfile;
+        std::uint32_t build;
+        const auto *profile = graph.model_layouts(header, failure, &build);
+        if (!profile) {
+            return false;
+        }
+        const auto *layout = profile->features.root_for_source(117, header.size, build);
+        if (!layout || !layout->wire.fields.contains("color_default")) {
+            failure = {"unsupported_layout", "Unverified terrain color distribution layout"};
+            return false;
+        }
+        ff::ByteSpan root;
+        if (!graph.bytes(header, root, failure)) {
+            return false;
+        }
+        const auto word = [&](std::size_t offset) {
+            return ff::zone::decode<std::uint32_t>(root.subspan(offset, 4));
+        };
+        const auto number = [&](std::size_t offset) {
+            return std::bit_cast<float>(word(offset));
+        };
+        WorldColorDistribution result;
+        result.value = number(layout->wire.at("color_default"));
+        if (!std::isfinite(result.value)) {
+            failure = {"invalid_content", "Non-finite instance color default"};
+            return false;
+        }
+        if (result.value < 0 &&
+            !graph.asset_field(header, layout->child("image_b")->offset, ff::zone::image_kind, result.image, failure)) {
+            return false;
+        }
+        if (result.image) {
+            const auto bounds = layout->wire.at("color_bounds");
+            const float spacing = number(layout->wire.at("color_spacing"));
+            result.dimension = word(layout->wire.at("color_dimension"));
+            if (result.dimension < 2 || !std::isfinite(spacing) || spacing <= 0) {
+                failure = {"invalid_content", "Invalid terrain color grid"};
+                return false;
+            }
+            // 视图原点在生产与采样两端抵消。原生 XY 到 texel 中心。
+            const float inverse = 1.f / float(result.dimension);
+            const float scale = inverse / spacing;
+            result.mapping = {scale,
+                scale,
+                (number(bounds + 8) + number(bounds) * .5f) * scale + .5f * inverse,
+                (number(bounds + 12) + number(bounds + 4) * .5f) * scale + .5f * inverse};
+            if (!std::ranges::all_of(result.mapping, [](float x) {
+                return std::isfinite(x);
+            })) {
+                failure = {"invalid_content", "Invalid terrain color bounds"};
+                return false;
+            }
+        }
+        output = result;
+        return true;
+    }
+
     bool read_world_terrain_texture_bindings(const fastfile::PackageGraph &graph,
         fastfile::zone::View header,
         WorldTerrainTextureBindings &output,
@@ -1769,9 +1838,8 @@ namespace qcodex::asset_readers::ff25::native {
         if (!graph.bytes(header, root, failure)) {
             return false;
         }
-        const auto *layout = expanded_terrain(graph, header);
+        const auto *layout = terrain_layout(graph, header, failure);
         if (!layout) {
-            failure = {"unsupported_layout", "FF25 terrain root differs from the verified AVT layouts"};
             return false;
         }
         // MP 021B1280 / SP 022B7AF0 仅发布原 +8 等于 1 的地形源。
@@ -3775,7 +3843,8 @@ namespace qcodex::asset_readers::ff25::native {
         const auto &uv = snapshot.uv_layers;
         if (uv.state == "decoded") {
             if (layers < 1 || layers > 4 || uv.offset != uv_at || !uv.values || uv.values->size() != count ||
-                !range_ok(uv_at, std::uint64_t(layers) * 8) || !mesh.uvs || mesh.uvs->size() != count) {
+                !range_ok(uv_at, std::uint64_t(layers) * 8) || !mesh.primary_uvs() ||
+                mesh.primary_uvs()->size() != count) {
                 failure = invalid("message.world-source.original_world_uv_range_or_count_is_invalid");
                 return false;
             }
@@ -3794,13 +3863,13 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                 }
                 for (std::size_t lane = 0; lane < 2; ++lane) {
-                    if (vertex[0][lane] != std::bit_cast<std::uint32_t>((*mesh.uvs)[n][lane])) {
+                    if (vertex[0][lane] != std::bit_cast<std::uint32_t>((*mesh.primary_uvs())[n][lane])) {
                         failure = invalid("message.world-source.original_world_float2_differs_from_primary_uv");
                         return false;
                     }
                 }
             }
-        } else if (!unresolved(uv, uv_at) || mesh.uvs) {
+        } else if (!unresolved(uv, uv_at) || mesh.primary_uvs()) {
             failure = invalid("message.world-source.original_world_uv_state_is_invalid");
             return false;
         }

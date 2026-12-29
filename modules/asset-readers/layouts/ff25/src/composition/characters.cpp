@@ -1,4 +1,5 @@
 #include <qcodex/localization/message.hpp>
+#include <qcodex/diagnostics/cancellation.hpp>
 #include "characters.hpp"
 #include <qcodex/asset/diagnostic.hpp>
 #include <qcodex/measurement/scope.hpp>
@@ -13,6 +14,23 @@
 #include <system_error>
 
 namespace qcodex::asset_readers::ff25::characters {
+    std::vector<const composition::CharacterComponent *> alias_choices(
+        const composition::CharacterSkin &skin, const composition::CharacterComponent &source) {
+        std::vector<const composition::CharacterComponent *> choices;
+        for (const auto &part : skin.components) {
+            if (part.slot == source.slot && part.alias_key == source.alias_key && part.asset && part.asset_id &&
+                part.status == composition::ComponentStatus::resolved) {
+                choices.push_back(&part);
+            }
+        }
+        return choices;
+    }
+
+    std::size_t sample_alias(std::uint32_t &state, std::size_t count) {
+        state = state * 0x343fdu + 0x269ec3u;
+        return ((state >> 17) * count) >> 15;
+    }
+
     namespace {
         namespace c = composition;
         namespace ff = native::fastfile;
@@ -56,6 +74,18 @@ namespace qcodex::asset_readers::ff25::characters {
         }
         void publish(c::CharacterSkin &skin) {
             const auto component = [&](c::CharacterSlot slot) -> const c::CharacterComponent * {
+                const auto usable = std::ranges::find_if(skin.components, [slot](const auto &part) {
+                    return part.slot == slot && part.asset && part.status == c::ComponentStatus::resolved;
+                });
+                if (usable != skin.components.end()) {
+                    if (!usable->alias_key) {
+                        return &*usable;
+                    }
+                    // 离线清单和导出需可重复。用别名键初始化独立抽样，交互选择另存会话状态。
+                    const auto choices = alias_choices(skin, *usable);
+                    auto state = static_cast<std::uint32_t>(*usable->alias_key);
+                    return choices.empty() ? nullptr : choices[sample_alias(state, choices.size())];
+                }
                 const auto found = std::ranges::find(skin.components, slot, &c::CharacterComponent::slot);
                 return found == skin.components.end() ? nullptr : &*found;
             };
@@ -69,11 +99,11 @@ namespace qcodex::asset_readers::ff25::characters {
                 const auto body = variant && configured(component(c::CharacterSlot::body_frontend))
                     ? component(c::CharacterSlot::body_frontend)
                     : component(c::CharacterSlot::body);
+                const auto auxiliary = component(c::CharacterSlot::auxiliary);
                 if (!head || !body || head->status != c::ComponentStatus::resolved ||
                     body->status != c::ComponentStatus::resolved || !head->asset_id || !body->asset_id) {
                     return {};
                 }
-                const auto auxiliary = component(c::CharacterSlot::auxiliary);
                 if (auxiliary && auxiliary->status != c::ComponentStatus::missing_definition &&
                     (auxiliary->status != c::ComponentStatus::resolved || !auxiliary->asset_id)) {
                     return {};
@@ -226,11 +256,88 @@ namespace qcodex::asset_readers::ff25::characters {
             operation_output = std::optional<std::string>{};
             return true;
         }
-        /**
-         * @brief 从角色来源布局的脚本字段读取头身及可选第三模型，保留未证实的别名选择。
-         * @note MP 2D4DD80 / SP 2D13200 按 68/70/78 三字段输出；SP 4453680 把第三键
-         *       与前两键同样解析为模型，并以空挂接标识追加到模型数组。来源键不作为运行时指针。
-         */
+        /** @brief 按 Character 的原生资产槽读取 XModelAlias，保留每一行和未命中的候选键。 */
+        bool expand_alias(const ff::PackageGraph &graph,
+            ff::zone::View header,
+            const native::FeatureField &field,
+            std::uint64_t key,
+            c::CharacterComponent part,
+            c::CharacterSkin &skin,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::optional<ff::zone::View> target;
+            if (!graph.asset_field(header, field.offset, field.kind, target, failure)) {
+                return false;
+            }
+            part.alias_key = key;
+            part.reference.reset();
+            part.name.reset();
+            part.provenance = std::format("character(61) +0x{:02x} xmodelalias {:016x}", field.offset, key);
+            const auto unavailable = [&] {
+                part.status = c::ComponentStatus::unresolved;
+                part.diagnostic = asset::DataDiagnostic{"alias_unavailable", "Character alias has no available rows"};
+                skin.components.push_back(std::move(part));
+                return true;
+            };
+            if (!target) {
+                return unavailable();
+            }
+            const auto *layouts = graph.model_layouts(*target, failure);
+            if (!layouts) {
+                return false;
+            }
+            const auto *layout = layouts->features.root_for_extent(field.kind, target->size);
+            const auto *rows = layout ? layout->child("rows") : nullptr;
+            if (!rows || rows->stride != sizeof(std::uint64_t)) {
+                failure = {"occurrence_mismatch", "Invalid XModelAlias row layout"};
+                return false;
+            }
+            ff::ByteSpan bytes;
+            std::uint64_t registered, count;
+            if (!graph.bytes(*target, bytes, failure) ||
+                !ff::u64(bytes, layout->wire.at("registered_asset_key"), registered, failure) ||
+                !ff::u64(bytes, rows->count_offset, count, failure)) {
+                return false;
+            }
+            if ((registered & mask) != key) {
+                failure = {"occurrence_mismatch", "XModelAlias registration key changed"};
+                return false;
+            }
+            if (!count) {
+                return unavailable();
+            }
+            std::optional<ff::zone::View> array;
+            if (!graph.resolve(*target, rows->offset, array, failure)) {
+                return false;
+            }
+            if (!array || count > array->size / rows->stride) {
+                failure = {"invalid_content", "XModelAlias rows exceed their source"};
+                return false;
+            }
+            if (!graph.bytes(*array, bytes, failure)) {
+                return false;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                std::uint64_t model;
+                if (!ff::u64(bytes, i * rows->stride, model, failure)) {
+                    return false;
+                }
+                auto &candidate = skin.components.emplace_back(part);
+                candidate.provenance += std::format(" row {}", i);
+                if (model & mask) {
+                    candidate.reference = model & mask;
+                } else {
+                    candidate.status = c::ComponentStatus::missing_definition;
+                }
+            }
+            return true;
+        }
+
+        /// @brief MP 6A69D40 枚举三个别名槽。6A6A5F0 对头部和附加模型优先使用直接脚本引用。
         bool campaign_character(const ff::PackageGraph &graph,
             const ff::zone::Record &record,
             c::Character &output,
@@ -274,22 +381,29 @@ namespace qcodex::asset_readers::ff25::characters {
                     return false;
                 }
                 const auto source = field->second;
-                if (!source) {
-                    std::uint64_t auxiliary_alias = 0;
-                    if (slot == c::CharacterSlot::auxiliary &&
-                        !ff::u64(bytes, root->wire.at("auxiliary_alias"), auxiliary_alias, failure)) {
-                        return false;
-                    }
-                    if (slot == c::CharacterSlot::auxiliary && auxiliary_alias == 0) {
-                        continue;
-                    }
-                    part.status = c::ComponentStatus::unsupported;
-                    part.diagnostic = asset::DataDiagnostic{"character_alias_selection_unknown",
-                        "Character61 null script source requires a verified alias selection"};
-                } else {
+                const auto *alias = root->child(slot == c::CharacterSlot::auxiliary ? "auxiliary_alias"
+                        : slot == c::CharacterSlot::body                            ? "body_alias"
+                                                                                    : "head_alias");
+                std::uint64_t token = 0;
+                if (alias && !ff::u64(bytes, alias->offset, token, failure)) {
+                    return false;
+                }
+                if (source) {
                     std::string text;
-                    if (!graph.script_string(*owner, source, text, failure)) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
                         return false;
+                    }
+                    diagnostics::Failure script_failure;
+                    if (!graph.script_string(*owner, source, text, script_failure)) {
+                        if (script_failure.code != "script_string_missing") {
+                            failure = std::move(script_failure);
+                            return false;
+                        }
+                        if (!graph.character_model_text(*owner, source, text, failure)) {
+                            return false;
+                        }
+                        part.provenance += " (XModel name)";
                     }
                     std::uint64_t key = 0;
                     if (std::string_view name = text; name.starts_with("#x4")) {
@@ -308,6 +422,15 @@ namespace qcodex::asset_readers::ff25::characters {
                     part.status = c::ComponentStatus::unresolved;
                     part.diagnostic = asset::DataDiagnostic{
                         "component_identity_not_in_catalog", "Character61 model identity is unresolved"};
+                }
+                if (alias && (token & mask) && !source) {
+                    if (!expand_alias(graph, header, *alias, token & mask, std::move(part), skin, failure, stop)) {
+                        return false;
+                    }
+                    continue;
+                }
+                if (!source) {
+                    continue;
                 }
                 skin.components.push_back(std::move(part));
             }
@@ -375,7 +498,15 @@ namespace qcodex::asset_readers::ff25::characters {
         for (const auto &record : graph.zones()[0].session->records()) {
             if (record.kind == 61 && (!ordinal || record.ordinal == *ordinal)) {
                 c::Character character;
-                if (!campaign_character(graph, record, character, operation_failure, stop)) {
+                if (names_only) {
+                    if (stop.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    if (!internal_name(graph, record.ordinal, character.names.internal_name, operation_failure)) {
+                        return false;
+                    }
+                } else if (!campaign_character(graph, record, character, operation_failure, stop)) {
                     return false;
                 }
                 out.push_back(std::move(character));
@@ -526,7 +657,8 @@ namespace qcodex::asset_readers::ff25::characters {
                             default_failure = failure("input_missing",
                                 qcodex::localization::message("message.characters.default_skin_not_materialized"));
                         }
-                        if (character.skins.empty() || !asset::isolatable_content_error(default_failure.code)) {
+                        if (character.skins.empty() || default_failure.code == "source_changed" ||
+                            !asset::isolatable_content_error(default_failure.code)) {
                             operation_failure = std::move(default_failure);
                             return false;
                         }
@@ -627,18 +759,18 @@ namespace qcodex::asset_readers::ff25::characters {
                     const catalog::CatalogEntry *selected = nullptr;
                     std::optional<asset::DataDiagnostic> resolution_issue;
                     if (found != candidates.end()) {
-                        const auto &root_record = graph.zones()[0].session->records()[character.ordinal];
-                        if (root_record.kind != 61 && found->second.size() == 1) {
+                        if (found->second.size() == 1) {
                             selected = found->second.front();
                         } else {
                             // OperatorSkin +0x30..+0x58 是模型名称键；原生 operator212
                             // 只在 +0x88/+0x90 读取模型指针，不得把名称键伪装成指针字段。
                             std::optional<ff::zone::View> target;
                             diagnostics::Failure resolution_failure;
-                            const auto use = root_record.kind == 211u ? ff::PackageGraph::NameReference::operator_model
-                                                                      : ff::PackageGraph::NameReference::regular;
+                            const auto use = ff::PackageGraph::NameReference::operator_model;
                             if (!graph.assets_by_name(8, *part.reference, target, resolution_failure, use)) {
-                                if (resolution_failure.kind == diagnostics::FailureKind::cancelled) {
+                                // 来源失效须交给目录刷新处理，不能持久化为部件缺失。
+                                if (resolution_failure.kind == diagnostics::FailureKind::cancelled ||
+                                    resolution_failure.code == "source_changed" || resolution_failure.system_error) {
                                     operation_failure = resolution_failure;
                                     return false;
                                 }
@@ -690,7 +822,10 @@ namespace qcodex::asset_readers::ff25::characters {
                     if (!selected) {
                         const bool ambiguous = found != candidates.end() && !found->second.empty();
                         part.status = c::ComponentStatus::unresolved;
-                        part.name.reset();
+                        // 脚本原文可独立核验。发生项有歧义时保留文本，仍不发布绑定。
+                        if (graph.zones()[0].session->records()[character.ordinal].kind != 61) {
+                            part.name.reset();
+                        }
                         part.asset_id.reset();
                         part.asset.reset();
                         part.evidence = c::RosterEvidence::proven_body;
@@ -804,6 +939,11 @@ namespace qcodex::asset_readers::ff25::characters {
             std::uint64_t read_8;
             if (!ff::u64(bytes, layout->wire.at("default_skin_key"), read_8, operation_failure)) {
                 return false;
+            }
+            // 与组装读取使用相同的默认皮肤判定，空键没有可查询的 operatorskin。
+            if ((read_8 & mask) == 0) {
+                operation_output.clear();
+                return true;
             }
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_9;
             if (!graph.assets_by_name(skin_slot.kind, read_8, read_9, operation_failure)) {

@@ -4,6 +4,7 @@
 #include <qcodex/localization/message.hpp>
 // glTF 2.0 model export with external buffers.
 #include "gltf.hpp"
+#include "../model.hpp"
 #include "../geometry.hpp"
 #include "../transaction.hpp"
 #include "../animation.hpp"
@@ -65,9 +66,10 @@ namespace qcodex::exporting::detail {
                 std::size_t &operation_output,
                 diagnostics::Failure &operation_failure,
                 float scale = 1,
-                bool bounds = false,
+                bool position = false,
                 bool converted = false,
-                std::optional<unsigned> target = 34962) {
+                std::optional<unsigned> target = 34962,
+                const composition::GraphNode *part = nullptr) {
                 std::vector<std::uint8_t> data;
                 data.reserve(values.size() * N * 4);
                 std::array<float, N> lo, hi;
@@ -82,9 +84,13 @@ namespace qcodex::exporting::detail {
                     }
                     auto value = values[i];
                     if constexpr (N >= 3) {
+                        if (part) {
+                            place_vector(value, *part->placement, position);
+                        }
                         if (converted) {
-                            value[1] = values[i][2];
-                            value[2] = -values[i][1];
+                            const auto y = value[1];
+                            value[1] = value[2];
+                            value[2] = -y;
                         }
                     }
                     for (std::size_t n = 0; n < N; ++n) {
@@ -108,8 +114,8 @@ namespace qcodex::exporting::detail {
                         read_1,
                         operation_failure,
                         target,
-                        bounds ? std::optional(std::vector<float>(lo.begin(), lo.end())) : std::nullopt,
-                        bounds ? std::optional(std::vector<float>(hi.begin(), hi.end())) : std::nullopt)) {
+                        position ? std::optional(std::vector<float>(lo.begin(), lo.end())) : std::nullopt,
+                        position ? std::optional(std::vector<float>(hi.begin(), hi.end())) : std::nullopt)) {
                     return false;
                 }
                 operation_output = read_1;
@@ -155,17 +161,20 @@ namespace qcodex::exporting::detail {
         format::Payload payload(const asset::ProviderPayload &p) {
             return {p.provider_id, p.format, p.version, {p.bytes.begin(), p.bytes.end()}};
         }
-        gltf_document::Skinning skin_summary(const asset::ModelGeometry &model) {
+        gltf_document::Skinning skin_summary(const ModelExport &prepared, std::size_t first) {
             std::size_t meshes = 0, vertices = 0, influences = 0;
-            for (const auto &mesh : model.meshes) {
-                if (mesh.skin) {
-                    ++meshes;
-                    vertices += mesh.skin->weights.size();
-                    for (const auto &weights : mesh.skin->weights) {
-                        influences =
-                            (std::max)(influences, static_cast<std::size_t>(std::ranges::count_if(weights, [](float v) {
-                            return v > 0;
-                        })));
+            for (std::size_t n = first; n < first + prepared.parts(); ++n) {
+                const auto count = prepared.instances(n).size();
+                for (const auto &mesh : prepared.documents[n]->model.meshes) {
+                    if (export_supported_skin(mesh)) {
+                        meshes += count;
+                        vertices += count * mesh.skin->weights.size();
+                        for (const auto &weights : mesh.skin->weights) {
+                            influences = (std::max)(influences,
+                                static_cast<std::size_t>(std::ranges::count_if(weights, [](float v) {
+                                return v > 0;
+                            })));
+                        }
                     }
                 }
             }
@@ -176,75 +185,76 @@ namespace qcodex::exporting::detail {
         }
     } // namespace
     bool write_gltf(const std::filesystem::path &path,
-        const asset::SourceModel &document,
+        const ModelExport &prepared,
+        std::size_t first,
         float scale,
-        std::span<const std::optional<std::string>> image_paths,
+        std::span<const std::vector<std::optional<std::string>>> paths,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        if (!require_exportable_model(document, operation_failure)) {
-            return false;
-        }
-
-        const auto &model = document.model;
-        const auto &appearance = *document.appearance;
+        const auto *rig = prepared.rig(first);
         Scene scene;
         scene.stop = stop;
         scene.root.nodes.emplace_back();
         std::vector<std::size_t> children;
         std::vector<std::size_t> roots{0};
         std::vector<std::size_t> skeleton_roots;
-        const auto skinning = skin_summary(model);
-        if (image_paths.size() != appearance.images.size()) {
-            operation_failure =
-                invalid(qcodex::localization::message("message.gltf.gltf_image_path_count_does_not_match_the_source"));
-            return false;
-        }
-        std::vector<std::optional<std::size_t>> image_textures(image_paths.size());
+        const auto skinning = skin_summary(prepared, first);
         bool dds = false;
-        for (std::size_t i = 0; i < image_paths.size(); ++i) {
-            if (image_paths[i]) {
-                if ((stop).stop_requested()) {
-                    operation_failure = diagnostics::cancellation_failure();
-                    return false;
-                }
+        for (std::size_t n = first; n < first + prepared.parts(); ++n) {
+            const auto &image_paths = paths[n];
+            const auto &appearance = *prepared.documents[n]->appearance;
+            if (image_paths.size() != appearance.images.size()) {
+                operation_failure = invalid(
+                    qcodex::localization::message("message.gltf.gltf_image_path_count_does_not_match_the_source"));
+                return false;
+            }
+            std::vector<std::optional<std::size_t>> image_textures(image_paths.size());
+            for (std::size_t i = 0; i < image_paths.size(); ++i) {
+                if (image_paths[i]) {
+                    if ((stop).stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
 
-                auto uri = *image_paths[i];
-                std::ranges::replace(uri, '\\', '/');
-                const auto &image = appearance.images[i].description;
-                const auto source = scene.push(
-                    scene.root.images, format::Image{asset::display_name(image.name.value_or(image.logical_key)), uri});
-                format::Texture texture;
-                std::filesystem::path decoded;
-                if (!io::decode_path(uri, decoded, operation_failure)) {
-                    return false;
-                }
-                if (decoded.extension() == L".dds") {
-                    texture.extensions = format::TextureExtensions{{source}};
-                    dds = true;
-                } else {
-                    texture.source = source;
-                }
-                image_textures[i] = scene.push(scene.root.textures, std::move(texture));
-            }
-        }
-        for (const auto &material : appearance.materials) {
-            format::MetallicRoughness pbr;
-            if (material.base_color) {
-                if (*material.base_color >= image_textures.size()) {
-                    operation_failure =
-                        invalid(qcodex::localization::message("message.gltf.gltf_base_color_image_index_out_of_range"));
-                    return false;
-                }
-                if (image_textures[*material.base_color]) {
-                    pbr.baseColorTexture = format::TextureInfo{*image_textures[*material.base_color], 0};
+                    auto uri = *image_paths[i];
+                    std::ranges::replace(uri, '\\', '/');
+                    const auto &image = appearance.images[i].description;
+                    const auto source = scene.push(scene.root.images,
+                        format::Image{asset::display_name(image.name.value_or(image.logical_key)), uri});
+                    format::Texture texture;
+                    std::filesystem::path decoded;
+                    if (!io::decode_path(uri, decoded, operation_failure)) {
+                        return false;
+                    }
+                    if (decoded.extension() == L".dds") {
+                        texture.extensions = format::TextureExtensions{{source}};
+                        dds = true;
+                    } else {
+                        texture.source = source;
+                    }
+                    image_textures[i] = scene.push(scene.root.textures, std::move(texture));
                 }
             }
-            scene.push(scene.root.materials,
-                format::Material{asset::display_name(material.name.value_or(material.logical_key)), std::move(pbr)});
+            for (const auto &material : appearance.materials) {
+                format::MetallicRoughness pbr;
+                if (material.base_color) {
+                    if (*material.base_color >= image_textures.size()) {
+                        operation_failure = invalid(
+                            qcodex::localization::message("message.gltf.gltf_base_color_image_index_out_of_range"));
+                        return false;
+                    }
+                    if (image_textures[*material.base_color]) {
+                        pbr.baseColorTexture = format::TextureInfo{*image_textures[*material.base_color], 0};
+                    }
+                }
+                scene.push(scene.root.materials,
+                    format::Material{
+                        asset::display_name(material.name.value_or(material.logical_key)), std::move(pbr)});
+            }
         }
         std::optional<std::size_t> skin_index;
-        if (model.skeleton) {
-            const auto &skeleton = *model.skeleton;
+        if (rig) {
+            const auto &skeleton = *rig;
             const auto base = scene.root.nodes.size();
             std::vector<std::vector<std::size_t>> bone_children(skeleton.bones.size());
             std::vector<std::size_t> bone_roots;
@@ -281,9 +291,7 @@ namespace qcodex::exporting::detail {
                     scale};
                 scene.push(scene.root.nodes, std::move(node));
             }
-            if (std::ranges::any_of(model.meshes, [](const auto &m) {
-                return m.skin.has_value();
-            })) {
+            if (std::holds_alternative<format::SkinSummary>(skinning)) {
                 std::vector<std::array<float, 16>> matrices;
                 for (const auto &global : bind_globals(skeleton, scale)) {
                     matrices.push_back(inverse_bind(global));
@@ -294,134 +302,166 @@ namespace qcodex::exporting::detail {
                 }
                 format::Skin skin{"reference_pose", joints, accessor};
                 if (!bone_roots.empty()) {
-                    skin.skeleton = bone_roots.front();
+                    skin.skeleton = bone_roots.size() == 1 ? bone_roots.front() : 0;
                 }
                 skin_index = scene.push(scene.root.skins, std::move(skin));
             }
             skeleton_roots = std::move(bone_roots);
         }
-        for (const auto &mesh : model.meshes) {
-            if ((stop).stop_requested()) {
-                operation_failure = diagnostics::cancellation_failure();
-                return false;
-            }
-
-            const bool skinned = mesh.skin && skin_index;
-            std::size_t read_2;
-            if (!scene.floats<3>(mesh.positions, "VEC3", read_2, operation_failure, scale, true, skinned)) {
-                return false;
-            }
-            std::map<std::string, std::size_t, std::less<>> attributes{{"POSITION", read_2}};
-            if (mesh.normals) {
-                std::size_t read_3;
-                if (!scene.floats<3>(*mesh.normals, "VEC3", read_3, operation_failure, 1, false, skinned)) {
-                    return false;
-                }
-                attributes["NORMAL"] = read_3;
-            }
-            if (mesh.tangents) {
-                std::size_t read_4;
-                if (!scene.floats<4>(*mesh.tangents, "VEC4", read_4, operation_failure, 1, false, skinned)) {
-                    return false;
-                }
-                attributes["TANGENT"] = read_4;
-            }
-            if (mesh.uvs) {
-                std::size_t read_5;
-                if (!scene.floats<2>(*mesh.uvs, "VEC2", read_5, operation_failure)) {
-                    return false;
-                }
-                attributes["TEXCOORD_0"] = read_5;
-            }
-            std::vector<std::uint8_t> indices;
-            indices.reserve(mesh.triangles.size() * 12);
-            for (std::size_t n = 0; n < mesh.triangles.size(); ++n) {
-                if (n % 4096 == 0) {
+        std::size_t offset = 0;
+        for (std::size_t doc = first; doc < first + prepared.parts(); ++doc) {
+            const auto &document = *prepared.documents[doc];
+            const auto &appearance = *document.appearance;
+            for (const auto *part : prepared.instances(doc)) {
+                for (std::size_t m = 0; m < document.model.meshes.size(); ++m) {
+                    const auto &mesh = document.model.meshes[m];
                     if ((stop).stop_requested()) {
                         operation_failure = diagnostics::cancellation_failure();
                         return false;
                     }
-                }
-                for (const auto value : mesh.triangles[n]) {
-                    u32(indices, value);
-                }
-            }
-            std::size_t index;
-            if (!scene.accessor(indices, mesh.triangles.size() * 3, "SCALAR", 5125, index, operation_failure, 34963)) {
-                return false;
-            }
-            if (mesh.skin) {
-                const auto &skin = *mesh.skin;
-                const auto sets = std::ranges::any_of(skin.weights,
-                                      [](const auto &w) {
-                    return std::ranges::any_of(w.begin() + 4, w.end(), [](float v) {
-                        return v > 0;
-                    });
-                })
-                    ? 2u
-                    : 1u;
-                for (unsigned set = 0; set < sets; ++set) {
-                    std::vector<std::uint8_t> joints;
-                    std::vector<std::array<float, 4>> weights;
-                    weights.reserve(skin.weights.size());
-                    joints.reserve(skin.joints.size() * 8);
-                    for (std::size_t i = 0; i < skin.weights.size(); ++i) {
-                        if (i % 4096 == 0) {
+
+                    const bool skinned = skin_index && export_supported_skin(mesh);
+                    std::size_t read_2;
+                    if (!scene.floats<3>(
+                            mesh.positions, "VEC3", read_2, operation_failure, scale, true, skinned, 34962, part)) {
+                        return false;
+                    }
+                    std::map<std::string, std::size_t, std::less<>> attributes{{"POSITION", read_2}};
+                    if (mesh.normals) {
+                        std::size_t read_3;
+                        if (!scene.floats<3>(
+                                *mesh.normals, "VEC3", read_3, operation_failure, 1, false, skinned, 34962, part)) {
+                            return false;
+                        }
+                        attributes["NORMAL"] = read_3;
+                    }
+                    if (mesh.tangents) {
+                        std::size_t read_4;
+                        if (!scene.floats<4>(
+                                *mesh.tangents, "VEC4", read_4, operation_failure, 1, false, skinned, 34962, part)) {
+                            return false;
+                        }
+                        attributes["TANGENT"] = read_4;
+                    }
+                    std::size_t uv_index = 0;
+                    for (const auto &layer : mesh.texture_coordinates()) {
+                        if (layer.empty()) {
+                            continue;
+                        }
+                        std::size_t accessor;
+                        if (!scene.floats<2>(layer, "VEC2", accessor, operation_failure)) {
+                            return false;
+                        }
+                        attributes["TEXCOORD_" + std::to_string(uv_index++)] = accessor;
+                    }
+                    std::size_t color_index = 0;
+                    for (const auto &layer : mesh.vertex_colors()) {
+                        std::vector<std::uint8_t> packed;
+                        packed.reserve(layer.size() * 4);
+                        for (const auto word : layer) {
+                            u32(packed, word);
+                        }
+                        std::size_t accessor;
+                        if (!scene.accessor(packed, layer.size(), "VEC4", 5121, accessor, operation_failure, 34962)) {
+                            return false;
+                        }
+                        scene.root.accessors[accessor].normalized = true;
+                        attributes["COLOR_" + std::to_string(color_index++)] = accessor;
+                    }
+                    std::vector<std::uint8_t> indices;
+                    indices.reserve(mesh.faces().size() * 12);
+                    for (std::size_t n = 0; n < mesh.faces().size(); ++n) {
+                        if (n % 4096 == 0) {
                             if ((stop).stop_requested()) {
                                 operation_failure = diagnostics::cancellation_failure();
                                 return false;
                             }
                         }
-                        std::array<float, 4> values;
-                        for (unsigned n = 0; n < 4; ++n) {
-                            const auto slot = set * 4 + n;
-                            values[n] = skin.weights[i][slot];
-                            u16(joints, values[n] > 0 ? skin.joints[i][slot] : 0);
+                        for (const auto value : mesh.faces()[n]) {
+                            u32(indices, value);
                         }
-                        weights.push_back(values);
                     }
-                    std::size_t read_6;
-                    if (!scene.accessor(joints, skin.joints.size(), "VEC4", 5123, read_6, operation_failure, 34962)) {
+                    std::size_t index;
+                    if (!scene.accessor(
+                            indices, mesh.faces().size() * 3, "SCALAR", 5125, index, operation_failure, 34963)) {
                         return false;
                     }
-                    attributes["JOINTS_" + std::to_string(set)] = read_6;
-                    std::size_t read_7;
-                    if (!scene.floats<4>(weights, "VEC4", read_7, operation_failure)) {
-                        return false;
+                    if (skinned) {
+                        const auto &skin = *mesh.skin;
+                        const auto sets = std::ranges::any_of(skin.weights,
+                                              [](const auto &w) {
+                            return std::ranges::any_of(w.begin() + 4, w.end(), [](float v) {
+                                return v > 0;
+                            });
+                        })
+                            ? 2u
+                            : 1u;
+                        for (unsigned set = 0; set < sets; ++set) {
+                            std::vector<std::uint8_t> joints;
+                            std::vector<std::array<float, 4>> weights;
+                            weights.reserve(skin.weights.size());
+                            joints.reserve(skin.joints.size() * 8);
+                            for (std::size_t i = 0; i < skin.weights.size(); ++i) {
+                                if (i % 4096 == 0) {
+                                    if ((stop).stop_requested()) {
+                                        operation_failure = diagnostics::cancellation_failure();
+                                        return false;
+                                    }
+                                }
+                                std::array<float, 4> values;
+                                for (unsigned n = 0; n < 4; ++n) {
+                                    const auto slot = set * 4 + n;
+                                    values[n] = skin.weights[i][slot];
+                                    u16(joints, values[n] > 0 ? mapped_joint(part, skin.joints[i][slot]) : 0);
+                                }
+                                weights.push_back(values);
+                            }
+                            std::size_t read_6;
+                            if (!scene.accessor(
+                                    joints, skin.joints.size(), "VEC4", 5123, read_6, operation_failure, 34962)) {
+                                return false;
+                            }
+                            attributes["JOINTS_" + std::to_string(set)] = read_6;
+                            std::size_t read_7;
+                            if (!scene.floats<4>(weights, "VEC4", read_7, operation_failure)) {
+                                return false;
+                            }
+                            attributes["WEIGHTS_" + std::to_string(set)] = read_7;
+                        }
                     }
-                    attributes["WEIGHTS_" + std::to_string(set)] = read_7;
+                    const auto label = part ? std::format("node_{}_mesh_{}", part->id, m)
+                                            : std::format("surface_{}_slot_{}", mesh.surface_index, mesh.material_slot);
+                    format::Primitive primitive{std::move(attributes), index, 4};
+                    const auto &binding = appearance.model_slots.at(mesh.material_slot);
+                    if (binding.material) {
+                        if (*binding.material >= appearance.materials.size()) {
+                            operation_failure = invalid(
+                                qcodex::localization::message("message.gltf.gltf_material_slot_index_out_of_range"));
+                            return false;
+                        }
+                        primitive.material = offset + *binding.material;
+                    }
+                    const auto mesh_index = scene.push(scene.root.meshes, format::Mesh{label, {std::move(primitive)}});
+                    format::Node node;
+                    node.name = label;
+                    node.mesh = mesh_index;
+                    if (skinned) {
+                        node.skin = *skin_index;
+                    }
+                    const auto node_index = scene.push(scene.root.nodes, std::move(node));
+                    if (skinned) {
+                        roots.push_back(node_index);
+                    } else {
+                        children.push_back(node_index);
+                    }
                 }
             }
-            const auto label = std::format("surface_{}_slot_{}", mesh.surface_index, mesh.material_slot);
-            format::Primitive primitive{std::move(attributes), index, 4};
-            const auto &binding = appearance.model_slots.at(mesh.material_slot);
-            if (binding.material) {
-                if (*binding.material >= appearance.materials.size()) {
-                    operation_failure =
-                        invalid(qcodex::localization::message("message.gltf.gltf_material_slot_index_out_of_range"));
-                    return false;
-                }
-                primitive.material = *binding.material;
-            }
-            const auto mesh_index = scene.push(scene.root.meshes, format::Mesh{label, {std::move(primitive)}});
-            format::Node node;
-            node.name = label;
-            node.mesh = mesh_index;
-            if (skinned) {
-                node.skin = *skin_index;
-            }
-            const auto node_index = scene.push(scene.root.nodes, std::move(node));
-            if (skinned) {
-                roots.push_back(node_index);
-            } else {
-                children.push_back(node_index);
-            }
+            offset += appearance.materials.size();
         }
         for (const auto &bone : skeleton_roots) {
             children.push_back(bone);
         }
-        const format::SceneExtras metadata{
-            "Z", "reference", model.skeleton && model.skeleton->bind_pose_verified, skinning, scale};
+        const format::SceneExtras metadata{"Z", "reference", rig && rig->bind_pose_verified, skinning, scale};
         const auto q = std::numbers::sqrt2_v<float> / 2;
         scene.root.nodes[0].name = "SourceZUpToGltfYUp";
         scene.root.nodes[0].rotation = asset::Vec4{-q, 0, 0, q};
@@ -525,7 +565,7 @@ namespace qcodex::exporting::detail {
                 scale};
             scene.push(scene.root.nodes, std::move(node));
         }
-        const float fps = prepared.source.data.animation.framerate;
+        const float fps = prepared.source->data.animation.framerate;
         std::vector<std::uint8_t> times;
         for (std::size_t frame = 0; frame < prepared.frames.size(); ++frame) {
             u32(times, std::bit_cast<std::uint32_t>(float(frame) / fps));
@@ -592,7 +632,7 @@ namespace qcodex::exporting::detail {
                     "message.gltf.the_animation_has_no_bound_pose_changing_bone_channels_gltf_animation_export_is")};
             return false;
         }
-        const auto name = asset::display_name(prepared.source.data.name.value_or(prepared.source.data.logical_key));
+        const auto name = asset::display_name(prepared.source->data.name.value_or(prepared.source->data.logical_key));
         scene.push(scene.root.animations,
             format::Animation{name,
                 std::move(channels),
@@ -667,7 +707,6 @@ namespace qcodex::exporting::detail {
 } // namespace qcodex::exporting::detail
 
 #include "../source_exporter.hpp"
-#include "../model.hpp"
 namespace qcodex::exporting::detail {
     bool encode_gltf_model(ModelExport &prepared,
         const ModelConfiguration &config,
@@ -675,16 +714,16 @@ namespace qcodex::exporting::detail {
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         qcodex::exporting::detail::ModelImages images;
-        if (!prepare_model_images(prepared, config, transaction, images, operation_failure, stop)) {
+        if (!prepare_model_attachments(prepared, config, transaction, images, operation_failure, stop)) {
             return false;
         }
-        for (std::size_t n = 0; n < prepared.documents.size(); ++n) {
-            const auto &source = prepared.documents[n];
+        for (std::size_t n = 0; n < prepared.documents.size(); n += prepared.parts()) {
+            const auto &source = *prepared.documents[n];
             std::filesystem::path file;
             if (!transaction.primary("gltf",
                     file,
                     operation_failure,
-                    model_lod_suffix(source.model.selected_lod, prepared.documents.size()))) {
+                    model_lod_suffix(source.model.selected_lod, prepared.documents.size() / prepared.parts()))) {
                 return false;
             }
             auto buffer = file;
@@ -696,7 +735,7 @@ namespace qcodex::exporting::detail {
             if (std::filesystem::path validated_path; !transaction.reserve(buffer, validated_path, operation_failure)) {
                 return false;
             }
-            if (!write_gltf(path, source, config.scale, images[n], operation_failure, stop)) {
+            if (!write_gltf(path, prepared, n, config.scale, images, operation_failure, stop)) {
                 return false;
             }
 
@@ -708,7 +747,7 @@ namespace qcodex::exporting::detail {
                 return false;
             }
         }
-        return prepared.verify(operation_failure);
+        return record_composition(prepared, transaction, operation_failure) && prepared.verify(operation_failure);
     }
     bool encode_gltf_animation(AnimationExport &prepared,
         const AnimationConfiguration &config,
@@ -755,40 +794,18 @@ namespace qcodex::exporting::detail {
                                                                 1,
                                                                 {},
                                                                 true},
-                [](const SourceData &data,
-                    const ExecuteRequest &request,
-                    const ModelConfiguration &options,
-                    ModelExport &operation_output,
-                    diagnostics::Failure &operation_failure,
-                    std::stop_token stop) {
-            return prepare_model(data, request, options, operation_output, operation_failure, stop);
-        },
-                [](ModelExport &prepared,
-                    const ModelConfiguration &options,
-                    Transaction &transaction,
-                    diagnostics::Failure &operation_failure,
-                    std::stop_token stop) {
-            return encode_gltf_model(prepared, options, transaction, operation_failure, stop);
-        }));
+                prepare_supported_model,
+                encode_gltf_model));
+        factories.push_back(source_factory<ModelConfiguration, CompositionExport>(
+            {"builtin.composition.gltf", "Composition glTF", "qcodex.composition", "gltf", 1, 1, {}, true},
+            prepare_supported_composition,
+            encode_gltf_model));
         factories.push_back(source_factory<BoundAnimationOptions, AnimationExport>(
             {"builtin.animation.gltf",
                 localization::message("message.service.gltf_animation"),
                 "qcodex.animation",
                 "gltf"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
-                const BoundAnimationOptions &options,
-                AnimationExport &operation_output,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return prepare_animation(data, request, options, operation_output, operation_failure, stop);
-        },
-            [](AnimationExport &prepared,
-                const BoundAnimationOptions &options,
-                Transaction &transaction,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return encode_gltf_animation(prepared, options, transaction, operation_failure, stop);
-        }));
+            prepare_animation,
+            encode_gltf_animation));
     }
 } // namespace qcodex::exporting::detail

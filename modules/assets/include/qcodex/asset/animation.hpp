@@ -24,8 +24,9 @@ namespace qcodex::asset {
     using AnimI3 = std::array<std::int16_t, 3>;
     using AnimI4 = std::array<std::int16_t, 4>;
     using AnimU3 = std::array<std::uint16_t, 3>;
-    using AnimRotation = std::variant<std::monostate, Vec2, AnimI4, AnimTrack<AnimI2>, AnimTrack<AnimI4>>;
-    using AnimTranslation = std::variant<std::monostate, Vec3, AnimTrack<AnimI3>, AnimTrack<AnimU3>>;
+    using AnimRotation =
+        std::variant<std::monostate, Vec2, AnimI4, AnimTrack<AnimI2>, AnimTrack<AnimI4>, Vec4, AnimTrack<Vec4>>;
+    using AnimTranslation = std::variant<std::monostate, Vec3, AnimTrack<AnimI3>, AnimTrack<AnimU3>, AnimTrack<Vec4>>;
     /**
      * @brief 提供方识别的原生动画曲线分类，保留静态 / 动态及变换区别。
      */
@@ -38,7 +39,9 @@ namespace qcodex::asset {
         trans_byte,
         trans_u16,
         trans_static,
-        zero_trans
+        zero_trans,
+        /// @brief 未量化的四分量向量轨道，前三个分量参与骨骼平移。
+        trans_float
     };
     /**
      * @brief 实际支持的动画层应用方式。
@@ -353,6 +356,10 @@ namespace qcodex::asset {
                 const auto &c = a.curves[index];
                 using C = AnimCurveClass;
                 const auto kind = a.curve_classes[index];
+                const auto unit_rotation = [](const Vec4 &value) {
+                    const auto [x, y, z, w] = value;
+                    return std::abs(x * x + y * y + z * z + w * w - 1.f) < 0.001f;
+                };
                 const auto rotation_index = c.rotation.index();
                 const auto translation_index = c.translation.index();
                 const bool valid = [&] {
@@ -363,15 +370,21 @@ namespace qcodex::asset {
                     case C::rot2d_anim:
                         return rotation_index == 3 && translation_index == 0;
                     case C::rot3d_anim:
-                        return rotation_index == 4 && translation_index == 0;
+                        return translation_index == 0 &&
+                            (rotation_index == 4 ||
+                                (rotation_index == 6 &&
+                                    std::ranges::all_of(std::get<AnimTrack<Vec4>>(c.rotation).values, unit_rotation)));
                     case C::rot2d_static:
                         return rotation_index == 1 && translation_index == 0;
                     case C::rot3d_static:
-                        return rotation_index == 2 && translation_index == 0;
+                        return translation_index == 0 &&
+                            (rotation_index == 2 || (rotation_index == 5 && unit_rotation(std::get<Vec4>(c.rotation))));
                     case C::trans_byte:
                         return rotation_index == 0 && translation_index == 2;
                     case C::trans_u16:
                         return rotation_index == 0 && translation_index == 3;
+                    case C::trans_float:
+                        return rotation_index == 0 && translation_index == 4;
                     case C::trans_static:
                         return rotation_index == 0 && translation_index == 1;
                     }

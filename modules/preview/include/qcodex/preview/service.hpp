@@ -5,6 +5,7 @@
 #include <qcodex/preview/session.hpp>
 #include <qcodex/preview/names.hpp>
 #include <qcodex/preview/image_loading.hpp>
+#include <span>
 #include <stop_token>
 
 namespace qcodex::catalog {
@@ -33,6 +34,8 @@ namespace qcodex::preview {
         std::uint64_t id() const;
         std::uint64_t generation() const;
         Status status() const;
+        /// @brief 按原始顺序和完整资产身份比较本会话的显式来源选择，准备期间也可查询。
+        bool matches_dependencies(std::span<const asset::AssetRef> dependencies) const;
         std::optional<diagnostics::Failure> error() const;
         std::shared_ptr<const Snapshot> snapshot() const;
         jobs::Task<std::shared_ptr<const Snapshot>> task() const;
@@ -43,6 +46,8 @@ namespace qcodex::preview {
          * @brief 更新来源读取参数；相同规范化配置保留代次及快照。派生来源变化须重组后 adopt。
          */
         bool update(Configuration, diagnostics::Failure &operation_failure) const;
+        /// @brief 使用本会话原有来源选择重试失败或取消的读取。
+        bool retry(diagnostics::Failure &) const;
         /**
          * @brief 请求取消当前预览工作，不同步等待 worker。
          */
@@ -76,6 +81,8 @@ namespace qcodex::preview {
         Service(const Service &) = delete;
         Service &operator=(const Service &) = delete;
         std::vector<PreviewerInfo> previewers() const;
+        /// @brief 汇总提供方声明的粒子检查类型，不代表已支持播放。
+        std::vector<std::string> particle_types(const source::SourceContext &) const;
         std::vector<Binding> bindings(const source::FormatIdentity &) const;
         std::vector<std::string> native_types(const source::FormatIdentity &, const PreviewContract &) const;
         /// @brief 汇总实际安装成员声明的原生类型，单文件继续只返回自身格式的类型。
@@ -106,6 +113,11 @@ namespace qcodex::preview {
             Request,
             Session &operation_output,
             diagnostics::Failure &operation_failure) const;
+        /** @brief 在预览工作线程构建组装来源，完成时由会话核验实际来源和所有部件。 */
+        using AssemblyReader = std::function<bool(const source::SourceContext &, Request &,
+            std::shared_ptr<const composition::ModelDocument> &, diagnostics::Failure &, std::stop_token, const ReadProgressSink &)>;
+        /// @brief 与普通资产共用任务代次、取消及进度。读取器借用的服务须覆盖会话生命周期。
+        bool start_assembly(const source::SourceContext &, Request, AssemblyReader, Session &, diagnostics::Failure &) const;
         /// @brief 接纳派生来源，保留其不可变场景及文档所有者，并核验完整绑定。
         bool adopt(const source::SourceContext &,
             Request,
@@ -121,11 +133,19 @@ namespace qcodex::preview {
 
         /** @brief 按预览策略启动 mip 0 补载，结清所有子任务后返回报告；发布资格仍由文档代次核验。 */
         jobs::Task<MaterialImagePatch> start_material_images(MaterialImageRequest) const;
-        /// @brief 按当前程序绑定分窗补齐允许自动升档的图像，整轮核验后返回新输入。没有候选时返回空任务。
-        jobs::Task<std::shared_ptr<const RenderInput>> start_material_image_upgrade(
-            const source::SourceContext &, const asset::AssetRef &, std::shared_ptr<const RenderInput>) const;
+        /// @brief 模型、组装和材质共用的高清窗口。流回调可能来自多个读取线程，参数为窗口内序号。
+        jobs::Task<std::shared_ptr<const RenderInput>> start_material_upgrade(const source::SourceContext &,
+            std::shared_ptr<const RenderInput>,
+            UpgradeBatch,
+            std::function<void(std::size_t, const asset::StreamProgress &)>) const;
+        /// @brief 地图按相机调档。无变化时返回原输入或空任务。
+        jobs::Task<std::shared_ptr<const RenderInput>> start_map_image_upgrade(const source::SourceContext &,
+            const asset::AssetRef &,
+            std::shared_ptr<const RenderInput>,
+            MapMipView map) const;
 
     private:
+        bool start_session(const source::SourceContext &, Request, AssemblyReader, Session &, diagnostics::Failure &) const;
         std::shared_ptr<detail::Core> core;
     };
 } // namespace qcodex::preview

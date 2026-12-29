@@ -1,4 +1,5 @@
 #include "storage.hpp"
+#include "dictionary_index.hpp"
 #include <chrono>
 #include <qcodex/measurement/scope.hpp>
 
@@ -38,7 +39,7 @@ namespace qcodex::database {
             const auto kib = std::max<std::uint64_t>(1, quota / 2048);
             const auto sql = "PRAGMA main.cache_size=-" + std::to_string(kib) + ";PRAGMA temp.cache_size=-" +
                 std::to_string(kib) + ";PRAGMA mmap_size=0;PRAGMA temp_store=FILE;";
-            if (!connection->execute(sql.c_str(), failure)) {
+            if (!register_name_segments(*connection, failure) || !connection->execute(sql.c_str(), failure)) {
                 return false;
             }
             charge->sample(*connection);
@@ -64,7 +65,7 @@ namespace qcodex::database {
                 return;
             }
             db->set_stop_token({});
-            if (!sqlite3_get_autocommit(db->handle()) || sqlite3_next_stmt(db->handle(), nullptr)) {
+            if (isolated || !sqlite3_get_autocommit(db->handle()) || sqlite3_next_stmt(db->handle(), nullptr)) {
                 db.reset();
                 return;
             }
@@ -87,7 +88,7 @@ namespace qcodex::database {
             }
             const auto quota = state->memory->policy().connection;
             ConnectionOwner connection;
-            {
+            if (!isolated) {
                 const std::lock_guard lock(state->pool_mutex);
                 if (!state->pool.empty()) {
                     connection = std::move(state->pool.back());
@@ -118,6 +119,11 @@ namespace qcodex::database {
             db = std::move(connection);
             return true;
         }
+        bool pin_schema(Connection &db, diagnostics::Failure &failure) {
+            // BEGIN IMMEDIATE 仅取得写权限。SELECT 1 和 PRAGMA schema_version 均不会校验缓存的结构。
+            return db.execute("SELECT rootpage FROM main.sqlite_schema LIMIT 1", failure);
+        }
+
         bool Write::begin(std::shared_ptr<State> state, diagnostics::Failure &failure, std::stop_token stop) {
             if (!lease.acquire(state, failure, stop)) {
                 return false;
@@ -137,7 +143,7 @@ namespace qcodex::database {
                 lock.unlock();
                 return false;
             }
-            return true;
+            return pin_schema(*lease.db, failure);
         }
 
         std::string like(std::string_view text) {

@@ -1,0 +1,132 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.backdrop",
+    "version": 1,
+    "name": "BF backdrop surface",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "backdrop.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "staticBackdrop",
+    "fragment_entry": "backdropGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 13
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "lighting_words",
+        "type": {
+          "vec4u_array": 5
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "array_uv_scale",
+        "type": "vec2f",
+        "editable": true,
+        "required": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "window_emission",
+        "type": "u32",
+        "required": true,
+        "default": 0,
+        "editable": true
+      },
+      {
+        "name": "array_mip_bias",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "dimension": "d2_array",
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t34",
+        "dimension": "d2_array"
+      }
+    ]
+  }
+}

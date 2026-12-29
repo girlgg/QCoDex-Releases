@@ -157,6 +157,61 @@ namespace qcodex::sources {
             operation_output = std::move(result);
             return true;
         }
+        bool restore_indexed(database::VersionRepository &version_repository,
+            const ResourceService &resources,
+            const database::Version &expected,
+            std::optional<source::Registration> &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::vector<database::IndexedSource> indexed;
+            if (!version_repository.indexed_sources(expected, indexed, failure, stop)) {
+                return false;
+            }
+            if (indexed.empty()) {
+                return true;
+            }
+            std::vector<source::SourceContext> members;
+            for (const auto &binding : indexed) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                std::optional<source::SourceContext> member;
+                if (!resources.indexed_member({binding.provider, binding.family, binding.format_version},
+                        binding.adapter_revision,
+                        expected.root,
+                        binding.path,
+                        binding.first_dependency,
+                        member,
+                        failure)) {
+                    return false;
+                }
+                if (!member) {
+                    return true;
+                }
+                if (std::ranges::find(members, *member) == members.end()) {
+                    members.push_back(std::move(*member));
+                }
+            }
+            std::ranges::sort(members, [](const auto &left, const auto &right) {
+                return std::tie(left.asset_root,
+                           left.identity.provider_id,
+                           left.identity.family_id,
+                           left.identity.format_version) < std::tie(right.asset_root,
+                                                               right.identity.provider_id,
+                                                               right.identity.family_id,
+                                                               right.identity.format_version);
+            });
+            source::Registration selection;
+            selection.id = selection.folder_id = version_id(expected.id);
+            selection.indexed_only = true;
+            if (!aggregate_installation(
+                    expected.root, std::move(members), resources.formats(), selection.installation, failure)) {
+                return false;
+            }
+            output = std::move(selection);
+            return true;
+        }
     } // namespace
     struct Library::Impl {
         std::mutex mutex;
@@ -165,6 +220,8 @@ namespace qcodex::sources {
         std::map<std::uint64_t, std::filesystem::path> known_roots;
         std::optional<std::string> selected;
         std::optional<source::Registration> indexed_selection;
+        database::Version catalog_version;
+        std::optional<source::Registration> catalog_selection;
         std::uint64_t generation = 1;
     };
     Library::Library(database::VersionRepository &versions, const ResourceService &resources)
@@ -269,6 +326,45 @@ namespace qcodex::sources {
             }
         }
         return registration_from(state, id, resources.formats(), operation_output, operation_failure);
+    }
+    bool Library::catalog_registration(
+        std::string_view id, source::Registration &output, diagnostics::Failure &failure, std::stop_token stop) const {
+        std::vector<database::Version> versions;
+        if (!version_repository.list(versions, failure, stop)) {
+            return false;
+        }
+        const auto version = std::ranges::find_if(versions, [&](const auto &item) {
+            return version_id(item.id) == id;
+        });
+        if (version == versions.end()) {
+            return inspect(id, output, failure, stop);
+        }
+        {
+            const std::lock_guard lock(impl->mutex);
+            const auto &cached = impl->catalog_version;
+            if (impl->catalog_selection && cached.id == version->id && cached.root == version->root &&
+                cached.catalog_revision == version->catalog_revision) {
+                output = *impl->catalog_selection;
+                return true;
+            }
+        }
+        std::optional<source::Registration> restored;
+        if (!restore_indexed(version_repository, resources, *version, restored, failure, stop)) {
+            return false;
+        }
+        if (!restored) {
+            return inspect(id, output, failure, stop);
+        }
+        {
+            const std::lock_guard lock(impl->mutex);
+            if (!version_repository.matches(*version, failure, stop)) {
+                return false;
+            }
+            impl->catalog_version = *version;
+            impl->catalog_selection = *restored;
+        }
+        output = std::move(*restored);
+        return true;
     }
     bool Library::inspect(std::string_view id,
         source::Registration &operation_output,
@@ -482,52 +578,14 @@ namespace qcodex::sources {
                 return true;
             }
             const database::Version expected{numeric_id(root.id), root.root};
-            std::vector<database::IndexedSource> indexed;
-            if (!version_repository.indexed_sources(expected, indexed, failure, stop)) {
+            std::optional<source::Registration> restored;
+            if (!restore_indexed(version_repository, resources, expected, restored, failure, stop)) {
                 return false;
             }
-            if (indexed.empty()) {
+            if (!restored) {
                 return true;
             }
-            std::vector<source::SourceContext> members;
-            for (const auto &binding : indexed) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                std::optional<source::SourceContext> member;
-                if (!resources.indexed_member({binding.provider, binding.family, binding.format_version},
-                        binding.adapter_revision,
-                        root.root,
-                        binding.path,
-                        binding.first_dependency,
-                        member,
-                        failure)) {
-                    return false;
-                }
-                if (!member) {
-                    return true;
-                }
-                if (std::ranges::find(members, *member) == members.end()) {
-                    members.push_back(std::move(*member));
-                }
-            }
-            std::ranges::sort(members, [](const auto &left, const auto &right) {
-                return std::tie(left.asset_root,
-                           left.identity.provider_id,
-                           left.identity.family_id,
-                           left.identity.format_version) < std::tie(right.asset_root,
-                                                               right.identity.provider_id,
-                                                               right.identity.family_id,
-                                                               right.identity.format_version);
-            });
-            source::Registration selection;
-            selection.id = selection.folder_id = root.id;
-            selection.indexed_only = true;
-            if (!aggregate_installation(
-                    root.root, std::move(members), resources.formats(), selection.installation, failure)) {
-                return false;
-            }
+            auto selection = std::move(*restored);
             {
                 const std::lock_guard lock(impl->mutex);
                 if (impl->generation != state.generation) {

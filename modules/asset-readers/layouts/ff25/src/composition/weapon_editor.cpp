@@ -51,7 +51,8 @@ namespace qcodex::asset_readers::ff25::weapons {
         std::stop_token stop,
         bool verify_inputs,
         bool viewmodel,
-        std::optional<bool> dual_wield) {
+        std::optional<bool> dual_wield,
+        OptionCache *browser) {
         if (payload.provider_id != "native" || payload.format != "ff25.weapon-assembly-source" ||
             payload.version != 1) {
             operation_failure = bad("invalid_input",
@@ -69,12 +70,18 @@ namespace qcodex::asset_readers::ff25::weapons {
             return false;
         }
         const auto &records = snapshot.data.records;
-        std::map<std::string, const WeaponRecord *> bodies;
-        std::map<std::uint64_t, const WeaponRecord *> by_ordinal;
-        for (const auto &record : records) {
-            by_ordinal.emplace(record.ordinal, &record);
-            if (record.kind == 57 && record.key == source.weapon_key) {
-                bodies.emplace(record.object_id, &record);
+        OptionCache local;
+        auto &lookup = browser ? *browser : local;
+        auto &bodies = lookup.bodies;
+        auto &by_ordinal = lookup.records;
+        if (lookup.key != source.weapon_key || by_ordinal.empty()) {
+            lookup = {};
+            lookup.key = source.weapon_key;
+            for (const auto &record : records) {
+                by_ordinal.emplace(record.ordinal, &record);
+                if (record.kind == 57 && record.key == source.weapon_key) {
+                    bodies.emplace(record.object_id, &record);
+                }
             }
         }
         if (bodies.size() != 1) {
@@ -279,6 +286,13 @@ namespace qcodex::asset_readers::ff25::weapons {
                     continue;
                 }
                 auto entry = candidate(n);
+                const auto choice = std::tuple{slot, n, entry.appearance_ordinal};
+                if (browser) {
+                    if (const auto cached = lookup.options.find(choice); cached != lookup.options.end()) {
+                        result.options.push_back(cached->second);
+                        continue;
+                    }
+                }
                 composition::WeaponOption option;
                 option.id = std::to_string(n + 1);
                 option.label =
@@ -316,6 +330,9 @@ namespace qcodex::asset_readers::ff25::weapons {
                 if (selections && n + 1 == index && option.unavailable) {
                     operation_failure = diagnostics::Failure{"weapon_preview_unresolved", *option.unavailable};
                     return false;
+                }
+                if (browser) {
+                    lookup.options.emplace(choice, option);
                 }
                 result.options.push_back(std::move(option));
             }

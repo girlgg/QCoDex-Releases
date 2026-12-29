@@ -123,6 +123,19 @@
         "cod_nog"
       ]
     },
+    "instance_palette": {
+      "param": [
+        { "name": "instance_controls", "type": "vec4f", "default": [0, 0, 0, 0] },
+        { "name": "instance_center", "type": "vec3f", "default": [0, 0, 0] },
+        { "name": "instance_gain", "type": "vec3f", "default": [1, 1, 1] },
+        { "name": "instance_default", "type": "f32", "default": -1 }
+      ],
+      "texture": [{ "name": "instance_palette", "view": "native", "default": [0, 0, 0, 0] }]
+    },
+    "instance_grid": {
+      "param": [{ "name": "instance_mapping", "type": "vec4f", "default": [0, 0, 0, 0] }],
+      "texture": [{ "name": "instance_grid", "view": "linear", "default": [0, 0, 0, 0] }]
+    },
     "tint_mask": {
       "texture": [
         {

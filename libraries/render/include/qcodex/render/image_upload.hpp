@@ -20,6 +20,8 @@ namespace qcodex::render {
         std::span<const std::uint8_t> selected_bytes;
         /// @brief 着色器按无符号纹素读取时保留整数视图。
         bool unsigned_sampled = false;
+        /// @brief 可选的不可变字节所有者，须覆盖所给全部 mip 的像素范围，不必持有描述数组。
+        std::shared_ptr<const void> pixel_owner;
     };
     /** @brief 独立上传资源与逻辑采样尺寸；GPU 物理尺寸可因块对齐而扩大。 */
     struct PreparedImageUpload {

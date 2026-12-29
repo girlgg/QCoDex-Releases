@@ -1829,17 +1829,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             result.appearance = std::move(read_2);
             if (options.native_fields) {
-                asset::ModelSourceData read_3;
-                if (!native::model_export_source(decoded.record.source->records,
-                        decoded.record.header,
-                        result.model,
-                        *result.appearance,
-                        read_3,
-                        operation_failure,
-                        stop)) {
+                if (!native::model_export_source(
+                        decoded.record.source->records, decoded.record.header, result.model, operation_failure, stop) ||
+                    !native::material_export_fields(*result.appearance, operation_failure, stop)) {
                     return false;
                 }
-                result.native_export = std::move(read_3);
+                result.native_fields_loaded = true;
             }
         }
         const auto appearance_ms = milliseconds(appearance_started);

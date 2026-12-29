@@ -22,6 +22,7 @@ namespace qcodex::preview::document_detail {
     class Encoder {
     public:
         static constexpr bool reading = false;
+        static constexpr bool legacy_mesh_fields = false;
 
         Encoder(const io::StreamWriter &output, std::stop_token stop) : output(output), stop(stop) {}
         bool initialize(diagnostics::Failure &failure) {
@@ -165,6 +166,31 @@ namespace qcodex::preview::document_detail {
             }
             return true;
         }
+        bool write(const asset::SceneMeshes &value, diagnostics::Failure &failure) {
+            if (!write(std::uint64_t(value.size()), failure)) {
+                return false;
+            }
+            // 沿用文档的场景槽字段，写出时不展开复制共享的通道。
+            for (std::size_t i = 0; i < value.size(); ++i) {
+                const auto &mesh = value[i];
+                if (!(*this)(failure,
+                        mesh.surface_index,
+                        value.slot(i),
+                        mesh.positions,
+                        mesh.normals,
+                        mesh.tangents,
+                        mesh.texture_coordinates(),
+                        mesh.vertex_colors(),
+                        mesh.faces(),
+                        mesh.skin,
+                        mesh.payload,
+                        mesh.subdivision,
+                        mesh.source_properties)) {
+                    return false;
+                }
+            }
+            return true;
+        }
         template<class T> bool write(const std::vector<T> &value, diagnostics::Failure &operation_failure) {
             if (!write(std::uint64_t(value.size()), operation_failure)) {
                 return false;
@@ -290,6 +316,8 @@ namespace qcodex::preview::document_detail {
     class Decoder {
     public:
         static constexpr bool reading = true;
+        bool legacy_mesh_fields = false;
+        bool has_instance_mark_flags = true;
 
         Decoder(const io::ReadOnlyFile &file, std::shared_ptr<const asset::ISourceLease> lease, std::stop_token stop)
             : file(file), source_lease(std::move(lease)), stop(stop) {}
@@ -483,6 +511,14 @@ namespace qcodex::preview::document_detail {
                     }
                 }
             }
+            return true;
+        }
+        bool read(asset::SceneMeshes &value, diagnostics::Failure &failure) {
+            std::vector<asset::MeshData> meshes;
+            if (!read(meshes, failure)) {
+                return false;
+            }
+            value = std::move(meshes);
             return true;
         }
         template<class T> bool read(std::vector<T> &value, diagnostics::Failure &operation_failure) {

@@ -140,11 +140,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         "message.dependencies.iw_ff24_dependency_requires_a_catalog_reference_snapshot")};
                 return false;
             }
-            catalog::CatalogEntry current;
-            if (!references->asset(ref.asset_id, current, failure)) {
+            asset::AssetRef current;
+            if (!references->reference(ref.asset_id, current, failure)) {
                 return false;
             }
-            if (current.ref != ref) {
+            if (current != ref) {
                 failure = {"source_changed", "Explicit model dependency differs from its frozen catalog reference"};
                 return false;
             }
@@ -279,11 +279,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 localization::message("message.dependencies.iw_ff24_dependency_requires_a_catalog_reference_snapshot")};
             return false;
         }
-        catalog::CatalogEntry entry;
-        if (!references->asset(ref.asset_id, entry, operation_failure)) {
+        asset::AssetRef entry;
+        if (!references->reference(ref.asset_id, entry, operation_failure)) {
             return false;
         }
-        if (entry.ref != ref) {
+        if (entry != ref) {
             operation_failure = {"source_changed",
                 localization::message("message.dependencies.iw_ff24_dependency_occurrence_changed_during_selection")};
             return false;

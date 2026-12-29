@@ -1,7 +1,9 @@
+#include "enlighten.hpp"
 #include "ebx.hpp"
 #include "depot.hpp"
 
 #include <qcodex/asset/data.hpp>
+#include <qcodex/asset_readers/model/encoding.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
 #include <bit>
@@ -11,6 +13,119 @@
 #include <tuple>
 
 namespace qcodex::asset_readers::frostbite {
+    bool Ebx::mesh_layout(std::size_t object_at) const {
+        const auto id = type(object_at);
+        const auto layout = signature(object_at);
+        return (id == "cc41fdfcd8915c98754c51b3d1f641e0" && layout == "1386638b") ||
+            (id == "e5e20ea976161ff2907a08019229a64d" && layout == "d25f1288") ||
+            (id == "ece52a9517fd5861e538557f91e125b7" && layout == "2f99af0c");
+    }
+
+    bool enlighten_shader_reference(
+        const Ebx &ebx, std::size_t root, std::string &key, std::uint32_t &count, diagnostics::Failure &failure) {
+        if (ebx.type(root) != "4351ffa3c9ee080f65d544ff3d9124f2" || ebx.signature(root) != "17c9bd84" ||
+            !contains(ebx.bytes.first(ebx.data_end), root, 44)) {
+            return unavailable_content(failure, "Frostbite Enlighten shader database owner layout is unsupported");
+        }
+        count = little<std::uint32_t>(ebx.bytes, root + 40);
+        return ebx.resource(root + 32, key, failure);
+    }
+
+    bool ocean_cascade_source(
+        const Ebx &ebx, std::size_t object, OceanCascadeSource &source, diagnostics::Failure &failure) {
+        if (ebx.type(object) != "3011d53a4f498aee45cd01103be713ee" || ebx.signature(object) != "da4a4020") {
+            return unavailable_content(failure, "Unverified BF ocean cascade layout");
+        }
+        if (!contains(ebx.bytes.first(ebx.data_end), object, 355)) {
+            return invalid_content(failure, "Truncated BF cascade parameters");
+        }
+        // 83eb6db..6f0 和 83eb830 的属性缺省地址 162h、134h。负号在 5ca7046 才应用。
+        source.tile_size = std::bit_cast<float>(little<std::uint32_t>(ebx.bytes, object + 312));
+        source.horizontal_amplitude = std::bit_cast<float>(little<std::uint32_t>(ebx.bytes, object + 308));
+        source.enabled = ebx.bytes[object + 354] != 0;
+        // 83eb6a3、5c987b9、5c70ac8。CPU 构造的回退不影响显示纹理表索引。
+        source.resolution = little<std::uint32_t>(ebx.bytes, object + 268);
+        source.cpu_resolution =
+            source.resolution >= 16 && std::has_single_bit(source.resolution) ? source.resolution : 64u;
+        const auto scalar = [&](std::size_t offset) {
+            return std::bit_cast<float>(little<std::uint32_t>(ebx.bytes, object + offset));
+        };
+        for (std::size_t i = 0; i < source.curve.size(); ++i) {
+            source.curve[i] = scalar(32 + 4 * i);
+        }
+        source.point_count = little<std::uint32_t>(ebx.bytes, object + 240);
+        // 83eb830 的属性缺省值，经 5c70980 构造初始频谱参数。
+        source.amplitude = scalar(300);
+        source.direction_degrees = scalar(320);
+        source.speed = scalar(344);
+        source.damping = scalar(332);
+        source.cutoff = scalar(316);
+        source.foam_half_life = scalar(304);
+        source.foam_threshold = scalar(328);
+        source.foam_divisor = scalar(340);
+        source.wave_thickness = ebx.bytes[object + 353] != 0;
+        source.thickness_scale = scalar(324);
+        if (!std::isfinite(source.tile_size) || !std::isfinite(source.horizontal_amplitude) ||
+            !std::isfinite(source.amplitude) || !std::isfinite(source.direction_degrees) ||
+            !std::isfinite(source.speed) || !std::isfinite(source.damping) || !std::isfinite(source.cutoff) ||
+            !std::isfinite(source.foam_half_life) || !std::isfinite(source.foam_threshold) ||
+            !std::isfinite(source.foam_divisor) || (source.wave_thickness && !std::isfinite(source.thickness_scale)) ||
+            !std::ranges::all_of(source.curve, [](float v) {
+            return std::isfinite(v);
+        })) {
+            return invalid_content(failure, "Non-finite BF ocean cascade input");
+        }
+        return true;
+    }
+
+    bool ocean_cascade_links(const Ebx &ebx, std::vector<OceanCascadeLink> &links, diagnostics::Failure &failure) {
+        if (ebx.objects.empty()) {
+            return true;
+        }
+        const auto root = ebx.object(0);
+        const auto type = ebx.type(root);
+        const auto signature = ebx.signature(root);
+        if (!((type == "134919fc829d1166507c3345a01b1a05" && signature == "7d804702") ||
+                (type == "ad30f93dd314013eddab1a00db057512" && signature == "0fb16aa9"))) {
+            return true;
+        }
+        View records;
+        if (!ebx.array(root + 32, 24, records, failure)) {
+            return false;
+        }
+        // 5cd3033、309f、3108、3165 依次查询，返回对象保存在实体 +f0..108。
+        constexpr std::array keys{0xf157afdfu, 0x1c4dab8du, 0x381bc4c7u, 0x3b945d95u};
+        for (std::size_t offset = 0; offset < records.size(); offset += 24) {
+            const auto key = little<std::uint32_t>(records, offset + 16);
+            const auto match = std::ranges::find(keys, key);
+            if (match != keys.end()) {
+                links.push_back({static_cast<std::size_t>(records.data() - ebx.bytes.data()) + offset,
+                    static_cast<std::size_t>(match - keys.begin())});
+            }
+        }
+        return true;
+    }
+
+    bool ocean_source(const Ebx &ebx, std::size_t object, OceanSource &source, diagnostics::Failure &failure) {
+        const auto bytes = ebx.bytes.first(ebx.data_end);
+        if (!contains(bytes, object, OceanSource::overlap_offset + 1)) {
+            return invalid_content(failure, "Truncated Frostbite ocean fields");
+        }
+        // 83ed7a5..7c8 和 5c718e0 将 16 字节项的数组传给 P+80。5c9a9c1 优先检查 P+136。
+        View regions;
+        if (!ebx.array(object + 336, 16, regions, failure)) {
+            return false;
+        }
+        source.key = little<std::uint64_t>(bytes, object + OceanSource::key_offset);
+        source.region_count = static_cast<std::uint32_t>(regions.size() / 16);
+        const bool centered = bytes[object + 633] != 0;
+        source.subdivision_mode = centered ? 2u : (source.region_count ? 1u : 0u);
+        // 83ed89a..8aa、83ed8fe..920、83ed94e..95f 对应 5c9dcd4..dd32 的三个输入。
+        source.simulation_requested = bytes[object + OceanSource::simulation_offset] != 0;
+        source.advection_requested = source.simulation_requested && bytes[object + 630] != 0 && centered;
+        return true;
+    }
+
     namespace {
         bool tag(View bytes, std::size_t at, std::string_view name) {
             return contains(bytes, at, name.size()) && std::memcmp(bytes.data() + at, name.data(), name.size()) == 0;
@@ -32,18 +147,16 @@ namespace qcodex::asset_readers::frostbite {
         }
 
         std::optional<unsigned> resource_offset(const Ebx &ebx, std::size_t object, std::string_view native_type) {
-            const auto signature = ebx.signature(object);
-            const auto type = ebx.type(object);
-            if (native_type == mesh_set_type &&
-                ((type == "cc41fdfcd8915c98754c51b3d1f641e0" && signature == "1386638b") ||
-                    (type == "e5e20ea976161ff2907a08019229a64d" && signature == "d25f1288") ||
-                    (type == "ece52a9517fd5861e538557f91e125b7" && signature == "2f99af0c"))) {
+            if (native_type == mesh_set_type && ebx.mesh_layout(object)) {
                 return 56;
             }
-            // 纹理、数组和原反射体图像共用已核验的 aa4fa860 ResourceRef 磁盘位置。
+            const auto signature = ebx.signature(object);
+            const auto type = ebx.type(object);
+            // 纹理、数组、调色立方体和原反射体图像共用已核验的 ResourceRef 磁盘位置。
             if (native_type == texture_type &&
                 ((type == "de33c1eee842b5cfce15c428de4d2f08" && signature == "31365c73") ||
                     (type == "b5d3ac1cade0b933f8e93b03ab3a6347" && signature == "0c44ea8e") ||
+                    (type == "69c3a1ca0aea24094ff61e7367ee4d08" && signature == "41f02375") ||
                     (type == "e834cfc0ad96fc31d1aacd5e7775ebe4" && signature == "86cb5f09"))) {
                 return 32;
             }
@@ -549,7 +662,7 @@ namespace qcodex::asset_readers::frostbite {
             asset::DataValue::Object &fields,
             diagnostics::Failure &failure) {
             const auto root = ebx.object(0);
-            if (ebx.signature(root) != "a730e61f") {
+            if (ebx.signature(root) != ModelDefinitionLayout::signature) {
                 return true;
             }
             View slots;
@@ -566,11 +679,12 @@ namespace qcodex::asset_readers::frostbite {
                 if (!ebx.internal(offset(slots) + i, slot, failure)) {
                     return false;
                 }
-                if (ebx.type(slot) != "254683b22805a2cacf746081516fe298" || ebx.signature(slot) != "005e120e") {
+                if (ebx.type(slot) != "254683b22805a2cacf746081516fe298" ||
+                    ebx.signature(slot) != ModelDefinitionLayout::slot_signature) {
                     continue;
                 }
                 View variants;
-                if (!ebx.array(slot + 48, 8, variants, failure)) {
+                if (!ebx.array(slot + ModelDefinitionLayout::variants, 8, variants, failure)) {
                     return false;
                 }
                 for (std::size_t j = 0; j < variants.size(); j += 8) {
@@ -583,7 +697,7 @@ namespace qcodex::asset_readers::frostbite {
                         return false;
                     }
                     if (ebx.type(variant) != "7d2e4292526e581b2a516899eb9e8a52" ||
-                        ebx.signature(variant) != "953cde99") {
+                        ebx.signature(variant) != ModelDefinitionLayout::variant_signature) {
                         continue;
                     }
                     asset::DataValue::Array groups;
@@ -750,46 +864,362 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
-        /** @brief 显示原始反射组件的作者值、原始对象引用和对应的实际发生项。 */
-        bool reflection_volume_links(ContentRead &read,
+        /** @brief 保留原始水体字段和各候选程序实际读取的材质绑定，区分条件未定、来源缺失与字段未提供。 */
+        bool ocean_record(ContentRead &read,
+            const asset::AssetRef &owner,
+            const Ebx &ebx,
+            std::size_t index,
+            asset::DataValue::Array &records,
+            diagnostics::Failure &failure) {
+            const auto object = ebx.object(index);
+            const auto bytes = ebx.bytes.first(ebx.data_end);
+            OceanSource source;
+            if (!ocean_source(ebx, object, source, failure)) {
+                return false;
+            }
+            const auto key = source.key;
+            asset::DataValue::Object fields{{"object_index", {static_cast<std::uint64_t>(index)}},
+                {"compiled_key", numeric(bytes, object + OceanSource::key_offset, 8, key)},
+                {"field_46e91f2f", {hex_bytes(bytes.subspan(object + 621, 4))}},
+                {"field_0f56593e", {hex_bytes(bytes.subspan(object + 625, 4))}},
+                {"field_2a7b2af9", numeric(bytes, object + 633, 1, bytes[object + 633])}};
+
+            // 5c6f81e 的配置初值为 2。5cc71f1..727c 选择两对参数，5cc9af0 按输入类型取用。
+            constexpr auto settings_index = OceanSource::settings_index;
+            const auto switch_at = object + 625 + settings_index;
+            const bool enabled = bytes[switch_at] != 0;
+            asset::DataValue::Object transform_inputs{{"settings_index", {settings_index}},
+                {"selector", numeric(bytes, switch_at, 1, bytes[switch_at])},
+                {"type_1",
+                    {asset::DataValue::Object{
+                        {"vertical_offset_source", float32(bytes, object + (enabled ? 540 : 596))},
+                        {"scale_source", float32(bytes, object + (enabled ? 572 : 600))}}}},
+                {"type_2",
+                    {asset::DataValue::Object{
+                        {"vertical_offset_source", float32(bytes, object + (enabled ? 508 : 592))},
+                        {"scale_source", float32(bytes, object + (enabled ? 484 : 552))}}}}};
+            fields.push_back({"construction_transform_inputs", {std::move(transform_inputs)}});
+
+            // 83ed733、83ed9aa、83ed9c1 的三组浮点数分别进入 P+dc、cc、ec。
+            const auto lane = settings_index * 4;
+            const auto simulation = object + OceanSource::simulation_offset;
+            const auto resolution = object + OceanSource::resolution_offset;
+            asset::DataValue::Object tree{{"settings_index", {settings_index}},
+                {"region_count", {std::uint64_t(source.region_count)}},
+                {"subdivision_mode", {std::uint64_t(source.subdivision_mode)}},
+                {"field_88d8f424", float32(bytes, object + 452 + lane)},
+                {"field_5c3ecd02", float32(bytes, object + 404 + lane)},
+                {"field_51b13362", float32(bytes, object + 420 + lane)},
+                {"simulation_selector", numeric(bytes, simulation, 1, bytes[simulation])},
+                {"simulation_requested", {source.simulation_requested}},
+                {"resolution_input", numeric(bytes, resolution, 4, little<std::uint32_t>(bytes, resolution))},
+                {"field_0dcf66e0", numeric(bytes, object + 630, 1, bytes[object + 630])},
+                {"field_e95d1d95", numeric(bytes, object + 636, 1, bytes[object + 636])},
+                {"overlap_enabled",
+                    numeric(
+                        bytes, object + OceanSource::overlap_offset, 1, bytes[object + OceanSource::overlap_offset])},
+                {"overlap_scale_x", float32(bytes, object + OceanSource::overlap_scale)},
+                {"overlap_height_scale", float32(bytes, object + OceanSource::overlap_scale + 4)},
+                {"overlap_scale_z", float32(bytes, object + OceanSource::overlap_scale + 8)},
+                {"overlap_shear_x", float32(bytes, object + OceanSource::overlap_shear)},
+                {"overlap_shear_z", float32(bytes, object + OceanSource::overlap_shear + 4)},
+                {"overlap_angle", float32(bytes, object + OceanSource::overlap_angle)},
+                {"advection_requested", {source.advection_requested}}};
+            const auto &patch = ocean_patch();
+            asset::DataValue::Array blocks;
+            for (std::uint64_t i = 0; i < patch.used_indices.size(); ++i) {
+                blocks.push_back({asset::DataValue::Object{{"z_pair", {i / 5}},
+                    {"x_pair", {i % 5}},
+                    {"first_index", {i * OceanPatch::block_indices}},
+                    {"used_indices", {std::uint64_t(patch.used_indices[i])}}}});
+            }
+            tree.push_back({"patch_vertices", {std::uint64_t(patch.vertices.size())}});
+            tree.push_back({"patch_indices", {std::uint64_t(patch.indices.size())}});
+            tree.push_back({"patch_stride_indices", {std::uint64_t(OceanPatch::block_indices)}});
+            tree.push_back({"patch_blocks", {std::move(blocks)}});
+            tree.push_back({"far_first_index", {std::uint64_t(OceanPatch::far_offset)}});
+            // 5c9aa45..a6d。分区模式 1 的根边长依赖世界变换，不套用固定边长。
+            if (source.subdivision_mode != 1) {
+                const auto density = std::bit_cast<float>(little<std::uint32_t>(bytes, object + 420 + lane));
+                const auto cells = density > 0 ? (0.0625f / (1.f / density)) * 65536.f : 0.f;
+                if (std::isfinite(cells) && cells >= 1.f && cells < 4294967296.f) {
+                    const auto depth = std::bit_width(static_cast<std::uint32_t>(cells)) - 1;
+                    tree.push_back({"root_side", {65536.0}});
+                    tree.push_back({"maximum_depth", {static_cast<std::uint64_t>(depth)}});
+                }
+            }
+            fields.push_back({"construction_water_tree", {std::move(tree)}});
+            const asset::ImageReadOptions options{};
+            BundleMaterials materials(read, options, owner);
+            std::vector<ShaderSelection> programs;
+            diagnostics::Failure issue;
+            asset::DataValue value;
+            if (!materials.map_programs(owner, key, programs, issue)) {
+                if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                    issue.code != "ambiguous_dependency") {
+                    failure = std::move(issue);
+                    return false;
+                }
+                value.state = asset::DataFieldState::unknown_use;
+                value.diagnostic = asset::DataDiagnostic{std::move(issue.code), std::move(issue.message)};
+            } else {
+                asset::DataValue::Array rows;
+                fields.push_back({"construction_index", {ocean_construction_index}});
+                for (const auto &item : programs) {
+                    asset::DataValue::Object row{{"record", {std::uint64_t(item.record)}},
+                        {"technique", {std::format("{:016x}", item.technique)}}};
+                    const auto technique = std::ranges::find(ocean_techniques, item.technique);
+                    if (technique != ocean_techniques.end()) {
+                        const auto selector = static_cast<std::uint64_t>(technique - ocean_techniques.begin());
+                        row.push_back({"ocean_index", {selector}});
+                        row.push_back({"matches_construction", {selector == ocean_construction_index}});
+                    }
+                    if (item.leaf) {
+                        row.push_back({"leaf", {std::uint64_t(*item.leaf)}});
+                        row.push_back({"permutation", {item.permutation}});
+                        row.push_back({"vs_sha256", {item.shader.stage_digests[0]}});
+                        row.push_back({"ps_sha256", {item.shader.stage_digests[1]}});
+                        asset::DataValue::Array sets;
+                        for (std::size_t slot = 0; slot < item.shader.sets.size(); ++slot) {
+                            sets.push_back({little<std::uint64_t>(item.shader.shared, 24 + slot * 8)});
+                        }
+                        row.push_back({"binding_sets", {std::move(sets)}});
+                        asset::DataValue::Array inputs;
+                        for (const auto &binding : item.material_bindings) {
+                            if (binding.table.source != 2) {
+                                continue;
+                            }
+                            for (const auto &arg : binding.arguments) {
+                                asset::DataValue::Object input{{"identity", {hex_bytes(arg.identity)}},
+                                    {"category", {std::uint64_t(binding.table.category)}},
+                                    {"space", {std::uint64_t(binding.table.space)}},
+                                    {"type", {std::uint64_t(arg.type)}},
+                                    {"aux", {std::uint64_t(arg.auxiliary)}},
+                                    {"register_base", {std::uint64_t(binding.table.register_base)}},
+                                    {"destination", {std::uint64_t(arg.destination)}},
+                                    {"present", {arg.present}}};
+                                if (arg.present) {
+                                    input.push_back({"raw", {hex_bytes(arg.value)}});
+                                    if (binding.table.category == 0 && !arg.value.empty() &&
+                                        little<std::uint32_t>(arg.identity, 8) == depot_texture_parameter) {
+                                        // Depot 保存实例在前、文件在后的 GUID 对。按完整导出身份取纹理 RES。
+                                        Body texture;
+                                        asset::DataValue reference;
+                                        diagnostics::Failure missing;
+                                        if (texture_source(read, owner, arg.value, texture, missing)) {
+                                            reference.value =
+                                                std::make_shared<const asset::AssetRef>(std::move(texture.ref));
+                                        } else if (missing.code == "missing_dependency" ||
+                                            missing.code == "ambiguous_dependency" ||
+                                            missing.code == "unsupported_content") {
+                                            reference.state = asset::DataFieldState::unbound_reference;
+                                            reference.diagnostic = asset::DataDiagnostic{
+                                                std::move(missing.code), std::move(missing.message)};
+                                        } else {
+                                            failure = std::move(missing);
+                                            return false;
+                                        }
+                                        input.push_back({"texture", std::move(reference)});
+                                    }
+                                }
+                                inputs.push_back({std::move(input)});
+                            }
+                        }
+                        row.push_back({"set0", {std::move(inputs)}});
+                    } else {
+                        row.push_back({"unresolved_condition", {hex_bytes(item.unresolved_identity)}});
+                    }
+                    rows.push_back({std::move(row)});
+                }
+                value.value = std::move(rows);
+            }
+            fields.push_back({"programs", std::move(value)});
+            records.push_back({std::move(fields)});
+            return true;
+        }
+
+        /** @brief 连接的两端可以来自不同 EBX。文件身份只定位正文，具体实例由导出 GUID 决定。 */
+        bool ocean_endpoint(ContentRead &read,
+            const asset::AssetRef &owner,
+            const Ebx &ebx,
+            std::size_t field,
+            bool cascade,
+            asset::DataValue &value,
+            diagnostics::Failure &failure) {
+            const Ebx *target = &ebx;
+            Ebx imported;
+            Body body;
+            std::size_t object;
+            asset::DataValue::Object info;
+            if (ebx.registered(ebx.import_offsets, field)) {
+                View ids;
+                if (!ebx.external(field, ids, failure)) {
+                    return false;
+                }
+                const auto key = hex_bytes(ids.first(16));
+                info.push_back({"file", {key}});
+                info.push_back({"export", {hex_bytes(ids.last(16))}});
+                diagnostics::Failure issue;
+                if (!read.body(owner, {}, key, body, issue)) {
+                    if (issue.code != "missing_dependency" && issue.code != "ambiguous_dependency") {
+                        failure = std::move(issue);
+                        return false;
+                    }
+                    value.value = std::move(info);
+                    value.state = asset::DataFieldState::unbound_reference;
+                    value.diagnostic = asset::DataDiagnostic{issue.code, issue.message};
+                    return true;
+                }
+                if (!imported.parse(body.bytes, failure) || !imported.export_object(ids.last(16), object, failure)) {
+                    return false;
+                }
+                if (!std::ranges::equal(imported.file_guid, ids.first(16))) {
+                    return invalid_content(failure, "BF ocean link file GUID does not match its import");
+                }
+                info.push_back({"asset", {std::make_shared<const asset::AssetRef>(std::move(body.ref))}});
+                target = &imported;
+            } else if (!ebx.internal(field, object, failure)) {
+                return false;
+            }
+            info.push_back({"object_offset", {std::uint64_t(object)}});
+            if (cascade) {
+                OceanCascadeSource source;
+                diagnostics::Failure issue;
+                if (ocean_cascade_source(*target, object, source, issue)) {
+                    info.push_back({"tile_size", {static_cast<double>(source.tile_size)}});
+                    info.push_back(
+                        {"authored_horizontal_amplitude", {static_cast<double>(source.horizontal_amplitude)}});
+                    info.push_back({"authored_enabled", {source.enabled}});
+                    info.push_back({"authored_foam_half_life", {static_cast<double>(source.foam_half_life)}});
+                    info.push_back({"authored_foam_threshold", {static_cast<double>(source.foam_threshold)}});
+                    info.push_back({"authored_foam_divisor", {static_cast<double>(source.foam_divisor)}});
+                    info.push_back({"wave_thickness", {source.wave_thickness}});
+                    if (source.wave_thickness) {
+                        info.push_back({"thickness_scale", {static_cast<double>(source.thickness_scale)}});
+                    }
+                    info.push_back({"resolution", {static_cast<std::uint64_t>(source.resolution)}});
+                    info.push_back({"cpu_resolution", {static_cast<std::uint64_t>(source.cpu_resolution)}});
+                    info.push_back({"direction_curve_points", {static_cast<std::uint64_t>(source.point_count)}});
+                    info.push_back({"authored_direction_degrees", {static_cast<double>(source.direction_degrees)}});
+                    info.push_back({"authored_speed", {static_cast<double>(source.speed)}});
+                    info.push_back({"authored_amplitude", {static_cast<double>(source.amplitude)}});
+                    info.push_back({"authored_damping", {static_cast<double>(source.damping)}});
+                    info.push_back({"authored_cutoff", {static_cast<double>(source.cutoff)}});
+                    OceanSpectrumSummary spectrum;
+                    asset::DataValue initial;
+                    if (ocean_initial_spectrum(source, read.stop(), spectrum, issue)) {
+                        asset::DataValue::Object statistics{{"nonzero_bins", {spectrum.nonzero}},
+                            {"energy", {spectrum.energy}},
+                            {"peak_energy", {spectrum.peak_energy}},
+                            {"max_omega", {static_cast<double>(spectrum.max_omega)}},
+                            {"max_inverse_k", {static_cast<double>(spectrum.max_inverse_k)}}};
+                        if (spectrum.nonzero) {
+                            statistics.push_back({"peak_index", {spectrum.peak_index}});
+                        }
+                        initial.value = std::move(statistics);
+                    } else if (issue.code == "unsupported_content") {
+                        initial.state = asset::DataFieldState::unknown_use;
+                        initial.diagnostic = asset::DataDiagnostic{issue.code, issue.message};
+                    } else {
+                        failure = std::move(issue);
+                        return false;
+                    }
+                    info.push_back({"authored_initial_spectrum", std::move(initial)});
+                } else if (issue.code == "unsupported_content") {
+                    value.state = asset::DataFieldState::unknown_use;
+                    value.diagnostic = asset::DataDiagnostic{issue.code, issue.message};
+                } else {
+                    failure = std::move(issue);
+                    return false;
+                }
+            } else if (!ocean_layout(target->type(object), target->signature(object))) {
+                value.state = asset::DataFieldState::unknown_use;
+                value.diagnostic = asset::DataDiagnostic{"unsupported_content", "Unverified ocean connection endpoint"};
+            }
+            value.value = std::move(info);
+            return true;
+        }
+
+        /** @brief 显示原始环境组件的作者值、引用和发生项，按对象类型区分海洋和反射体。 */
+        bool environment_links(ContentRead &read,
             const asset::AssetRef &owner,
             const Ebx &ebx,
             asset::DataValue::Object &fields,
             diagnostics::Failure &failure) {
-            using Component = ReflectionVolumeComponent;
-            asset::DataValue::Array components;
+            std::vector<OceanCascadeLink> links;
+            if (!ocean_cascade_links(ebx, links, failure)) {
+                return false;
+            }
+            asset::DataValue::Array connections;
+            for (const auto &link : links) {
+                asset::DataValue water, cascade;
+                if (!ocean_endpoint(read, owner, ebx, link.field, false, water, failure) ||
+                    !ocean_endpoint(read, owner, ebx, link.field + 8, true, cascade, failure)) {
+                    return false;
+                }
+                const auto key = link.field + 16;
+                connections.push_back({asset::DataValue::Object{{"slot", {std::uint64_t(link.slot)}},
+                    {"key", numeric(ebx.bytes, key, 4, little<std::uint32_t>(ebx.bytes, key))},
+                    {"water", std::move(water)},
+                    {"cascade", std::move(cascade)}}});
+            }
+            if (!connections.empty()) {
+                fields.push_back({"ocean_cascade_links", {std::move(connections)}});
+            }
+            asset::DataValue::Array components, oceans;
             for (std::size_t index = 0; index < ebx.objects.size() / 4; ++index) {
                 if (read.stop().stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
                 const auto object = ebx.object(index);
-                if (ebx.type(object) != Component::type || ebx.signature(object) != Component::signature) {
+                const auto type = ebx.type(object), signature = ebx.signature(object);
+                if (ocean_layout(type, signature)) {
+                    if (!ocean_record(read, owner, ebx, index, oceans, failure)) {
+                        return false;
+                    }
+                    continue;
+                }
+                const auto *layout = reflection_volume_layout(type, signature);
+                if (!layout) {
                     continue;
                 }
                 const auto data = ebx.bytes.first(ebx.data_end);
-                if (!contains(data, object, 184)) {
+                if (!contains(data, object, layout->field_159eebcb + 4)) {
                     return invalid_content(failure, "Frostbite reflection volume controls are truncated");
                 }
                 asset::DataValue::Object member{{"object_index", {static_cast<std::uint64_t>(index)}}};
+                member.push_back(
+                    {"scope", {std::string(layout->kind == ReflectionVolumeKind::distant ? "distant" : "local")}});
+                if (layout->kind != ReflectionVolumeKind::distant) {
+                    member.push_back(
+                        {"shape", {std::string(layout->kind == ReflectionVolumeKind::box ? "box" : "sphere")}});
+                }
                 asset::DataValue::Object controls;
-                // 向量类型 bd17c2baece50223320df681ba6c1763 的三项 f32 分别位于 +0/+4/+8。
-                for (const auto &[name, at] :
-                    {std::pair{"field_33ea740d", 96u}, {"field_4cf16169", 112u}, {"field_c973d2b8", 128u}}) {
-                    controls.push_back({name,
+                // 只有局部盒体具有额外两个向量。
+                const auto vector_field = [&](std::string name, std::size_t at) {
+                    controls.push_back({std::move(name),
                         {asset::DataValue::Object{{"x", float32(data, object + at)},
                             {"y", float32(data, object + at + 4)},
                             {"z", float32(data, object + at + 8)}}}});
+                };
+                if (layout->kind != ReflectionVolumeKind::box) {
+                    vector_field("field_4cf16169", 96);
+                } else {
+                    vector_field("field_33ea740d", 96);
+                    vector_field("field_4cf16169", 112);
+                    vector_field("field_c973d2b8", 128);
                 }
-                // c755b26c 是类型 db0c21b4bfdb9d401125558dbb19e1a0 的原始枚举值。
-                const auto mode = object + Component::mode_offset;
-                controls.push_back({"field_c755b26c", numeric(data, mode, 4, little<std::uint32_t>(data, mode))});
-                controls.push_back(
-                    {"field_159eebcb", numeric(data, object + 180, 4, little<std::uint32_t>(data, object + 180))});
+                const auto mode = object + layout->mode_offset;
+                const auto value_mode = little<std::uint32_t>(data, mode);
+                controls.push_back({"field_c755b26c", numeric(data, mode, 4, value_mode)});
+                controls.push_back({"mode_name", {std::string(reflection_mode_name(value_mode))}});
+                const auto at = object + layout->field_159eebcb;
+                controls.push_back({"field_159eebcb", numeric(data, at, 4, little<std::uint32_t>(data, at))});
                 // 安装包字段 78b3e11a 指向 rveg/ 原始对象。字段 a8285286 指向反射立方图像。
-                for (const auto &[name, field, type] :
-                    {std::tuple{"field_78b3e11a", Component::data_offset, reflection_volume_data_asset_type},
-                        std::tuple{"texture", Component::texture_offset, reflection_volume_texture_asset_type}}) {
+                for (const auto &[name, field, reference_type] :
+                    {std::tuple{"field_78b3e11a", layout->data_offset, reflection_volume_data_asset_type},
+                        std::tuple{"texture", layout->texture_offset, reflection_volume_texture_asset_type}}) {
                     const auto offset = object + field;
                     const auto word = little<std::uint32_t>(data, offset);
                     auto value = numeric(data, offset, 4, word);
@@ -802,8 +1232,13 @@ namespace qcodex::asset_readers::frostbite {
                     } else {
                         View identity;
                         if (!ebx.external(offset, identity, failure) ||
-                            !bind_record_reference(
-                                read, owner, type, hex_bytes(identity.first(16)), identity.last(16), value, failure)) {
+                            !bind_record_reference(read,
+                                owner,
+                                reference_type,
+                                hex_bytes(identity.first(16)),
+                                identity.last(16),
+                                value,
+                                failure)) {
                             return false;
                         }
                     }
@@ -811,6 +1246,9 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 member.push_back({"authored_controls", {std::move(controls)}});
                 components.push_back({std::move(member)});
+            }
+            if (!oceans.empty()) {
+                fields.push_back({"oceans", {std::move(oceans)}});
             }
             if (!components.empty()) {
                 fields.push_back({"reflection_volumes", {std::move(components)}});
@@ -938,91 +1376,40 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
-        /** @brief 验证 GESG 求解域和组内原始像素坐标，保留各计数的来源位置。 */
-        bool enlighten_solver_domain(View data,
-            std::size_t descriptor,
-            std::uint32_t width,
-            std::uint32_t height,
-            asset::DataValue &output,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
+        /** @brief 呈现已校验的 GESG 求解域和计数的来源位置。 */
+        void enlighten_solver_domain(
+            View data, std::size_t descriptor, const EnlightenSolver &solver, asset::DataValue &output) {
             const auto source = little<std::uint64_t>(data, descriptor + 48);
-            if (source < 240 || !contains(data, source, 32)) {
-                return invalid_content(failure, "Frostbite Enlighten solver source exceeds the original body");
-            }
             auto value = numeric(data, descriptor + 48, 8, source);
-            if (little<std::uint32_t>(data, source) != 0x47534547u || little<std::uint32_t>(data, source + 4) != 37) {
+            if (!solver.source) {
                 value.state = asset::DataFieldState::unknown_use;
                 output = std::move(value);
-                return true;
+                return;
             }
-
-            const auto groups = little<std::uint32_t>(data, source + 8);
-            const auto inputs = little<std::uint32_t>(data, source + 12);
-            const auto texels = little<std::uint32_t>(data, source + 24);
-            const auto directory_bytes = 32 + std::uint64_t{groups} * 32 + std::uint64_t{inputs} * 20;
-            if (little<std::uint16_t>(data, source + 16) != width ||
-                little<std::uint16_t>(data, source + 18) != height || texels > std::uint64_t{width} * height ||
-                !contains(data, source, directory_bytes)) {
-                return invalid_content(failure, "Frostbite Enlighten solver directory disagrees with the output area");
-            }
-            std::vector<std::uint32_t> output_indices;
-            for (std::uint32_t n = 0; n < groups; ++n) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const auto row = source + 32 + std::uint64_t{n} * 32;
-                const auto pixels = little<std::uint16_t>(data, row);
-                const auto reduced_pixels = little<std::uint16_t>(data, row + 2);
-                const auto weights = little<std::uint16_t>(data, row + 8);
-                const auto shift = data[row + 10];
-                const auto input_table = little<std::uint16_t>(data, row + 12);
-                const auto relative = little<std::uint32_t>(data, row + 16);
-                const auto start = row + relative;
-                if (relative > 0x7fffffffu || start < source + directory_bytes || shift > 1 || input_table != inputs) {
-                    return invalid_content(failure, "Frostbite Enlighten solver group has an invalid source layout");
-                }
-                const auto lists = (start + 2 * std::uint64_t{weights} + 3) & ~std::uint64_t{3};
-                const auto matrix = (lists + 4 * (std::uint64_t{weights} + input_table) + 15) & ~std::uint64_t{15};
-                const auto coordinates = (matrix + ((std::uint64_t{pixels} * weights) >> shift) +
-                                             std::uint64_t{reduced_pixels} * weights + 3) &
-                    ~std::uint64_t{3};
-                if (pixels > texels - output_indices.size() ||
-                    !contains(data, coordinates, 4 * std::uint64_t{pixels})) {
-                    return invalid_content(failure, "Frostbite Enlighten solver pixel table exceeds its source");
-                }
-                for (std::uint16_t pixel = 0; pixel < pixels; ++pixel) {
-                    const auto x = little<std::uint16_t>(data, coordinates + 2 * std::size_t{pixel});
-                    const auto y = little<std::uint16_t>(data, coordinates + 2 * (std::size_t{pixels} + pixel));
-                    if (x >= width || y >= height) {
-                        return invalid_content(failure, "Frostbite Enlighten solver pixel is outside its output area");
-                    }
-                    output_indices.push_back(y * width + x);
-                }
-            }
-            std::ranges::sort(output_indices);
-            if (output_indices.size() != texels || std::ranges::adjacent_find(output_indices) != output_indices.end()) {
-                return invalid_content(
-                    failure, "Frostbite Enlighten solver pixel coverage disagrees with its directory");
-            }
-
-            value.value = asset::DataValue::Object{{"groups", numeric(data, source + 8, 4, groups)},
-                {"input_workspaces", numeric(data, source + 12, 4, inputs)},
-                {"output_texels", numeric(data, source + 24, 4, texels)}};
+            value.value = asset::DataValue::Object{{"groups", numeric(data, source + 8, 4, solver.groups)},
+                {"input_workspaces", numeric(data, source + 12, 4, solver.inputs)},
+                {"output_texels", numeric(data, source + 24, 4, solver.texels)},
+                {"reduced_texels", numeric(data, source + 28, 4, solver.reduced_texels)},
+                {"peak_transfer_row_sum", {solver.peak_row_sum}},
+                {"bound_inputs", {std::uint64_t{solver.bound_inputs}}},
+                {"special_inputs", {std::uint64_t{solver.special_inputs}}},
+                {"environment_face_edge", {std::uint64_t{solver.environment_edge}}},
+                {"environment_terms", {solver.environment_terms}},
+                {"environment_texels", {solver.environment_coverage.affected}},
+                {"unresolved_inputs", {std::uint64_t{solver.inputs - solver.bound_inputs - solver.special_inputs}}},
+                {"weight_count", {solver.terms}},
+                {"sentinel_count", {solver.sentinels}}};
             output = std::move(value);
-            return true;
         }
 
         /** @brief 绑定原工作区的大图集更新区域，列中的坐标与尺寸单位为 texel。 */
-        bool enlighten_atlas_regions(View data,
+        bool enlighten_atlas_regions(const EnlightenTables &tables,
             std::size_t workspace_offset,
             std::uint32_t workspace_count,
             asset::DataValue &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            const auto atlas_width = little<std::uint32_t>(data, 0);
-            const auto atlas_height = little<std::uint32_t>(data, 4);
+            const auto data = tables.data;
             auto regions = std::make_shared<asset::DataTable>();
             regions->columns = {{"workspace"}, {"x"}, {"y"}, {"width"}, {"height"}, {"output_precomp"}, {"solver"}};
             for (std::uint32_t n = 0; n < workspace_count; ++n) {
@@ -1039,16 +1426,9 @@ namespace qcodex::asset_readers::frostbite {
                 const auto width = little<std::uint32_t>(data, row + 72);
                 const auto height = little<std::uint32_t>(data, row + 76);
                 const auto descriptor = little<std::uint64_t>(data, row + 120);
-                if (descriptor < 240 || !contains(data, descriptor, 56) ||
-                    !std::ranges::equal(data.subspan(descriptor, 16), data.subspan(row + 248, 16))) {
-                    return invalid_content(
-                        failure, "Frostbite Enlighten atlas region has no matching output descriptor");
-                }
-                if (!width || !height || std::uint64_t{x} + width > atlas_width ||
-                    std::uint64_t{y} + height > atlas_height || little<std::uint32_t>(data, descriptor + 16) != width ||
-                    little<std::uint32_t>(data, descriptor + 20) != height) {
-                    return invalid_content(
-                        failure, "Frostbite Enlighten atlas region dimensions disagree with its source");
+                EnlightenSolver domain;
+                if (!enlighten_solver(tables, row, domain, failure, stop)) {
+                    return false;
                 }
                 regions->columns[0].values.push_back({std::uint64_t{n}});
                 regions->columns[1].values.push_back(numeric(data, row + 64, 4, x));
@@ -1057,9 +1437,7 @@ namespace qcodex::asset_readers::frostbite {
                 regions->columns[4].values.push_back(numeric(data, descriptor + 20, 4, height));
                 regions->columns[5].values.push_back(numeric(data, row + 120, 8, descriptor));
                 asset::DataValue solver;
-                if (!enlighten_solver_domain(data, descriptor, width, height, solver, failure, stop)) {
-                    return false;
-                }
+                enlighten_solver_domain(data, descriptor, domain, solver);
                 regions->columns[6].values.push_back(std::move(solver));
                 ++regions->rows;
             }
@@ -1074,68 +1452,86 @@ namespace qcodex::asset_readers::frostbite {
             asset::DataValue::Object &fields,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            Bytes metadata;
-            if (!decode_resmeta(body.location.metadata, metadata, failure)) {
+            EnlightenTables tables;
+            if (!enlighten_tables(body, *source, tables, failure, stop)) {
                 return false;
             }
-            if (!contains(metadata, 0, 16)) {
-                return invalid_content(failure, "Frostbite Enlighten resource metadata is truncated");
-            }
-            const auto body_bytes = little<std::uint32_t>(metadata, 0);
-            const auto fixup_bytes = little<std::uint32_t>(metadata, 4);
-            if (body_bytes < 240 || std::uint64_t{body_bytes} + fixup_bytes != source->size()) {
-                return invalid_content(
-                    failure, "Frostbite Enlighten body and relocation sizes disagree with the source");
-            }
-            const View bytes(*source);
-            const auto data = bytes.first(body_bytes);
-            const auto value_count = little<std::uint32_t>(data, 72);
-            const auto lookup_count = little<std::uint32_t>(data, 80);
+            const auto data = tables.data;
             const auto workspace_count = little<std::uint32_t>(data, 108);
-            struct Table {
-                std::string_view name;
-                std::uint64_t offset, length;
-            };
-            const std::array tables{
-                Table{"placement_lookup", little<std::uint64_t>(data, 84), std::uint64_t{lookup_count} * 32},
-                Table{"lookup_values", little<std::uint64_t>(data, 92), std::uint64_t{value_count} * 16},
-                Table{"primary_uv_scale_offsets", little<std::uint64_t>(data, 100), std::uint64_t{lookup_count} * 16},
-                Table{"workspaces", little<std::uint64_t>(data, 112), std::uint64_t{workspace_count} * 272}};
-            for (const auto &array : tables) {
-                if (!contains(data, array.offset, array.length) || (array.length && array.offset < 240)) {
-                    return invalid_content(failure, "Frostbite Enlighten table exceeds the original body");
-                }
-            }
-            const auto lookup = data.subspan(tables[0].offset, tables[0].length);
-            const auto &values = tables[1];
-            for (std::size_t offset = 0; offset < lookup.size(); offset += 32) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const auto count = little<std::uint32_t>(lookup, offset + 4);
-                const auto address = little<std::uint64_t>(lookup, offset + 8);
-                if (address < values.offset || address > values.offset + values.length ||
-                    (address - values.offset) % 16 ||
-                    std::uint64_t{count} * 16 > values.offset + values.length - address) {
-                    return invalid_content(
-                        failure, "Frostbite Enlighten placement lookup exceeds the original value table");
-                }
-            }
-            fields.push_back({"lookup_value_count", numeric(data, 72, 4, value_count)});
-            fields.push_back({"placement_lookup_count", numeric(data, 80, 4, lookup_count)});
+            fields.push_back({"lookup_value_count", numeric(data, 80, 4, little<std::uint32_t>(data, 80))});
+            fields.push_back({"placement_lookup_count", numeric(data, 72, 4, little<std::uint32_t>(data, 72))});
             fields.push_back({"workspace_count", numeric(data, 108, 4, workspace_count)});
-            for (const auto &array : tables) {
-                fields.push_back({std::string(array.name), raw(source, lease, array.offset, array.length)});
+            auto append = [&](std::string_view name, View table) {
+                fields.push_back({std::string(name), raw(source, lease, table.data() - data.data(), table.size())});
+            };
+            append("placement_lookup", tables.lookup);
+            append("lookup_values", tables.values);
+            append("primary_uv_scale_offsets", tables.transforms);
+            append("workspaces", tables.workspaces);
+            auto placements = std::make_shared<asset::DataTable>();
+            placements->columns = {
+                {"workspace"}, {"lookup_index"}, {"placement_key"}, {"value_count"}, {"first_mapping"}};
+            for (std::size_t n = 0; n < tables.placement_indices.size(); ++n) {
+                const auto indices = tables.placement_indices[n];
+                for (std::size_t pos = 0; pos < indices.size(); pos += 4) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    const auto index = little<std::uint32_t>(indices, pos);
+                    const auto at = (tables.lookup.data() - data.data()) + 32ull * index;
+                    placements->columns[0].values.push_back({std::uint64_t{n}});
+                    placements->columns[1].values.push_back(
+                        numeric(data, (indices.data() - data.data()) + pos, 4, index));
+                    placements->columns[2].values.push_back(numeric(data, at, 4, little<std::uint32_t>(data, at)));
+                    placements->columns[3].values.push_back(
+                        numeric(data, at + 4, 4, little<std::uint32_t>(data, at + 4)));
+                    const auto first = little<std::uint64_t>(data, at + 8);
+                    if (little<std::uint32_t>(data, at + 4)) {
+                        placements->columns[4].values.push_back(
+                            numeric(data, first, 4, little<std::uint32_t>(data, first)));
+                    } else {
+                        placements->columns[4].values.emplace_back();
+                    }
+                    ++placements->rows;
+                }
             }
+            fields.push_back(
+                {"workspace_placements", {std::shared_ptr<const asset::DataTable>(std::move(placements))}});
+            auto inputs = std::make_shared<asset::DataTable>();
+            inputs->columns = {{"workspace"}, {"guid"}, {"samples"}, {"clusters"}, {"capacity"}};
+            auto distribution = std::make_shared<asset::DataTable>();
+            distribution->columns = {
+                {"workspace"}, {"cluster"}, {"slot"}, {"material_id"}, {"shader_key"}, {"samples"}};
+            for (const auto &[id, input] : tables.inputs) {
+                inputs->columns[0].values.push_back({std::uint64_t{input.workspace}});
+                inputs->columns[1].values.push_back({hex_bytes(id)});
+                inputs->columns[2].values.push_back(numeric(data, input.block + 36, 4, input.samples));
+                inputs->columns[3].values.push_back(numeric(data, input.block + 40, 4, input.clusters));
+                inputs->columns[4].values.push_back(numeric(data, input.block + 44, 4, input.capacity));
+                ++inputs->rows;
+                for (const auto &item : input.distribution) {
+                    const auto &material = input.materials[item.slot];
+                    distribution->columns[0].values.push_back({std::uint64_t{input.workspace}});
+                    distribution->columns[1].values.push_back({std::uint64_t{item.cluster}});
+                    distribution->columns[2].values.push_back({std::uint64_t{item.slot}});
+                    distribution->columns[3].values.push_back({material.id});
+                    distribution->columns[4].values.push_back({hex_bytes(material.key)});
+                    distribution->columns[5].values.push_back({std::uint64_t{item.samples}});
+                    ++distribution->rows;
+                }
+            }
+            fields.push_back({"cluster_materials", {std::shared_ptr<const asset::DataTable>(std::move(distribution))}});
+            fields.push_back({"input_workspaces", {std::shared_ptr<const asset::DataTable>(std::move(inputs))}});
             asset::DataValue atlas_regions;
-            if (!enlighten_atlas_regions(data, tables[3].offset, workspace_count, atlas_regions, failure, stop)) {
+            if (!enlighten_atlas_regions(
+                    tables, little<std::uint64_t>(data, 112), workspace_count, atlas_regions, failure, stop)) {
                 return false;
             }
             fields.push_back({"atlas_width", numeric(data, 0, 4, little<std::uint32_t>(data, 0))});
             fields.push_back({"atlas_height", numeric(data, 4, 4, little<std::uint32_t>(data, 4))});
             fields.push_back({"workspace_atlas_regions", std::move(atlas_regions)});
-            fields.push_back({"resource_relocations", raw(source, lease, body_bytes, fixup_bytes)});
+            fields.push_back({"resource_relocations", raw(source, lease, data.size(), source->size() - data.size())});
             return true;
         }
 
@@ -1350,6 +1746,317 @@ namespace qcodex::asset_readers::frostbite {
         return true;
     }
 
+    namespace {
+        /** @brief 27309814 RVA 05FDD990..05FDDBD0。角度单位为度，X、Z 采用各自的周期折叠和多项式。 */
+        std::array<float, 2> wind_direction(float degrees) {
+            constexpr float tau = 6.2831854820251465f;
+            constexpr float inverse_tau = 0.15915493667125702f;
+            const float radians = degrees * 0.01745329238474369f;
+            float angle = radians - std::floor(radians * inverse_tau) * tau;
+            if (angle > 3.1415927410125732f) {
+                angle -= tau;
+            }
+            const float square = angle * angle;
+            float sine = 1.3611596572093987e-10f;
+            for (const float coefficient : {-2.4728366909698707e-08f,
+                     2.7535800199984806e-06f,
+                     -0.00019840530876535922f,
+                     0.008333321660757065f,
+                     -0.1666666716337204f,
+                     1.0f}) {
+                sine = sine * square + coefficient;
+            }
+            const float turns = std::abs(radians) * -inverse_tau;
+            const float rounded = (turns - 12582912.0f) + 12582912.0f;
+            const float phase = std::abs(rounded - turns - 0.5f) - 0.25f;
+            const float phase_square = phase * phase;
+            float power = phase;
+            float cosine = phase * tau;
+            for (const float coefficient : {-41.34170150756836f,
+                     81.6052474975586f,
+                     -76.70585632324219f,
+                     42.058692932128906f,
+                     -15.094642639160156f,
+                     3.8199524879455566f,
+                     -0.7181223034858704f,
+                     0.1042291596531868f,
+                     -0.012031585909426212f}) {
+                power *= phase_square;
+                cosine += coefficient * power;
+            }
+            return {std::clamp(cosine, -1.0f, 1.0f), sine * angle};
+        }
+    }
+
+    bool read_visual_environment(ContentRead &read,
+        const asset::AssetRef &selection,
+        asset::ProviderPayload &result,
+        diagnostics::Failure &failure) {
+        Body body;
+        Ebx ebx;
+        if (!read.root(selection, body, failure) || !ebx.parse(body.bytes, failure)) {
+            return false;
+        }
+        if (ebx.objects.empty() || selection.native_key != hex_bytes(ebx.file_guid)) {
+            return invalid_content(failure, "BF environment differs from its selected source");
+        }
+        const auto preset = ebx.object(0);
+        if (ebx.type(preset) != "aee1eea628afc38fe224e3fdd35d126a" || ebx.signature(preset) != "07c8a00d") {
+            return unavailable_content(failure, "BF visual environment preset has an unverified layout");
+        }
+        std::size_t parameters;
+        if (!ebx.internal(preset + 104, parameters, failure)) {
+            return false;
+        }
+        if (ebx.type(parameters) != "082d095d79d163e840e20941339db9c4" || ebx.signature(parameters) != "91e8b903") {
+            return unavailable_content(failure, "BF visual environment parameters have an unverified layout");
+        }
+        View components;
+        if (!ebx.array(parameters + 96, 8, components, failure)) {
+            return false;
+        }
+        VisualEnvironmentInputs inputs;
+        for (std::size_t i = 0; i < components.size(); i += 8) {
+            if (!little<std::uint64_t>(components, i)) {
+                continue;
+            }
+            std::size_t component;
+            if (!ebx.internal(components.data() - ebx.bytes.data() + i, component, failure)) {
+                return false;
+            }
+            inputs.collect(ebx, component, 0);
+        }
+        return inputs.prepare(result, failure);
+    }
+
+    void VisualEnvironmentInputs::collect(const Ebx &ebx, std::size_t component, std::size_t member) {
+        const auto type = ebx.type(component);
+        const auto add = [&](Component &input) {
+            if (!input.ebx) {
+                input = {&ebx, component, member};
+            } else if (input.ebx != &ebx || input.offset != component) {
+                input.ambiguous = true;
+            }
+        };
+        if (type == "33c2000acadb090239b2de71abfaa2c8") {
+            add(wind);
+        } else if (type == "73e40c6b36623b1bc6ada800c6fa014a") {
+            add(scattering);
+        } else if (type == "7e49f7888f813abc49f1dee700ff16a9" && ebx.signature(component) == "5e788ff8" &&
+            contains(ebx.bytes.first(ebx.data_end), component, 160)) {
+            switch (little<std::uint64_t>(ebx.bytes, component + 128)) {
+            case 0xd2a095efabc305b2ull:
+                add(character);
+                break;
+            case global_color_collection:
+                add(global_color);
+                break;
+            case 0xfd81291dc4db2707ull:
+                add(effects);
+                break;
+            }
+        }
+    }
+
+    bool VisualEnvironmentInputs::prepare(asset::ProviderPayload &result, diagnostics::Failure &failure) const {
+        View source, wind_data;
+        if (wind.ebx) {
+            const auto &ebx = *wind.ebx;
+            if (wind.ambiguous || ebx.signature(wind.offset) != "d5301215") {
+                return unavailable_content(failure, "BF wind component is ambiguous or has an unverified layout");
+            }
+            if (!contains(ebx.bytes.first(ebx.data_end), wind.offset, 176)) {
+                return invalid_content(failure, "BF visual environment wind exceeds its source");
+            }
+            wind_data = ebx.bytes.subspan(wind.offset, 176);
+        }
+        if (scattering.ebx) {
+            const auto &ebx = *scattering.ebx;
+            if (scattering.ambiguous || ebx.signature(scattering.offset) != "6ab59e79") {
+                return unavailable_content(failure, "BF scattering component is ambiguous or has an unverified layout");
+            }
+            if (!contains(ebx.bytes.first(ebx.data_end), scattering.offset, 0x1e3)) {
+                return invalid_content(failure, "BF scattering component exceeds its source");
+            }
+            source = ebx.bytes.subspan(scattering.offset + 0x80, 8 * 44);
+        }
+        if (source.empty() && wind_data.empty() && !character.ebx && !global_color.ebx && !effects.ebx) {
+            return unavailable_content(failure, "BF visual environment has no supported shading inputs");
+        }
+
+        // 27309814：8521963..8521b41 先按字段重排，6269079..62691f9 再按 0,6,4,1,7,3,5,2 取出。
+        // 5205e5e..5205f21 和 62842e0..628436d 写入分块光照 cb0[10..26]。
+        constexpr std::array order{2, 6, 4, 7, 3, 5, 0, 1};
+        std::array<std::uint32_t, 156> words{};
+        float maximum_radius = 0;
+        for (std::size_t j = 0; !source.empty() && j < order.size(); ++j) {
+            const auto record = source.subspan(44 * order[j], 44);
+            if (record[40] > 1 || record[41] > 1 || record[42] > 1) {
+                return invalid_content(failure, "BF scattering flags are not boolean");
+            }
+            if (!record[40] && !record[42]) {
+                continue;
+            }
+            if (little<std::uint32_t>(record, 4) != 0) {
+                return unavailable_content(failure, "BF scattering profile requires an unresolved preset");
+            }
+            const auto real = [&](std::size_t at) {
+                return std::bit_cast<float>(little<std::uint32_t>(record, at));
+            };
+            const std::array channels{real(24), real(16), real(36)};
+            // 5205dc0..520612a。计算卷积只读每组中心项 w，权重由着色器按深度差计算。
+            if (record[40]) {
+                const auto radius = real(20);
+                const auto a = real(32);
+                const float center = 1 + a / (1 - std::min(a, 0.95f));
+                const float support = std::ranges::max(channels) * (3 * radius);
+                if (!(radius > 0 && center > 0 && support > 0) || !std::isfinite(center) || !std::isfinite(support)) {
+                    return invalid_content(failure, "BF scattering radius or central weight is invalid");
+                }
+                for (std::size_t i = 0; i < channels.size(); ++i) {
+                    const float falloff = -6.4921274185f / (channels[i] * channels[i]);
+                    if (!(channels[i] > 0) || !std::isfinite(falloff)) {
+                        return invalid_content(failure, "BF scattering channel scale is invalid");
+                    }
+                    words[68 + 4 * j + i] = std::bit_cast<std::uint32_t>(falloff);
+                }
+                maximum_radius = std::max(maximum_radius, radius);
+                words[66] |= 1u << j;
+                words[71 + 4 * j] = std::bit_cast<std::uint32_t>(center);
+                words[100 + j] = std::bit_cast<std::uint32_t>(support);
+                // 52060b7 将原始半径单独存到 B+3080，分类阈值不使用卷积支撑范围。
+                words[108 + j] = std::bit_cast<std::uint32_t>(radius);
+            }
+            if (!record[42]) {
+                continue;
+            }
+            if (!(real(28) > 0) || !std::isfinite(real(28)) || !std::isfinite(1.0f / real(28)) ||
+                !std::isfinite(real(0)) || !std::isfinite(real(8)) || !std::isfinite(real(12))) {
+                return invalid_content(failure, "BF transmission profile contains invalid parameters");
+            }
+            for (std::size_t i = 0; i < 3; ++i) {
+                const float variance = channels[i] * channels[i] * (1.0f / 9.0f);
+                if (!std::isfinite(variance)) {
+                    return invalid_content(failure, "BF transmission variance is not finite");
+                }
+                words[4 * j + i] = std::bit_cast<std::uint32_t>(variance);
+            }
+            words[4 * j + 3] = little<std::uint32_t>(record, 12);
+            words[32 + 4 * j] = std::bit_cast<std::uint32_t>(1.0f / real(28));
+            words[33 + 4 * j] = little<std::uint32_t>(record, 0);
+            words[34 + 4 * j] = little<std::uint32_t>(record, 28);
+            words[35 + 4 * j] = little<std::uint32_t>(record, 8);
+            words[64] |= 1u << j;
+            words[65] |= std::uint32_t(record[41]) << j;
+        }
+        words[67] = std::bit_cast<std::uint32_t>(maximum_radius);
+        if (!wind_data.empty()) {
+            // 8513c20..8514238 取直接声明的字段，5fddbd0..5fddca4 生成四行 VeWind。
+            const auto real = [&](std::size_t offset) {
+                return std::bit_cast<float>(little<std::uint32_t>(wind_data, offset));
+            };
+            for (std::size_t i = 128; i < 168; i += 4) {
+                if (!std::isfinite(real(i))) {
+                    return invalid_content(failure, "BF wind preset contains a non-finite coefficient");
+                }
+            }
+            const auto direction = wind_direction(real(140));
+            const std::array<float, 16> rows{direction[0],
+                0,
+                direction[1],
+                0,
+                real(156),
+                0,
+                real(128),
+                real(160),
+                real(144),
+                real(136),
+                real(132),
+                real(148),
+                real(152),
+                real(164),
+                0,
+                0};
+            if (!std::ranges::all_of(rows, [](float x) {
+                return std::isfinite(x);
+            })) {
+                return invalid_content(failure, "BF wind direction is not finite");
+            }
+            std::memcpy(words.data() + 116, rows.data(), sizeof(rows));
+            words[130] = 0x3ff;
+        }
+        // 27309814 spc_character 的身份表 +32、范围表 +224。前 60 字节是声明字段，末字保存本地分量掩码。
+        struct Field {
+            std::uint64_t key, type;
+            std::uint32_t offset, size;
+        };
+        static constexpr Field character_fields[]{{0x78f7c8aba88ad4cbull, 0xc2a6800114a0b1c1ull, 0, 4},
+            {0xa379ea55ccfc2173ull, 0xa5ae800125f81af1ull, 4, 12},
+            {0x8bdf944b4d6ffcffull, 0x5a3d800114a0b1c1ull, 16, 4},
+            {0x044161b5c71ebba1ull, 0x9b5c800114a0b1c1ull, 20, 4},
+            {0xbf717f33309acd8full, 0xcdc1800139ab6941ull, 24, 8},
+            {0x82fb63b9202d8e7cull, 0xc2d6800114a0b1c1ull, 32, 4},
+            {0x7f6f4a6b6905c223ull, 0x05bf800114a0b1c1ull, 36, 4},
+            {0xb7ad30490e247ff9ull, 0x543d800114a0b1c1ull, 40, 4},
+            {0xfdc22b6805a0e5d9ull, 0x494b800114a0b1c1ull, 44, 4},
+            {0x98a3a4645d9953fcull, 0x9ed2800114a0b1c1ull, 48, 4},
+            {0x0be11ec07f3ac680ull, 0x5b81800114a0b1c1ull, 52, 4},
+            {0xf3ce5f34cae1464full, 0xaf3d800114a0b1c1ull, 56, 4}};
+        // 两个 RGB 来源分别取 spc_globalparameters +48、spc_effectscommon +16，紧密写入视图行。
+        static constexpr Field global_fields[]{{0x03e3c009237bbf2aull, 0xb7b9800125f81af1ull, 0, 12}};
+        static constexpr Field effect_fields[]{{0x1fe7b0838fd8c161ull, 0x7b20800125f81af1ull, 0, 12}};
+        const auto collect_values =
+            [&](const Component &input, std::span<const Field> fields, std::span<std::uint32_t> output) {
+            if (!input.ebx) {
+                return true;
+            }
+            if (input.ambiguous) {
+                return unavailable_content(failure, "BF shader collection has multiple environment sources");
+            }
+            const auto &ebx = *input.ebx;
+            View entries;
+            if (!ebx.array(input.offset + 136, 40, entries, failure)) {
+                return false;
+            }
+            for (std::size_t i = 0; i < entries.size(); i += 40) {
+                const auto field = std::ranges::find(fields, little<std::uint64_t>(entries, i + 16), &Field::key);
+                if (field == fields.end()) {
+                    continue;
+                }
+                if (field->type != little<std::uint64_t>(entries, i + 24)) {
+                    return unavailable_content(failure, "Unverified BF shader collection field");
+                }
+                const auto at = static_cast<std::size_t>(entries.data() - ebx.bytes.data()) + i + 8;
+                const auto relative = std::bit_cast<std::int32_t>(little<std::uint32_t>(entries, i + 8));
+                const auto target = static_cast<std::int64_t>(at) + relative;
+                if (!relative || target < 32 || !ebx.registered(ebx.pointers, at) ||
+                    !contains(ebx.bytes.first(ebx.data_end), static_cast<std::size_t>(target), field->size)) {
+                    return invalid_content(failure, "Invalid BF shader collection value reference");
+                }
+                for (std::uint32_t j = 0; j < field->size; j += 4) {
+                    const auto lane = (field->offset + j) / 4;
+                    const auto value = little<std::uint32_t>(ebx.bytes, static_cast<std::size_t>(target) + j);
+                    if ((output.back() & (1u << lane)) || !std::isfinite(std::bit_cast<float>(value))) {
+                        return invalid_content(failure, "Repeated or non-finite BF shader environment field");
+                    }
+                    output[lane] = value;
+                    output.back() |= 1u << lane;
+                }
+            }
+            return true;
+        };
+        auto values = std::span(words);
+        if (!collect_values(character, character_fields, values.subspan(132, 16)) ||
+            !collect_values(global_color, global_fields, values.subspan(148, 4)) ||
+            !collect_values(effects, effect_fields, values.subspan(152, 4))) {
+            return false;
+        }
+        result = {"native", "frostbite.visual_environment", 3, {}};
+        result.bytes.resize(sizeof(words));
+        std::memcpy(result.bytes.data(), words.data(), sizeof(words));
+        return true;
+    }
+
     bool Ebx::parse(View source, diagnostics::Failure &failure) {
         bytes = source;
         if (!contains(source, 0, 32) || !tag(source, 0, "RIFF") ||
@@ -1501,7 +2208,7 @@ namespace qcodex::asset_readers::frostbite {
         const auto relative = std::bit_cast<std::int32_t>(little<std::uint32_t>(bytes, field));
         const auto target = static_cast<std::int64_t>(field) + relative;
         for (std::size_t n = 0; relative && n < objects.size() / 4; ++n) {
-            if (object(n) == target) {
+            if (target >= 0 && object(n) == static_cast<std::size_t>(target)) {
                 output = object(n);
                 return true;
             }
@@ -1590,8 +2297,10 @@ namespace qcodex::asset_readers::frostbite {
                 const auto source = static_cast<std::size_t>(parts.data() - ebx.bytes.data()) + part;
                 result.push_back({member / 8,
                     part / stride,
+                    source + 8,
                     source + 16,
                     source + 24,
+                    source + 48,
                     source + 56,
                     source + 64,
                     little<std::uint32_t>(parts, part + 112)});
@@ -1698,6 +2407,46 @@ namespace qcodex::asset_readers::frostbite {
         return true;
     }
 
+    bool scatter_sources(ContentRead &read,
+        BundleMaterials &materials,
+        const asset::AssetRef &owner,
+        const Ebx &ebx,
+        std::size_t root,
+        ScatterSources &output,
+        diagnostics::Failure &failure) {
+        if (owner.type_id != scatter_asset_type || ebx.type(root) != "c18f173020880a200a07cc8a45202aa2" ||
+            ebx.signature(root) != "616c5e37") {
+            return unavailable_content(failure, "Scattering database asset layout is unsupported");
+        }
+        Body database;
+        std::string key;
+        ScatterSources result;
+        result.owner = owner;
+        if (!ebx.resource(root + 32, key, failure) ||
+            !read.body(owner, scatter_database_type, key, database, failure) ||
+            !scatter_meshes(read, database, result.meshes, failure)) {
+            return false;
+        }
+        for (const auto &mesh : result.meshes) {
+            for (const auto &section : mesh.sections) {
+                if (!section.compiled_key) {
+                    continue;
+                }
+                auto [it, inserted] = result.programs.try_emplace(section.compiled_key);
+                if (inserted && !materials.map_programs(owner, section.compiled_key, it->second, failure)) {
+                    failure.message += std::format(" [scatter {} LOD {} section {} key {:016x}]",
+                        mesh.path,
+                        section.lod,
+                        section.section,
+                        section.compiled_key);
+                    return false;
+                }
+            }
+        }
+        output = std::move(result);
+        return true;
+    }
+
     bool read_record(ContentRead &read,
         const asset::AssetRef &ref,
         bool shared_layout,
@@ -1738,8 +2487,8 @@ namespace qcodex::asset_readers::frostbite {
                 diagnostics::Failure issue;
                 if (read_rfl2_record(read, ref, ebx, structured, issue)) {
                     auto &members = std::get<asset::DataValue::Object>(structured.value);
-                    fields.insert(fields.end(),
-                        std::make_move_iterator(members.begin()), std::make_move_iterator(members.end()));
+                    fields.insert(
+                        fields.end(), std::make_move_iterator(members.begin()), std::make_move_iterator(members.end()));
                     local_targets = std::move(structured.local_targets);
                 } else if (issue.code == "unsupported_content" || issue.code == "not_found" ||
                     issue.code == "io_not_found") {
@@ -1751,6 +2500,76 @@ namespace qcodex::asset_readers::frostbite {
                     failure = std::move(issue);
                     return false;
                 }
+            }
+            if (ref.type_id == scatter_asset_type && !ebx.objects.empty()) {
+                const asset::ImageReadOptions options{};
+                BundleMaterials materials(read, options, ref);
+                ScatterSources sources;
+                diagnostics::Failure issue;
+                asset::DataValue scatter;
+                if (!scatter_sources(read, materials, ref, ebx, ebx.object(0), sources, issue)) {
+                    if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                        issue.code != "ambiguous_dependency") {
+                        failure = std::move(issue);
+                        return false;
+                    }
+                    scatter.state = asset::DataFieldState::unknown_use;
+                    scatter.diagnostic = asset::DataDiagnostic{std::move(issue.code), std::move(issue.message)};
+                } else {
+                    asset::DataValue::Array types, programs;
+                    for (const auto &mesh : sources.meshes) {
+                        asset::DataValue::Array sections;
+                        for (const auto &section : mesh.sections) {
+                            sections.push_back({asset::DataValue::Object{{"lod", {std::uint64_t(section.lod)}},
+                                {"section", {std::uint64_t(section.section)}},
+                                {"base_key", {std::format("{:016x}", section.base_key)}},
+                                {"compiled_key", {std::format("{:016x}", section.compiled_key)}}}});
+                        }
+                        types.push_back({asset::DataValue::Object{{"type_index", {std::uint64_t(types.size())}},
+                            {"mesh_path", {mesh.path}},
+                            {"file_guid", {mesh.guid}},
+                            {"type_guid", {mesh.type_guid}},
+                            {"mesh_resource", {mesh.resource}},
+                            {"selector", {std::uint64_t(mesh.selector)}},
+                            {"sample_count", {std::uint64_t(mesh.sample_count)}},
+                            {"material_offset", {std::format("{:016x}", mesh.material_offset)}},
+                            {"sections", {std::move(sections)}}}});
+                    }
+                    for (const auto &[key, items] : sources.programs) {
+                        for (const auto &item : items) {
+                            asset::DataValue::Object row{{"compiled_key", {std::format("{:016x}", key)}},
+                                {"record", {std::uint64_t(item.record)}},
+                                {"technique", {std::format("{:016x}", item.technique)}}};
+                            if (item.leaf) {
+                                row.push_back({"leaf", {std::uint64_t(*item.leaf)}});
+                                row.push_back({"permutation", {item.permutation}});
+                                row.push_back({"vs_sha256", {item.shader.stage_digests[0]}});
+                                row.push_back({"ps_sha256", {item.shader.stage_digests[1]}});
+                            }
+                            programs.push_back({std::move(row)});
+                        }
+                    }
+                    scatter.value =
+                        asset::DataValue::Object{{"types", {std::move(types)}}, {"programs", {std::move(programs)}}};
+                }
+                fields.push_back({"mesh_scattering", std::move(scatter)});
+            }
+            if (ref.type_id == enlighten_shader_asset_type) {
+                if (ebx.objects.empty()) {
+                    return invalid_content(failure, "Frostbite Enlighten shader asset has no root");
+                }
+                const auto root = ebx.object(0);
+                std::string key;
+                std::uint32_t count;
+                if (!enlighten_shader_reference(ebx, root, key, count, failure)) {
+                    return false;
+                }
+                auto database = numeric(ebx.bytes, root + 32, 8, little<std::uint64_t>(ebx.bytes, root + 32));
+                if (!bind_record_reference(read, ref, enlighten_shader_database_type, key, {}, database, failure)) {
+                    return false;
+                }
+                fields.push_back({"shader_database", std::move(database)});
+                fields.push_back({"shader_record_count", numeric(ebx.bytes, root + 40, 4, count)});
             }
             if (ref.type_id == enlighten_asset_type && !enlighten_asset_links(read, ref, ebx, fields, failure)) {
                 return false;
@@ -1829,7 +2648,7 @@ namespace qcodex::asset_readers::frostbite {
                     fields.push_back({"slot_id", numeric(view, root + 32, 4, little<std::uint32_t>(view, root + 32))});
                 }
             }
-            if (!reflection_volume_links(read, ref, ebx, fields, failure)) {
+            if (!environment_links(read, ref, ebx, fields, failure)) {
                 return false;
             }
             if (texture_asset_record && !ebx.objects.empty()) {
@@ -1930,9 +2749,19 @@ namespace qcodex::asset_readers::frostbite {
                         const auto row_at = static_cast<std::size_t>(original.rows.data() - view.data()) +
                             n * AftermathParts::row_bytes;
                         const auto guid = original.guids.subspan(std::size_t{index} * 16, 16);
+                        asset::DataValue::Array matrix;
+                        for (std::size_t axis = 0; axis < 3; ++axis) {
+                            asset::DataValue::Array values;
+                            for (std::size_t col = 0; col < 4; ++col) {
+                                const auto bits = little<std::uint16_t>(view, row_at + axis * 8 + col * 2);
+                                values.push_back({static_cast<double>(model::half_float(bits))});
+                            }
+                            matrix.push_back({std::move(values)});
+                        }
                         asset::DataValue row;
                         row.value = asset::DataValue::Object{{"part_index", numeric(view, index_at, 4, index)},
                             {"part_guid", {hex_bytes(guid)}},
+                            {"matrix_rows", {std::move(matrix)}},
                             {"packed_row", raw(source, result.lease, row_at, AftermathParts::row_bytes)}};
                         rows.push_back(std::move(row));
                     }
@@ -1967,6 +2796,29 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
         } else {
+            if (ref.type_id == enlighten_shader_database_type) {
+                EnlightenShaders index;
+                if (!enlighten_shaders(body, view, index, failure, read.stop())) {
+                    return false;
+                }
+                auto records = std::make_shared<asset::DataTable>();
+                records->columns = {
+                    {"key"}, {"float_32"}, {"float_36"}, {"float_40"}, {"float_52"}, {"float_56"}, {"flags_64"}};
+                for (std::size_t i = 0; i < index.size(); ++i) {
+                    const auto at = i * 80;
+                    records->columns[0].values.push_back({hex_bytes(view.subspan(at, 16))});
+                    std::size_t column = 1;
+                    for (const auto offset : {32, 36, 40, 52, 56}) {
+                        records->columns[column++].values.push_back(float32(view, at + offset));
+                    }
+                    records->columns[6].values.push_back(
+                        numeric(view, at + 64, 4, little<std::uint32_t>(view, at + 64)));
+                    ++records->rows;
+                }
+                fields.push_back({"shader_records", {std::shared_ptr<const asset::DataTable>(std::move(records))}});
+                fields.push_back(
+                    {"shader_tables", raw(source, result.lease, index.size() * 80, view.size() - index.size() * 80)});
+            }
             if (ref.type_id == enlighten_database_type &&
                 !enlighten_database_fields(body, source, result.lease, fields, failure, read.stop())) {
                 return false;

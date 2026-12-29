@@ -1,7 +1,6 @@
 #include "catalog_pane.hpp"
 #include "assembly_pane.hpp"
 #include <qcodex/asset/display_name.hpp>
-#include <qcodex/application/load_session.hpp>
 #include <qcodex/application/preview.hpp>
 #include <qcodex/application/notification.hpp>
 #include <qcodex/composition/characters.hpp>
@@ -37,6 +36,12 @@ namespace qcodex::desktop {
                 page.next_cursor.reset();
             }
         }
+
+        void notify_catalog_error(const diagnostics::Failure &failure) {
+            if (!failure.code.empty() && failure.kind != diagnostics::FailureKind::cancelled) {
+                application::NotificationCenter::post(application::NotificationLevel::error, failure.message);
+            }
+        }
     }
 
     CatalogPane::CatalogPane(const Services &services,
@@ -46,10 +51,10 @@ namespace qcodex::desktop {
         BindExport bind_export,
         AssetAction asset_menu,
         std::string language)
-        : library(services.sources.library), source_cache(*services.sources.memory), catalog(services.workspace.catalog),
-          previews(services.workspace.previews), characters(services.workspace.characters),
-          weapons(services.workspace.weapons), loading(services.workspace.catalog_loading),
-          name_loading(catalog, services.jobs, loading), assembly(assembly),
+        : library(services.sources.library), source_cache(*services.sources.memory),
+          catalog(services.workspace.catalog), previews(services.workspace.previews),
+          characters(services.workspace.characters), weapons(services.workspace.weapons),
+          loading(services.workspace.catalog_loading), assembly(assembly),
           preview_config(services.settings.root() / L"previewers"), publish_preview(std::move(publish_preview)),
           export_asset(std::move(export_asset)), bind_export(std::move(bind_export)), asset_menu(std::move(asset_menu)),
           language(std::move(language)), requests(services.jobs, jobs::Lane::io) {
@@ -57,11 +62,12 @@ namespace qcodex::desktop {
             const std::lock_guard lock(delivery->mutex);
             delivery->dictionary_changed = true;
         });
-        names_connection = catalog.names_committed().Subscribe([delivery = name_delivery](const auto &) {
+        names_connection = catalog.names_committed().Subscribe([delivery = name_delivery](const auto &commit) {
             const std::lock_guard lock(delivery->mutex);
-            delivery->names_changed = true;
+            delivery->changed_sources.insert(commit.path);
         });
         if (!library.snapshot(installed, library_error)) {
+            notify_catalog_error(library_error);
             return;
         }
         const auto &settings = services.settings.initial().desktop;
@@ -76,6 +82,8 @@ namespace qcodex::desktop {
                 if (by_root != installed.folders.end()) {
                     activate(by_root->id);
                 }
+            } else {
+                notify_catalog_error(library_error);
             }
         }
     }
@@ -85,11 +93,20 @@ namespace qcodex::desktop {
     }
 
     void CatalogPane::set_language(std::string value) {
+        if (language != value) {
+            auto &assembly_view = views[static_cast<std::size_t>(View::assembly)];
+            assembly_view.pending_query.reset();
+            assembly_view.pager.reset();
+        }
         language = std::move(value);
         asset_types.update(views.front().page.types, language);
     }
 
-    void CatalogPane::activate(std::string id, bool reindex) {
+    void CatalogPane::activate(std::string id, bool just_added) {
+        selection_from_discovery = just_added || std::ranges::any_of(installed.folders, [&](const auto &folder) {
+            return folder.id == id && !folder.discovered;
+        });
+        pending_open.reset();
         selecting.cancel();
         indexing.cancel();
         indexing = {};
@@ -100,7 +117,6 @@ namespace qcodex::desktop {
         }
         reset_results();
         library_error = {};
-        reindex_selection = reindex;
         selecting = requests.launch("desktop.select-source",
             [library = &library, id = std::move(id)](jobs::TaskContext &task) -> tasks::Result<source::Registration> {
             const auto stop = task.stop_token();
@@ -124,11 +140,10 @@ namespace qcodex::desktop {
 
     void CatalogPane::request_shutdown() {
         requests.request_shutdown();
-        name_loading.request_shutdown();
     }
 
     bool CatalogPane::idle() const {
-        return requests.idle() && name_loading.idle();
+        return requests.idle();
     }
 
     void CatalogPane::change_source(application::SourceUpdate update) {
@@ -143,28 +158,12 @@ namespace qcodex::desktop {
     }
 
     void CatalogPane::publish_selection(std::optional<source::Registration> next) {
+        pending_open.reset();
         selected = std::move(next);
         reset_results();
     }
 
-    void CatalogPane::reset_results(bool keep_assets, std::shared_ptr<const catalog::DisplayNamePlan> plan) {
-        for (auto &view : views) {
-            view.names.reset();
-            view.name_revision = 0;
-            view.names_active = false;
-            view.name_refresh = false;
-            view.names_dirty = false;
-            if (view.name_notice) {
-                view.name_notice.finish({.cancelled = true});
-                view.name_notice = {};
-            }
-        }
-        name_loading.activate(selected ? std::optional{selected->installation} : std::nullopt, true, std::move(plan));
-        {
-            const std::lock_guard lock(name_delivery->mutex);
-            ++name_delivery->epoch;
-            name_delivery->snapshots = {};
-        }
+    void CatalogPane::reset_results() {
         auto &lua = views[static_cast<std::size_t>(View::ui)];
         lua.filter.fill(0);
         lua.search_text.clear();
@@ -175,18 +174,15 @@ namespace qcodex::desktop {
         assembly.reset_browser();
         asset_types.bind(previews, selected ? &selected->installation : nullptr);
         type_counts.reset();
-        if (keep_assets) {
-            asset_types.update(views.front().page.types, language);
-        }
         for (auto &view : views) {
+            view.name_refresh = false;
+            view.names_dirty = false;
             view.querying.cancel();
             view.querying = {};
             view.counting.cancel();
             view.counting = {};
-            if (!keep_assets || &view != &views.front()) {
-                view.page = {};
-                view.displayed_query.reset();
-            }
+            view.page = {};
+            view.displayed_query.reset();
             view.pending_query.reset();
             view.selection.clear();
             view.pager.reset();
@@ -196,11 +192,34 @@ namespace qcodex::desktop {
         }
     }
 
+    void CatalogPane::restore_pages(bool directory_changed) {
+        if (directory_changed) {
+            type_counts.reset();
+            asset_types.bind(previews, &selected->installation);
+        }
+        for (std::size_t slot = 0; slot < views.size(); ++slot) {
+            auto &results = views[slot];
+            const auto view = static_cast<View>(slot);
+            const bool refresh = directory_changed || results.names_dirty || !results.error.code.empty();
+            if (!refresh && results.pending_query) {
+                continue;
+            }
+            if (!results.visible_rows && !results.pending_query) {
+                results.page_limit = views.front().page_limit;
+            }
+            const auto page = results.requested_page.value_or(results.page.page_number);
+            results.names_dirty = false;
+            query(view, std::max(1u, page));
+            results.name_refresh = results.displayed_query.has_value();
+        }
+    }
+
     void CatalogPane::poll_source_change() {
         auto result = changing.get();
         changing = {};
         if (!result) {
             library_error = result.error();
+            notify_catalog_error(library_error);
             return;
         }
         auto &change = result.value();
@@ -219,8 +238,10 @@ namespace qcodex::desktop {
         }
         if (change.failure) {
             library_error = *change.failure;
+            notify_catalog_error(library_error);
         } else if (change.refresh_failure) {
             library_error = *change.refresh_failure;
+            notify_catalog_error(library_error);
         } else if (source_action == application::SourceAction::add && change.registration) {
             activate(change.registration->id, true);
             return;
@@ -239,23 +260,18 @@ namespace qcodex::desktop {
             (source_action == application::SourceAction::update ||
                 source_action == application::SourceAction::relocate);
         const bool same_installation = selected && selected->installation == change.active->installation;
-        if (same_installation && !reindex) {
+        if (same_installation && !reindex && source_action != application::SourceAction::load) {
             selected = std::move(change.active);
             return;
         }
         publish_selection(std::move(change.active));
-        if (reindex) {
-            refresh();
-        } else {
-            query(View::assets);
-        }
+        refresh(reindex);
     }
 
-    void CatalogPane::refresh() {
+    void CatalogPane::refresh(bool fresh_discovery) {
         if (!selected || index_notice) {
             return;
         }
-        name_loading.cancel();
         index_notice = application::NotificationCenter::begin(localization::message("ui.Main.loading_assets"));
         index_notice.update({.progress = application::NotificationProgress{.stage_id = "discover",
                                  .detail = application::catalog_progress_text({"discover"}),
@@ -269,24 +285,32 @@ namespace qcodex::desktop {
                 previous = application::CatalogLoadDurations{4000, 500, 100, 1500};
             }
         }
-        index_directory_ready = std::make_shared<std::atomic_bool>(false);
+        // 已恢复的目录可以先浏览。预览仍核对实际输入，核对完成后再读取新代次。
+        index_directory_ready = std::make_shared<std::atomic_bool>(selected->indexed_only);
+        assembly_published = std::make_shared<std::atomic_bool>(false);
         indexing = requests.launch("desktop.index-source",
             [loading = &loading,
                 source = selected->installation,
+                fresh_discovery,
                 notice = index_notice,
                 directory_ready = index_directory_ready,
+                published = assembly_published,
                 previous](jobs::TaskContext &task) {
             application::CatalogLoadEstimate estimate(previous);
             std::string stage;
             std::chrono::steady_clock::time_point stage_started;
             catalog::RefreshRequest input;
             input.source = source;
+            input.fresh_discovery = fresh_discovery;
             input.publications = [directory_ready](const catalog::CatalogProgress &progress) {
                 if (progress.directory_ready) {
                     directory_ready->store(true);
                 }
             };
             return loading->refresh(std::move(input), task.stop_token(), [&](const catalog::CatalogProgress &progress) {
+                if (progress.phase == "assembly_rosters" && progress.completed) {
+                    published->store(true);
+                }
                 if (progress.phase != "complete" && progress.phase != "cancelled") {
                     if (stage != progress.phase) {
                         stage = progress.phase;
@@ -334,11 +358,17 @@ namespace qcodex::desktop {
         auto result = indexing.get();
         indexing = {};
         index_directory_ready.reset();
+        const auto retry = std::exchange(pending_open, std::nullopt);
         const bool can_query = result && result.value().source && selected;
+        bool directory_changed = false;
         if (can_query) {
-            selected->installation = *result.value().source;
-            reset_results(
-                true, result.value().cancelled || result.value().failure ? nullptr : result.value().name_plan);
+            const auto &report = result.value();
+            directory_changed =
+                report.changed || report.indexed || report.removed || selected->installation != *report.source;
+            selected->installation = *report.source;
+            if (assembly_published->load()) {
+                views[static_cast<std::size_t>(View::assembly)].names_dirty = true;
+            }
         }
         if (!result || result.value().failure) {
             library_error = result ? *result.value().failure : result.error();
@@ -349,6 +379,9 @@ namespace qcodex::desktop {
             library_error = {"no_catalog_source", localization::message("ui.Main.could_not_load_assets")};
             finish_loading(library_error);
         } else {
+            if (retry) {
+                retry_browser_asset(retry->reference, retry->original);
+            }
             if (!result.value().indexed && !result.value().removed) {
                 load_durations[selected->id] = application::catalog_load_durations(result.value());
             }
@@ -357,15 +390,18 @@ namespace qcodex::desktop {
                                      .total = 1,
                                      .estimated_percent = 99}});
         }
-        if (can_query) {
-            query(View::assets);
+        if (can_query && index_notice) {
+            restore_pages(directory_changed);
+            if (!views.front().querying.valid()) {
+                finish_loading(views.front().error);
+            }
         }
     }
 
     bool CatalogPane::busy(View view) const {
         const auto &results = views[static_cast<std::size_t>(view)];
-        return results.querying.valid() || results.names_active || changing.valid() || selecting.valid() ||
-            index_notice;
+        const bool ready = results.displayed_query.has_value();
+        return results.querying.valid() || changing.valid() || selecting.valid() || (index_notice && !ready);
     }
 
     const diagnostics::Failure &CatalogPane::failure(View view) const {
@@ -375,6 +411,9 @@ namespace qcodex::desktop {
 
     void CatalogPane::query(View view, std::optional<std::uint32_t> target_page, bool from_pager) {
         if (!selected || selecting.valid()) {
+            return;
+        }
+        if (indexing.valid() && (!index_directory_ready || !index_directory_ready->load())) {
             return;
         }
         const bool finishing_load = view == View::assets && index_notice && !indexing.valid();
@@ -397,15 +436,21 @@ namespace qcodex::desktop {
             request.query.text.clear();
             request.query.type_ids = {"native:24:0000004c"};
             target_page.reset();
+        } else if (view == View::particles) {
+            request.query.type_ids = previews.particle_types(selected->installation);
+            request.empty_types = request.query.type_ids.empty();
         } else if (view == View::maps) {
             request.query.domain = "map";
             request.query.type_ids = previews.native_types(selected->installation, {"qcodex.preview.input.scene", 1});
             request.empty_types = request.query.type_ids.empty();
         } else if (view == View::assembly) {
             request.query.domain = "assembly";
+            request.query.hide_empty_assemblies = true;
+            request.query.assembly_name_language = language.starts_with("zh") ? "zh-CN" : "en-US";
             const bool both = !results.filter_characters && !results.filter_weapons;
             if (both || results.filter_characters) {
                 request.query.type_ids = characters.root_types(selected->installation);
+                request.query.character_types = request.query.type_ids;
             }
             if (both || results.filter_weapons) {
                 for (auto &type : weapons.root_types(selected->installation)) {
@@ -444,9 +489,13 @@ namespace qcodex::desktop {
         results.pending_query = request.query;
         results.error = {};
         const auto installation = selected->installation;
+        results.browser_page = view == View::assembly ? std::make_shared<composition::BrowserPage>() : nullptr;
         results.querying = requests.launch("desktop.catalog-page",
-            [catalog = &catalog, installation, request = std::move(request), lua = view == View::ui](
-                jobs::TaskContext &task) -> tasks::Result<catalog::CatalogPage> {
+            [catalog = &catalog,
+                installation,
+                request = std::move(request),
+                lua = view == View::ui,
+                browser = results.browser_page](jobs::TaskContext &task) -> tasks::Result<catalog::CatalogPage> {
             const auto stop = task.stop_token();
             catalog::CatalogPage page;
             diagnostics::Failure failure;
@@ -462,6 +511,11 @@ namespace qcodex::desktop {
             if (request.page && *request.page > 1 && page.entries.empty()) {
                 return diagnostics::Failure{"page_out_of_range",
                     localization::message("message.catalog-controller.the_page_number_is_outside_the_current_results")};
+            }
+            if (browser) {
+                if (!composition::read_browser_groups(*catalog, installation, page.entries, *browser, failure, stop)) {
+                    return failure;
+                }
             }
             return page;
         });
@@ -581,109 +635,27 @@ namespace qcodex::desktop {
         }
     }
 
-    void CatalogPane::request_names(View view, bool page_changed) {
-        if (view != View::maps && view != View::assembly) {
-            return;
-        }
-        auto &results = views[static_cast<std::size_t>(view)];
-        if (!selected || selecting.valid() || index_notice || !results.displayed_query ||
-            (results.names.id() && !page_changed)) {
-            return;
-        }
-        if (results.names.id()) {
-            std::vector<asset::DisplayNameTarget> priority;
-            for (const auto &entry : results.page.entries) {
-                priority.push_back({entry.ref});
-            }
-            name_loading.request_names(results.names.id(), std::move(priority));
-            return;
-        }
-        const auto domain = view == View::assembly ? "assembly" : "map";
-        bool available;
-        if (!catalog.display_names_available(selected->installation, domain, available, results.error) || !available) {
-            return;
-        }
-        application::NameDemand demand;
-        demand.domain = domain;
-        demand.complete_domain = true;
-        if (view == View::assembly) {
-            demand.types = characters.root_types(selected->installation);
-            for (auto &type : weapons.root_types(selected->installation)) {
-                if (std::ranges::find(demand.types, type) == demand.types.end()) {
-                    demand.types.push_back(std::move(type));
-                }
-            }
-        } else {
-            demand.types = previews.native_types(selected->installation, {"qcodex.preview.input.scene", 1});
-        }
-        const auto slot = static_cast<std::size_t>(view);
-        const auto epoch = name_delivery->epoch;
-        results.names = name_loading.subscribe_names(
-            std::move(demand), [delivery = name_delivery, slot, epoch](const application::NameSnapshot &snapshot) {
-            const std::lock_guard lock(delivery->mutex);
-            if (epoch != delivery->epoch) {
-                return;
-            }
-            auto &pending = delivery->snapshots[slot];
-            if (!pending || pending->revision < snapshot.revision) {
-                pending = snapshot;
-            }
-        });
-        std::vector<asset::DisplayNameTarget> priority;
-        for (const auto &entry : results.page.entries) {
-            priority.push_back({entry.ref});
-        }
-        name_loading.request_names(results.names.id(), std::move(priority));
-    }
-
     void CatalogPane::poll_names() {
-        std::array<std::optional<application::NameSnapshot>, view_count> snapshots;
         bool dictionary_changed;
-        bool names_changed;
+        std::set<std::filesystem::path> changed_sources;
         {
             const std::lock_guard lock(name_delivery->mutex);
-            snapshots.swap(name_delivery->snapshots);
             dictionary_changed = std::exchange(name_delivery->dictionary_changed, false);
-            names_changed = std::exchange(name_delivery->names_changed, false);
+            changed_sources.swap(name_delivery->changed_sources);
         }
         if (dictionary_changed) {
-            name_loading.dictionary_changed();
             assembly.refresh_names(selected ? &*selected : nullptr);
         }
         for (std::size_t slot = 0; slot < views.size(); ++slot) {
             auto &view = views[slot];
-            const auto &snapshot = snapshots[slot];
-            bool changed = dictionary_changed || names_changed;
-            if (snapshot && snapshot->revision > view.name_revision) {
-                view.name_revision = snapshot->revision;
-                view.names_active = snapshot->active;
-                changed |= snapshot->result.changed || snapshot->progress.published_entries != 0;
-                if (!view.name_notice &&
-                    ((snapshot->active && snapshot->progress.phase != "display_names_targets") ||
-                        (!snapshot->active && snapshot->outcome.failure))) {
-                    view.name_notice = application::NotificationCenter::begin(
-                        localization::message(slot == static_cast<std::size_t>(View::assembly)
-                                ? "message.catalog-controller.load_chinese_and_english_assembly_names"
-                                : "message.catalog-controller.read_chinese_map_names"));
-                    view.name_notice.update(
-                        {.actions = application::NotificationActions{.cancel = [task = snapshot->task] {
-                        task.cancel();
-                    }}});
-                }
-                if (view.name_notice) {
-                    view.name_notice.update(
-                        {.progress = application::NotificationProgress{.stage_id = snapshot->progress.phase,
-                             .detail = application::catalog_progress_text(snapshot->progress),
-                             .completed = snapshot->progress.completed,
-                             .total = snapshot->progress.total}});
-                    if (!snapshot->active) {
-                        view.name_notice.finish(
-                            {.failure = snapshot->outcome.failure, .cancelled = snapshot->result.cancelled});
-                        view.name_notice = {};
-                    }
-                }
+            if (dictionary_changed || !changed_sources.empty()) {
+                // 搜索及组装排序可能受页外名称影响。其他列表只重取受本次来源提交影响的页。
+                view.names_dirty |= dictionary_changed || !view.search_text.empty() ||
+                    static_cast<View>(slot) == View::assembly || view.querying.valid() ||
+                    std::ranges::any_of(view.page.entries, [&](const auto &entry) {
+                    return changed_sources.contains(entry.ref.source_path);
+                });
             }
-            view.names_dirty |= changed;
             if (view.names_dirty && selected && !selecting.valid() && !index_notice && view.displayed_query &&
                 !view.querying.valid()) {
                 view.names_dirty = false;
@@ -699,6 +671,7 @@ namespace qcodex::desktop {
         if (folder) {
             std::filesystem::path path;
             if (folder->take(path, library_error)) {
+                notify_catalog_error(library_error);
                 folder.reset();
                 auto target = std::exchange(relocate_target, {});
                 if (!path.empty()) {
@@ -717,13 +690,15 @@ namespace qcodex::desktop {
             selecting = {};
             if (result.has_value()) {
                 publish_selection(std::move(result).value());
-                if (reindex_selection) {
-                    refresh();
-                } else {
-                    query(View::assets);
+                // 首屏只使用已提交的目录与关系，不等待磁盘核对，也不提前打开预览。
+                if (selected && selected->indexed_only) {
+                    restore_pages(false);
                 }
+                // 已登记只保证目录存在。打开安装时仍须核对物理来源，再补齐失效的组装关系。
+                refresh(selection_from_discovery && selected && !selected->indexed_only);
             } else {
                 library_error = result.error();
+                notify_catalog_error(library_error);
             }
         }
         for (auto &view : views) {
@@ -732,7 +707,9 @@ namespace qcodex::desktop {
                 view.querying = {};
                 view.requested_page.reset();
                 const bool lua = &view == &views[static_cast<std::size_t>(View::ui)];
-                if (lua && (view.names_dirty || (!result && result.error().code == "stale_cursor"))) {
+                if (lua &&
+                    ((view.names_dirty && !index_notice) ||
+                        (!result && result.error().code == "stale_cursor" && !indexing.valid()))) {
                     view.names_dirty = false;
                     query(View::ui);
                     continue;
@@ -749,18 +726,19 @@ namespace qcodex::desktop {
                     if (&view == &views.front() && new_inventory) {
                         asset_types.update(view.page.types, language);
                     } else if (&view == &views[static_cast<std::size_t>(View::assembly)]) {
-                        assembly.retain_browser_rows(view.page.entries);
+                        assembly.set_browser_rows(std::move(*view.browser_page), language);
+                        view.browser_page.reset();
                     }
                     if (lua) {
                         refresh_lua_rows(view, previous_page, lua_scroll);
                     } else {
                         count(view);
                     }
-                    if (!name_refresh) {
-                        request_names(static_cast<View>(&view - views.data()), true);
-                    }
                 } else {
                     view.error = result.error();
+                    if (&view != &views.front() || !index_notice) {
+                        notify_catalog_error(view.error);
+                    }
                 }
                 if (&view == &views.front() && index_notice && !indexing.valid()) {
                     if (index_notice.cancellation_requested()) {
@@ -788,11 +766,75 @@ namespace qcodex::desktop {
         return matched == bindings.end() ? std::string{} : matched->default_previewer;
     }
 
+    void CatalogPane::open_browser_asset(
+        const asset::AssetRef &ref, bool original, const catalog::CatalogEntry *entry) {
+        if (!selected || pending_open) {
+            return;
+        }
+        diagnostics::Failure issue;
+        if (entry ? open_entry(*entry, issue, nullptr, original) : open_ref(ref, issue, nullptr, original)) {
+            return;
+        }
+        if ((issue.code == "source_changed" || issue.code == "stale_asset_reference" ||
+                issue.code == "asset_not_found") &&
+            (indexing.valid() || !library_busy())) {
+            pending_open = PendingOpen{ref, original};
+            if (!indexing.valid()) {
+                refresh();
+            }
+            return;
+        }
+        notify_catalog_error(issue);
+    }
+
+    void CatalogPane::retry_browser_asset(const asset::AssetRef &ref, bool original) {
+        diagnostics::Failure issue;
+        if (!ref.native_key) {
+            if (!open_ref(ref, issue, nullptr, original)) {
+                notify_catalog_error(issue);
+            }
+            return;
+        }
+        catalog::CatalogQuery request;
+        request.source_paths = {ref.source_path};
+        request.type_ids = {ref.type_id};
+        request.unit_key = ref.object_key;
+        request.native_key = ref.native_key;
+        do {
+            catalog::CatalogPage page;
+            if (!catalog.query(selected->installation, page, issue, request)) {
+                notify_catalog_error(issue);
+                return;
+            }
+            for (const auto &entry : page.entries) {
+                const auto &current = entry.ref;
+                if (current.identity != ref.identity || current.source_path != ref.source_path ||
+                    current.object_key != ref.object_key || current.ordinal != ref.ordinal ||
+                    current.native_key != ref.native_key || current.type_id != ref.type_id) {
+                    continue;
+                }
+                if (!open_entry(entry, issue, nullptr, original)) {
+                    notify_catalog_error(issue);
+                }
+                return;
+            }
+            request.cursor = page.next_cursor;
+        } while (request.cursor);
+        application::NotificationCenter::post(application::NotificationLevel::error,
+            localization::message("message.service.preview_occurrence_has_changed"));
+    }
+
     bool CatalogPane::open_entry(const catalog::CatalogEntry &entry,
         diagnostics::Failure &failure,
         const source::SourceContext *installation,
-        bool original_asset) {
+        bool original_asset,
+        std::optional<std::uint32_t> max_edge,
+        std::vector<asset::AssetRef> dependencies) {
         preview::Request request;
+        request.dependency_selections = std::move(dependencies);
+        if (max_edge) {
+            request.max_edge = *max_edge;
+        }
         request.origin = preview::AssetOrigin{entry.ref};
         request.previewer_id = default_previewer(entry);
         request.original_asset = original_asset ||
@@ -809,6 +851,16 @@ namespace qcodex::desktop {
                 preview_config, request.previewer_id, request.configuration, failure)) {
             return false;
         }
+        if (request.previewer_id == "builtin.preview.scene" && !request.original_asset) {
+            auto &geometry = request.configuration.values["stream_map_geometry"];
+            if (entry.scene_available && geometry.is_null()) {
+                geometry = true;
+            }
+            auto &mips = request.configuration.values["map_material_mips"];
+            if (mips.is_null()) {
+                mips = true;
+            }
+        }
         if (request.previewer_id == "builtin.preview.image") {
             request.configuration.values["decode_images"] = true;
         }
@@ -819,9 +871,24 @@ namespace qcodex::desktop {
             installation ? *installation : selected->installation, std::move(request), name, failure);
     }
 
-    bool CatalogPane::open_id(std::string_view id, diagnostics::Failure &failure) {
+    bool CatalogPane::open_id(std::string_view id,
+        diagnostics::Failure &failure,
+        std::optional<std::uint32_t> max_edge,
+        std::span<const std::string> dependencies) {
         catalog::CatalogEntry entry;
-        return asset(id, entry, failure) && open_entry(entry, failure);
+        if (!asset(id, entry, failure)) {
+            return false;
+        }
+        std::vector<asset::AssetRef> selections;
+        selections.reserve(dependencies.size());
+        for (const auto &dependency : dependencies) {
+            catalog::CatalogEntry selected_entry;
+            if (!asset(dependency, selected_entry, failure)) {
+                return false;
+            }
+            selections.push_back(std::move(selected_entry.ref));
+        }
+        return open_entry(entry, failure, nullptr, false, max_edge, std::move(selections));
     }
 
     bool CatalogPane::asset(std::string_view id, catalog::CatalogEntry &entry, diagnostics::Failure &failure) const {
@@ -844,7 +911,9 @@ namespace qcodex::desktop {
             return false;
         }
         catalog::CatalogEntry entry;
-        if (!catalog.asset(*installation, reference.asset_id, entry, failure)) {
+        // 此处只解析目录项，来源观察由与普通模型相同的预览入口在打开时核验。
+        catalog::ReadSession view;
+        if (!catalog.read_session(*installation, view, failure) || !view.asset(reference.asset_id, entry, failure)) {
             return false;
         }
         if (entry.ref != reference) {
@@ -909,9 +978,6 @@ namespace qcodex::desktop {
             change_source({.action = application::SourceAction::load});
         }
         ImGui::EndDisabled();
-        if (!library_error.code.empty()) {
-            ImGui::TextWrapped("%s", localization::render(library_error.message, language).c_str());
-        }
         if ((selecting.valid() || index_notice ||
                 (changing.valid() && source_action != application::SourceAction::remove)) &&
             ImGui::Button(text("ui.GameLibraryPane.cancel_operation").c_str())) {
@@ -1095,8 +1161,9 @@ namespace qcodex::desktop {
         const auto chosen = [&results](const AssetTypeChoice &type) {
             return results.types && type.selected(*results.types);
         };
-        const auto active = view == View::assembly ? int(results.filter_characters) + int(results.filter_weapons)
-                                                   : std::ranges::count_if(asset_types.choices(), chosen);
+        const auto active = view == View::assembly
+            ? int(results.filter_characters) + int(results.filter_weapons)
+            : std::ranges::count_if(asset_types.choices(), chosen);
         const auto count_label = active ? " · " + std::to_string(active) : std::string{};
         const auto filter_label =
             localization::render(localization::message("ui.AssemblyPane.filter", {count_label}), language) +
@@ -1262,14 +1329,18 @@ namespace qcodex::desktop {
             export_asset(selected->installation, std::move(scope));
         }
         if (entry.model_available && ImGui::MenuItem(text("ui.ExportDialog.select_binding_model").c_str())) {
-            bind_export(entry.ref, results.error);
+            results.error = {};
+            if (!bind_export(entry.ref, results.error)) {
+                notify_catalog_error(results.error);
+            }
         }
         if (entry.record_available) {
             const auto previewer = default_previewer(entry);
             const bool specialized =
                 !previewer.empty() && previewer != "builtin.preview.data" && previewer != "builtin.preview.record";
-            if ((view == View::ui || specialized) && ImGui::MenuItem(text("ui.DataPreview.open_original").c_str())) {
-                open_entry(entry, results.error, nullptr, true);
+            if ((view == View::ui || view == View::particles || specialized) &&
+                ImGui::MenuItem(text("ui.DataPreview.open_original").c_str())) {
+                open_browser_asset(entry.ref, true, &entry);
             }
         }
         asset_menu(*selected, entry);
@@ -1292,7 +1363,7 @@ namespace qcodex::desktop {
                 ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns,
                 height)) {
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                open_entry(entry, results.error, nullptr, view == View::ui);
+                open_browser_asset(entry.ref, view == View::ui, &entry);
             } else if (!ImGui::GetIO().KeyCtrl) {
                 selection = {entry.ref};
             } else if (mark == selection.end()) {
@@ -1317,16 +1388,16 @@ namespace qcodex::desktop {
     }
 
     void CatalogPane::draw(View view) {
-        request_names(view);
         auto &results = views[static_cast<std::size_t>(view)];
         const auto &page = results.page;
         const bool map_view = view == View::maps;
         const bool ui_view = view == View::ui;
         const bool assembly_view = view == View::assembly;
-        const auto search_hint = map_view ? "ui.AssetPane.search_map_names"
-            : ui_view                     ? "ui.AssetPane.search_lua"
-            : assembly_view               ? "ui.AssemblyPane.search_characters_weapons_or_attachments"
-                                          : "ui.AssetPane.search_asset_names";
+        const auto search_hint = view == View::particles ? "ui.AssetPane.search_particles"
+            : map_view                                   ? "ui.AssetPane.search_map_names"
+            : ui_view                                    ? "ui.AssetPane.search_lua"
+            : assembly_view                              ? "ui.AssemblyPane.search_characters_weapons_or_attachments"
+                                                         : "ui.AssetPane.search_asset_names";
         draw_search(view, text(search_hint).c_str());
         if (ui_view && lua_path.size() > 1) {
             draw_lua_path(results);
@@ -1360,16 +1431,11 @@ namespace qcodex::desktop {
         }
         const float footer = pager.height + footer_spacing;
         fit_page(view, visible_rows);
-        const bool directory_available = view == View::assets && index_directory_ready && index_directory_ready->load();
+        const bool directory_available = index_directory_ready && index_directory_ready->load();
         if (!results.pending_query && (!library_busy() || directory_available)) {
             query(view);
         }
-        const auto &catalog_failure = failure(view);
-        if (!catalog_failure.code.empty() && catalog_failure.kind != diagnostics::FailureKind::cancelled) {
-            ImGui::TextWrapped("%s", localization::render(catalog_failure.message, language).c_str());
-        } else if (assembly_view && !assembly.browser_failure().code.empty()) {
-            ImGui::TextWrapped("%s", localization::render(assembly.browser_failure().message, language).c_str());
-        } else if (!selected && installed.folders.empty() && !library_busy()) {
+        if (!selected && installed.folders.empty() && !library_busy()) {
             ui::detail(text("ui.GameLibraryPane.no_game_folders_added").c_str());
         }
 
@@ -1409,7 +1475,7 @@ namespace qcodex::desktop {
                     assembly.draw_browser_row(*selected, entry, language, height, [&] {
                         draw_asset_actions(view, entry);
                     }, [&](const asset::AssetRef &part) {
-                        open_ref(part, results.error);
+                        open_browser_asset(part, false);
                     });
                 }
             } else if (selected && !ui_view) {

@@ -227,12 +227,17 @@ namespace qcodex::application {
         Request request;
         request.installation = installation;
         request.scope = options.scope;
-        request.output = output;
-        request.settings = options.settings;
-        request.filename = options.filename;
-        request.individual_directories = options.individual_directories;
+        request.stop_on_failure = options.settings.stop_on_failure;
+        request.targets.resize((std::max)(std::size_t{1}, options.formats.size()));
+        for (auto &target : request.targets) {
+            target.output = output;
+            target.existing = options.settings.existing;
+            target.live = options.settings.live;
+            target.filename = options.filename;
+            target.individual_directories = options.individual_directories;
+        }
         std::optional<Inspection> inspection;
-        if (options.plan_only || !options.exporter.empty() || options.configuration_flags) {
+        if (options.plan_only || !options.formats.empty() || options.configuration_flags) {
             qcodex::exporting::Inspection read_3;
             if (!service.inspect(installation, request.scope, read_3, operation_failure, stop)) {
                 return false;
@@ -247,36 +252,44 @@ namespace qcodex::application {
             if (!profile(service, options.profile, read_4, operation_failure, stop)) {
                 return false;
             }
-            request.selections = std::move(read_4);
+            request.targets.front().selections = std::move(read_4);
         } else {
-            if (!options.exporter.empty()) {
-                Options value;
-                if (options.options_file.empty()) {
-                    qcodex::exporting::Options read_5;
-                    if (!service.default_settings(options.exporter, read_5, operation_failure)) {
-                        return false;
+            if (!options.formats.empty()) {
+                for (std::size_t index = 0; index < options.formats.size(); ++index) {
+                    const auto &format = options.formats[index];
+                    auto &target = request.targets[index];
+                    Options value;
+                    if (format.options_file.empty()) {
+                        qcodex::exporting::Options read_5;
+                        if (!service.default_settings(format.exporter, read_5, operation_failure)) {
+                            return false;
+                        }
+                        value = std::move(read_5);
+                    } else {
+                        export_documents::Configuration read_6;
+                        if (!read_json(format.options_file, read_6, operation_failure, stop)) {
+                            return false;
+                        }
+                        Options read_7;
+                        if (!service.parse_settings(
+                                format.exporter, read_6.values, read_7, operation_failure, read_6.version)) {
+                            return false;
+                        }
+                        value = std::move(read_7);
                     }
-                    value = std::move(read_5);
-                } else {
-                    export_documents::Configuration read_6;
-                    if (!read_json(options.options_file, read_6, operation_failure, stop)) {
-                        return false;
+                    for (const auto &group : inspection->groups) {
+                        if (std::ranges::find(group.binding.exporters, format.exporter) ==
+                            group.binding.exporters.end()) {
+                            operation_failure = invalid(qcodex::localization::message(
+                                "message.commands.exporter_does_not_support_binding_use_a_profile_or_provider_defaults_for_mixed",
+                                {format.exporter, group.binding.id}));
+                            return false;
+                        }
+                        target.selections.push_back({group.binding.id, format.exporter, value});
                     }
-                    Options read_7;
-                    if (!service.parse_settings(
-                            options.exporter, read_6.values, read_7, operation_failure, read_6.version)) {
-                        return false;
+                    if (!options.settings.live && options.formats.size() > 1) {
+                        target.output /= std::to_string(index + 1) + "-" + format.exporter;
                     }
-                    value = std::move(read_7);
-                }
-                for (const auto &group : inspection->groups) {
-                    if (std::ranges::find(group.binding.exporters, options.exporter) == group.binding.exporters.end()) {
-                        operation_failure = invalid(qcodex::localization::message(
-                            "message.commands.exporter_does_not_support_binding_use_a_profile_or_provider_defaults_for_mixed",
-                            {options.exporter, group.binding.id}));
-                        return false;
-                    }
-                    request.selections.push_back({group.binding.id, options.exporter, value});
                 }
             } else {
                 if (options.configuration_flags) {
@@ -292,7 +305,7 @@ namespace qcodex::application {
                                 stop)) {
                             return false;
                         }
-                        request.selections.push_back(std::move(read_8));
+                        request.targets.front().selections.push_back(std::move(read_8));
                     }
                 }
             }

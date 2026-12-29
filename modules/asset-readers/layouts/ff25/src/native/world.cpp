@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include "world.hpp"
+#include <qcodex/io/path.hpp>
 #include "scriptable_scene.hpp"
 #include <qcodex/serialization/cbor.hpp>
 #include "world_geometry.hpp"
@@ -10,9 +11,11 @@
 #include "instance_pose.hpp"
 #include "world_deformation.hpp"
 #include "world_clutter.hpp"
+#include "world_effects.hpp"
 #include "read_progress.hpp"
 #include <format>
 #include <set>
+#include <mutex>
 #include <type_traits>
 
 namespace qcodex::asset_readers::ff25::native {
@@ -65,11 +68,12 @@ namespace qcodex::asset_readers::ff25::native {
                 return scene_object.empty() ? std::format("static_model_slot:{}", model_slot) : scene_object;
             }
         };
-        /** @brief 按原始集合选择姿态；kind1/2绑定曲线输入，kind4使用独立32B ambient记录。 */
+        /** @brief 按原始集合选择姿态；kind1/2绑定曲线输入，kind4 使用独立的环境姿态表。 */
         bool placements(const PackageGraph &graph,
             View body,
             std::uint64_t world_key,
             const ModelStreamReader &extract,
+            const WorldTerrainInputs &sources,
             asset::ProviderPayload &clutter_sources,
             std::vector<asset::DataDiagnostic> &diagnostics,
             std::vector<Placement> &operation_output,
@@ -153,12 +157,12 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!u16(row, collection_layout.at("kind"), kind, operation_failure)) {
                     return false;
                 }
-                if (kind == clutter_kind && layout.expanded) {
+                if (kind == clutter_kind) {
                     clutter_collections.push_back(static_cast<std::uint32_t>(n));
                     continue;
                 }
-                if (kind != ordinary_kind && kind != alternate_ordinary_kind &&
-                    ((kind != spline_kind && kind != procedural_kind && kind != ambient_kind) || !layout.expanded)) {
+                if (kind != ordinary_kind && kind != alternate_ordinary_kind && kind != spline_kind &&
+                    kind != procedural_kind && kind != ambient_kind) {
                     ++unsupported[kind];
                     if (coverage) {
                         coverage->units.push_back({*root,
@@ -194,7 +198,7 @@ namespace qcodex::asset_readers::ff25::native {
                 Bytes ambient_declaration;
                 if (kind == ambient_kind) {
                     // 0x8131c50 / ambient_gen_pass：row+12 选择12B ambient集合，
-                    // 集合的 first/count 指向独立的32B原始变换，不能套24B instanceData。
+                    // 集合的 first/count 指向独立的 28 或 32 字节姿态，步长取自当前布局。
                     const auto &ambient_ranges = *draw.child("ambient_collections");
                     const auto &range_layout = ambient_ranges.element->wire;
                     std::uint32_t ambient_count, transform_count, collection;
@@ -745,7 +749,7 @@ namespace qcodex::asset_readers::ff25::native {
                         "message.world.static_model_slot_is_unbound_instances_omitted", {model, count})});
             }
             if (!clutter_collections.empty()) {
-                WorldClutter clutter(graph, models, draw, world_key, extract, stop);
+                WorldClutter clutter(graph, models, draw, world_key, extract, sources, stop);
                 for (const auto collection : clutter_collections) {
                     std::vector<ClutterPlacement> generated;
                     diagnostics::Failure failure;
@@ -845,27 +849,6 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
-        /// @brief 已装配网格的拥有型向量容量，供整图读取阶段与 OS 采样独立对照。
-        std::uint64_t mesh_geometry_capacity(const asset::MeshData &mesh) {
-            const auto bytes = [](const auto &values) -> std::uint64_t {
-                return std::uint64_t(values.capacity()) * sizeof(typename std::decay_t<decltype(values)>::value_type);
-            };
-            std::uint64_t size = bytes(mesh.positions) + bytes(mesh.triangles);
-            if (mesh.normals) {
-                size += bytes(*mesh.normals);
-            }
-            if (mesh.tangents) {
-                size += bytes(*mesh.tangents);
-            }
-            if (mesh.uvs) {
-                size += bytes(*mesh.uvs);
-            }
-            if (mesh.skin) {
-                size += bytes(mesh.skin->joints) + bytes(mesh.skin->weights);
-            }
-            return size;
-        }
-
         bool skippable(std::string_view code) {
             for (const auto expected : {"input_missing",
                      "missing_dependency",
@@ -914,7 +897,10 @@ namespace qcodex::asset_readers::ff25::native {
         asset::GeometryCoverage *coverage,
         const asset::AssetRef *root,
         const WorldZoneReader &external,
-        const asset::GeometryReadProgressSink &progress) {
+        const asset::GeometryReadProgressSink &progress,
+        const WorldTerrainInputs &clutter,
+        bool overview,
+        const SurfaceReuse &reuse) {
         using namespace geometry;
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
@@ -981,7 +967,8 @@ namespace qcodex::asset_readers::ff25::native {
                     coverage ? &world_coverage : nullptr,
                     root,
                     external,
-                    progress)) {
+                    progress,
+                    reuse)) {
                 return false;
             }
             auto read_1 = std::move(read_1_input_value);
@@ -1050,6 +1037,9 @@ namespace qcodex::asset_readers::ff25::native {
                 scene.instances.push_back({static_cast<std::uint32_t>(n), zone, identity});
             }
         }
+        if (overview && !scene.instances.empty()) {
+            return true;
+        }
         auto &instances = inputs.instances;
         auto &clutter_sources = inputs.clutter_sources;
         ReadStage placement_source(progress, asset::GeometryReadPhase::placements);
@@ -1059,6 +1049,7 @@ namespace qcodex::asset_readers::ff25::native {
                     *body,
                     inputs.key,
                     stream,
+                    clutter,
                     clutter_sources,
                     scene.diagnostics,
                     read_1,
@@ -1086,6 +1077,527 @@ namespace qcodex::asset_readers::ff25::native {
         append_parts(parts, instances);
         return true;
     }
+    namespace {
+        using CurveKey = std::tuple<View, std::uint16_t, std::uint32_t>;
+        CurveKey curve_key(const Placement &placement) {
+            return {placement.model,
+                placement.spline ? 1u : 2u,
+                placement.spline ? placement.spline->index : placement.procedural->index};
+        }
+
+        /// @brief 变形输出使用同一最大半轴量化，按量化立方体扩大浮点舍入余量。
+        std::optional<asset::SceneModelBounds> spline_limits(
+            const instance_pose::SplinePlacement &source, const SplineRecipe &layout) {
+            asset::Vec3 center{};
+            float radius = 0;
+            diagnostics::Failure failure;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                float extent;
+                if (!f32(source.bounds.bytes, layout.bounds_center + axis * 4, center[axis], failure) ||
+                    !f32(source.bounds.bytes, layout.bounds_extent + axis * 4, extent, failure) ||
+                    !std::isfinite(center[axis]) || !std::isfinite(extent) || extent < 0) {
+                    return {};
+                }
+                radius = (std::max)(radius, extent);
+            }
+            if (radius <= 0) {
+                return {};
+            }
+            asset::SceneModelBounds box;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const float margin = 8 * std::numeric_limits<float>::epsilon() * (radius + std::abs(center[axis]));
+                box.minimum[axis] = center[axis] - radius - margin;
+                box.maximum[axis] = center[axis] + radius + margin;
+            }
+            return box;
+        }
+
+        struct ModelMetadata {
+            std::vector<float> distances;
+            std::optional<asset::SceneModelBounds> bounds;
+            StaticLodBytes bytes{};
+        };
+        struct ModelDemand : ModelMetadata {
+            std::uint32_t levels = 0;
+        };
+
+        /// @brief 只缓存已核验的档距、全部表面的保守界与各档字节数。键不含会话地址。
+        struct ModelIndex {
+            using Key = std::tuple<std::string, std::string, std::uint64_t, std::size_t, std::size_t, std::uint64_t>;
+            std::map<Key, ModelMetadata> models;
+            std::shared_ptr<const asset::ISourceLease> inputs;
+
+            static std::optional<Key> locate(const PackageGraph &graph, View model) {
+                diagnostics::Failure issue;
+                const fastfile::LoadedZone *owner;
+                fastfile::ByteSpan data;
+                std::uint64_t name;
+                if (!graph.origin(model, owner, issue) || !graph.bytes(model, data, issue) ||
+                    !u64(data, 0, name, issue) || owner->source.input_sha256.empty()) {
+                    return {};
+                }
+                return Key{io::path_scope(owner->source.path),
+                    owner->source.input_sha256,
+                    owner->region ? owner->region->ordinal : UINT64_MAX,
+                    model.allocation,
+                    model.offset,
+                    name};
+            }
+            std::uint64_t bytes() const {
+                std::uint64_t size = sizeof(*this);
+                for (const auto &[key, model] : models) {
+                    size += sizeof(Key) + sizeof(ModelMetadata) + 64 + std::get<0>(key).capacity() +
+                        std::get<1>(key).capacity() + model.distances.capacity() * sizeof(float);
+                }
+                return size;
+            }
+        };
+
+        using LevelKey = std::pair<ModelIndex::Key, std::size_t>;
+        /// @brief 一个成功装配的实际模型档。网格共享本块的所有权，覆盖号保持档内相对位置。
+        struct ModelBlock {
+            asset::ModelGeometry data;
+            asset::GeometryCoverage coverage;
+            std::shared_ptr<const asset::SourceReceipt> inputs;
+            std::uint64_t bytes = 0;
+            ~ModelBlock() {
+                QCODEX_MEASURE_COUNT(Ff25::ReleasedModelBlockBytes, bytes);
+            }
+        };
+
+        /// @brief 随地图取景来源持有轻量索引。寻址表发布后只读，互斥量只保护索引和上次需求的交换。
+        struct WorldState final : WorldSurfaceState {
+            std::vector<SurfaceBlock> surfaces;
+            std::string revision, scope;
+            std::uint64_t epoch = 0;
+            std::mutex mutex;
+            std::shared_ptr<const ModelIndex> index;
+            /// @brief 选档后的目录候选。仅交换共享指针时持锁，目录与原生图归读取请求所有。
+            std::shared_ptr<fastfile::CatalogCandidates> candidates;
+            using Levels = std::map<ModelIndex::Key, std::uint32_t>;
+            std::shared_ptr<const Levels> levels;
+            std::map<LevelKey, std::weak_ptr<const ModelBlock>> blocks;
+        };
+
+        /// @brief 一次地图读取的实际命中与新增块。只复用同一取景会话内仍有所有者的结果。
+        struct WorldBatch final : asset::SourceGeometryPreview::MapState {
+            std::weak_ptr<WorldState> state;
+            std::shared_ptr<asset::SourceReceipt> inputs = std::make_shared<asset::SourceReceipt>();
+            std::map<LevelKey, std::shared_ptr<const ModelBlock>> blocks;
+            std::set<std::shared_ptr<const asset::SourceReceipt>> borrowed;
+            std::uint64_t charged = 0;
+
+            asset::SourceGeometryPreview::MapOverlap overlap(const MapState &prior) const override {
+                asset::SourceGeometryPreview::MapOverlap result;
+                const auto *old = dynamic_cast<const WorldBatch *>(&prior);
+                if (!old || state.expired() || state.lock() != old->state.lock()) {
+                    return result;
+                }
+                for (const auto &[key, block] : old->blocks) {
+                    const auto current = blocks.find(key);
+                    if (current != blocks.end()) {
+                        ++result.common;
+                        if (current->second == block) {
+                            ++result.reused;
+                            result.reused_bytes += block->bytes;
+                            continue;
+                        }
+                    }
+                    ++result.retired;
+                    result.retired_bytes += block->bytes;
+                }
+                return result;
+            }
+            /// @brief 块的通道和证据按容量实计，批次证明按来源成本口径去重估算。
+            std::uint64_t transfer_cost() const {
+                if (blocks.empty()) {
+                    return 0;
+                }
+                auto cost = std::uint64_t(sizeof(WorldBatch));
+                for (const auto &[key, block] : blocks) {
+                    cost += sizeof(ModelBlock) + sizeof(decltype(blocks)::value_type) + 128 + block->bytes +
+                        block->data.meshes.capacity() * sizeof(asset::MeshData) +
+                        block->coverage.units.capacity() * (sizeof(asset::GeometryUnit) + 256);
+                }
+                const auto proof_cost = [](const auto &proof) {
+                    return 1024ull +
+                        512ull *
+                        (proof->components.capacity() + proof->membership.capacity() + proof->dependencies.capacity());
+                };
+                cost += proof_cost(inputs);
+                for (const auto &proof : borrowed) {
+                    cost += proof_cost(proof);
+                }
+                return cost;
+            }
+            bool find(const LevelKey &key, std::shared_ptr<const ModelBlock> &block, diagnostics::Failure &failure) {
+                if (const auto pinned = blocks.find(key); pinned != blocks.end()) {
+                    block = pinned->second;
+                    return true;
+                }
+                if (const auto index = state.lock()) {
+                    const std::lock_guard lock(index->mutex);
+                    const auto entry = index->blocks.find(key);
+                    if (entry != index->blocks.end()) {
+                        block = entry->second.lock();
+                    }
+                }
+                if (block && !borrowed.contains(block->inputs)) {
+                    if (!block->inputs->lease->verify(failure)) {
+                        return false;
+                    }
+                    borrowed.insert(block->inputs);
+                }
+                return true;
+            }
+        };
+
+        /// @brief 本次来源图内合并基础档位，曲线行只派生自身请求的档。图内 View 不跨读取保存。
+        struct PlacementDemand {
+            std::map<View, ModelDemand> models;
+            std::map<CurveKey, std::uint32_t> curves;
+        };
+
+        /// @brief 在基础档和派生档分配前统一检查预计工作集。保留上传和读取窗口，已驻留旧帧反映在 OS 余量内。
+        bool admit_geometry(const PackageGraph &graph,
+            const PlacementDemand &demand,
+            WorldBatch *batch,
+            asset::SourceGeometryPreview::MapReads &reads,
+            memory::Lease &charge,
+            const std::function<void(asset::SourceReceipt &)> &retire,
+            asset::SourceGeometryPreview *preview,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            const auto budget = graph.memory_budget();
+            if (!budget) {
+                failure = {"memory_budget_unavailable", "Map geometry requires a source memory budget"};
+                return false;
+            }
+            std::uint64_t bytes = 0;
+            const auto append = [&](const ModelDemand &model, std::uint32_t levels) {
+                for (std::size_t n = 0; n < model.bytes.size(); ++n) {
+                    if (levels & (1u << n)) {
+                        bytes += model.bytes[n];
+                    }
+                }
+            };
+            for (const auto &[model, selection] : demand.models) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                auto missing = selection.levels;
+                if (batch && missing) {
+                    if (const auto locator = ModelIndex::locate(graph, model)) {
+                        for (std::size_t level = 0; level < selection.bytes.size(); ++level) {
+                            if (!(missing & (1u << level))) {
+                                continue;
+                            }
+                            LevelKey key{*locator, level};
+                            std::shared_ptr<const ModelBlock> block;
+                            if (!batch->find(key, block, failure)) {
+                                return false;
+                            }
+                            if (block) {
+                                if (batch->blocks.emplace(key, block).second) {
+                                    ++reads.available_levels;
+                                    reads.available_bytes += block->bytes;
+                                }
+                                missing &= ~(1u << level);
+                            }
+                        }
+                    }
+                }
+                append(selection, missing);
+            }
+            for (const auto &[key, levels] : demand.curves) {
+                append(demand.models.at(std::get<0>(key)), levels);
+            }
+            // 每档还会保留原始证明并产生渲染通道。独立计入一份同规模的转换空间。
+            const auto required = bytes * 2 + budget->policy().in_flight + budget->policy().staging;
+            reads.geometry_estimate = required;
+            QCODEX_MEASURE_COUNT(Ff25::PinnedModelLevels, reads.available_levels);
+            QCODEX_MEASURE_COUNT(Ff25::PinnedModelBytes, reads.available_bytes);
+            QCODEX_MEASURE_COUNT(Ff25::GeometryAdmissionBytes, required);
+            QCODEX_MEASURE_COUNT(Ff25::GeometryInFlightAllowance, budget->policy().in_flight);
+            memory::SystemHeadroom available;
+            const auto fits = [&] {
+                return memory::system_headroom(available) &&
+                    required <= (std::min)(available.commit, available.physical);
+            };
+            if (!fits() && retire && preview) {
+                retire(*preview);
+            }
+            if (!fits()) {
+                budget->reclaim();
+                if (!fits()) {
+                    QCODEX_MEASURE_COUNT(Ff25::GeometryRejected, 1);
+                    failure = {"resource_limit",
+                        std::format(
+                            "Map geometry needs {} bytes including conversion and staging, {} physical and {} commit available",
+                            required,
+                            available.physical,
+                            available.commit)};
+                    return false;
+                }
+            }
+            QCODEX_MEASURE_COUNT(Ff25::RequestedMapGeometryBytes, bytes);
+            return budget->reserve(bytes, charge, failure);
+        }
+
+        bool select_placements(const PackageGraph &graph,
+            const SplineRecipe &recipe,
+            const asset::SceneLodSelection &select,
+            std::vector<Placement> &instances,
+            PlacementDemand &demand,
+            WorldState *state,
+            asset::SourceGeometryPreview::MapReads &reads,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            constexpr asset::SceneTransform identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            const auto &source = graph.index_source();
+            const auto cache = source.cache.lock();
+            const auto key = "ff25.world-models/1:" + source.revision;
+            std::shared_ptr<const ModelIndex> previous;
+            if (state) {
+                const std::lock_guard lock(state->mutex);
+                previous = state->index;
+            }
+            if (!previous && cache) {
+                previous = cache->get<ModelIndex>(key, source.scope);
+            }
+            if (previous) {
+                diagnostics::Failure issue;
+                if (!previous->inputs->verify(issue)) {
+                    previous.reset();
+                } else {
+                    graph.include_inputs(previous->inputs);
+                }
+            }
+            std::shared_ptr<ModelIndex> learned;
+            struct Pending {
+                View view;
+                ModelDemand &model;
+                std::optional<ModelIndex::Key> locator;
+                StaticSurfaceFields fields;
+                diagnostics::Failure issue;
+                bool ready = false;
+            };
+            std::vector<Pending> pending;
+            constexpr std::size_t window = 16;
+            pending.reserve(window);
+            const auto measure = [&]() {
+                QCODEX_MEASURE_SCOPE(Ff25::MeasureStaticModels);
+                QCODEX_MEASURE_QUEUE(Ff25::BatchModels, pending.size());
+                PackageGraph::ReferenceBatch batch(graph);
+                {
+                    QCODEX_MEASURE_SCOPE(Ff25::PrimeSurfaceReferences);
+                    for (auto &item : pending) {
+                        if (stop.stop_requested()) {
+                            failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
+                        item.ready = static_model_lod_distances(graph, item.view, item.model.distances, item.issue) &&
+                            static_surface_fields(graph, item.view, batch, item.fields, item.issue);
+                    }
+                    batch.finish();
+                }
+                for (auto &item : pending) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    auto &model = item.model;
+                    if (!item.ready ||
+                        !static_model_bounds(graph, item.fields, batch, model.bounds, model.bytes, item.issue)) {
+                        if (!skippable(item.issue.code) && !asset::isolatable_content_error(item.issue.code)) {
+                            failure = std::move(item.issue);
+                            return false;
+                        }
+                    } else if (cache && item.locator && model.bounds) {
+                        if (!learned) {
+                            learned =
+                                previous ? std::make_shared<ModelIndex>(*previous) : std::make_shared<ModelIndex>();
+                        }
+                        learned->models.emplace(std::move(*item.locator), model);
+                    }
+                }
+                pending.clear();
+                return true;
+            };
+            for (const auto &instance : instances) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto [entry, inserted] = demand.models.try_emplace(instance.model);
+                if (!inserted) {
+                    continue;
+                }
+                auto locator = cache ? ModelIndex::locate(graph, instance.model) : std::nullopt;
+                if (previous && locator) {
+                    const auto match = previous->models.find(*locator);
+                    if (match != previous->models.end()) {
+                        ++reads.indexed;
+                        static_cast<ModelMetadata &>(entry->second) = match->second;
+                        continue;
+                    }
+                    ++reads.missing;
+                } else if (!locator) {
+                    ++reads.unlocated;
+                }
+                ++reads.measured;
+                pending.push_back({instance.model, entry->second, std::move(locator)});
+                if (pending.size() == window && !measure()) {
+                    return false;
+                }
+            }
+            if (!pending.empty() && !measure()) {
+                return false;
+            }
+            std::size_t kept = 0;
+            for (auto &instance : instances) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                auto &model = demand.models.at(instance.model);
+                const bool curve = instance.spline || instance.procedural;
+                const auto bounds = instance.spline ? spline_limits(*instance.spline, recipe)
+                    : instance.procedural           ? std::nullopt
+                                                    : model.bounds;
+                const auto mask = model.distances.empty() ? UINT32_MAX
+                                                          : select(bounds ? &*bounds : nullptr,
+                                                                curve ? identity : instance.transform,
+                                                                model.distances,
+                                                                static_model_reference_fov());
+                if (!mask) {
+                    continue;
+                }
+                model.levels |= mask;
+                if (curve) {
+                    demand.curves[curve_key(instance)] |= mask;
+                }
+                if (&instances[kept] != &instance) {
+                    instances[kept] = std::move(instance);
+                }
+                ++kept;
+            }
+            QCODEX_MEASURE_COUNT(Ff25::WorldPlacementsDeferred, instances.size() - kept);
+            instances.resize(kept);
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            if (learned) {
+                learned->inputs = graph.freeze_inputs();
+                if (!learned->inputs->verify(failure)) {
+                    return false;
+                }
+                const auto bytes = learned->bytes() + key.size();
+                diagnostics::Failure unavailable;
+                if (cache->manage(learned, bytes, unavailable)) {
+                    cache->retain(key, learned, bytes, source.epoch, source.scope);
+                    previous = learned;
+                }
+            }
+            if (state) {
+                const std::lock_guard lock(state->mutex);
+                state->index.swap(previous);
+            }
+            return true;
+        }
+
+        /// @brief 比较相邻成功读取的基础档需求。只保存定位和掩码，不持有网格或图内地址。
+        void record_levels(const PackageGraph &graph,
+            const PlacementDemand &demand,
+            WorldState &state,
+            asset::SourceGeometryPreview::MapReads &reads) {
+            if (const auto cache = graph.index_source().cache.lock()) {
+                std::shared_ptr<const WorldState::Levels> last;
+                {
+                    const std::lock_guard lock(state.mutex);
+                    last = state.levels;
+                }
+                auto levels = std::make_shared<WorldState::Levels>();
+                std::uint64_t cost = sizeof(*levels);
+                for (const auto &[view, model] : demand.models) {
+                    if (!model.levels) {
+                        continue;
+                    }
+                    const auto locator = ModelIndex::locate(graph, view);
+                    std::uint32_t common = 0;
+                    if (locator) {
+                        if (last) {
+                            const auto old = last->find(*locator);
+                            if (old != last->end()) {
+                                common = old->second & model.levels;
+                            }
+                        }
+                        levels->emplace(*locator, model.levels);
+                        cost += sizeof(WorldState::Levels::value_type) + 64 + std::get<0>(*locator).capacity() +
+                            std::get<1>(*locator).capacity();
+                    }
+                    for (std::size_t level = 0; level < model.bytes.size(); ++level) {
+                        if (model.bytes[level] && (model.levels & (1u << level))) {
+                            ++reads.levels;
+                            reads.bytes += model.bytes[level];
+                            if (common & (1u << level)) {
+                                ++reads.common_levels;
+                                reads.common_bytes += model.bytes[level];
+                            }
+                        }
+                    }
+                }
+                diagnostics::Failure unavailable;
+                if (!cache->manage(levels, cost, unavailable)) {
+                    levels.reset();
+                }
+                const std::lock_guard lock(state.mutex);
+                last = std::move(state.levels);
+                state.levels = std::move(levels);
+            }
+        }
+    } // namespace
+
+    void collect_world_inputs(
+        asset::SourceGeometryPreview &preview, std::vector<std::shared_ptr<const asset::ISourceLease>> &borrowed) {
+        const auto batch = std::dynamic_pointer_cast<WorldBatch>(preview.map_state);
+        if (!batch) {
+            return;
+        }
+        if (!batch->blocks.empty()) {
+            batch->inputs->lease = preview.lease;
+            batch->inputs->components = preview.components;
+            batch->inputs->membership = preview.membership;
+            batch->inputs->dependencies = preview.dependencies;
+        }
+        preview.map_reads.transfer_bytes = batch->transfer_cost();
+        QCODEX_MEASURE_COUNT(Ff25::ModelTransferEstimate, preview.map_reads.transfer_bytes);
+        for (const auto &proof : batch->borrowed) {
+            borrowed.push_back(proof->lease);
+            preview.components.insert(preview.components.end(), proof->components.begin(), proof->components.end());
+            preview.membership.insert(preview.membership.end(), proof->membership.begin(), proof->membership.end());
+            preview.dependencies.insert(
+                preview.dependencies.end(), proof->dependencies.begin(), proof->dependencies.end());
+        }
+    }
+    void publish_world_blocks(const asset::SourceGeometryPreview &preview) {
+        const auto batch = std::dynamic_pointer_cast<WorldBatch>(preview.map_state);
+        if (!batch) {
+            return;
+        }
+        if (const auto state = batch->state.lock()) {
+            const std::lock_guard lock(state->mutex);
+            std::erase_if(state->blocks, [](const auto &item) {
+                return item.second.expired();
+            });
+            for (const auto &[key, block] : batch->blocks) {
+                state->blocks.insert_or_assign(key, block);
+            }
+        }
+    }
+
     static bool read_world_impl(const fastfile::PackageGraph &graph,
         fastfile::zone::View wrapper,
         const ModelStreamReader &stream,
@@ -1097,8 +1609,43 @@ namespace qcodex::asset_readers::ff25::native {
         const asset::AssetRef *root,
         const WorldZoneReader &external,
         const asset::GeometryReadProgressSink &progress,
-        bool coarse_static_lods) {
+        bool coarse_static_lods,
+        const WorldTerrainInputs &clutter,
+        const asset::SceneLodSelection &select_lods,
+        bool overview,
+        memory::Lease *geometry_charge,
+        asset::SourceGeometryPreview *preview = nullptr,
+        const asset::SourceGeometryPreview *base = nullptr) {
         using namespace geometry;
+        SurfaceReuse reuse;
+        std::shared_ptr<WorldState> state;
+        const auto &index_source = graph.index_source();
+        if (preview) {
+            reuse.reads = &preview->map_reads;
+            if (overview) {
+                state = std::make_shared<WorldState>();
+                state->scope = index_source.scope;
+                state->revision = index_source.revision;
+                state->epoch = index_source.epoch;
+                reuse.record = &state->surfaces;
+            } else if (base && base->asset == preview->asset && base->lease && !base->input_sha256.empty() &&
+                base->input_sha256 == preview->input_sha256 && base->reader_revision == preview->reader_revision &&
+                base->adapter_revision == preview->adapter_revision) {
+                state = std::dynamic_pointer_cast<WorldState>(base->map_state);
+                if (state &&
+                    (state->revision != index_source.revision || state->scope != index_source.scope ||
+                        state->epoch != index_source.epoch)) {
+                    state.reset();
+                }
+                if (state && state->inputs.lease) {
+                    if (!state->inputs.lease->verify(operation_failure)) {
+                        return false;
+                    }
+                    reuse.base = base;
+                    reuse.addresses = &state->surfaces;
+                }
+            }
+        }
         SceneInputs inputs;
         if (!read_scene_inputs(graph,
                 wrapper,
@@ -1110,13 +1657,79 @@ namespace qcodex::asset_readers::ff25::native {
                 coverage,
                 root,
                 external,
-                progress)) {
+                progress,
+                clutter,
+                overview,
+                reuse)) {
             return false;
         }
+        if (overview && state) {
+            const auto bytes = sizeof(WorldState) + state->surfaces.capacity() * sizeof(SurfaceBlock) +
+                state->scope.capacity() + state->revision.capacity();
+            diagnostics::Failure unavailable;
+            if (const auto budget = graph.memory_budget(); budget && budget->manage(state, bytes, unavailable)) {
+                preview->map_state = state;
+            }
+        }
         auto &[key, placement_layout, source_layout, scene, clutter_sources, instances] = inputs;
+        graph.measure_owners();
+        if (preview && appearance && source_layout &&
+            !read_world_effects(graph,
+                wrapper,
+                key,
+                stream,
+                overview ? nullptr : appearance,
+                scene,
+                operation_failure,
+                stop,
+                {preview->asset, preview->coverage})) {
+            return false;
+        }
+        graph.measure_owners();
         constexpr asset::SceneTransform identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        PlacementDemand demand;
+        asset::SourceGeometryPreview::MapReads scratch;
+        const bool view_selected = select_lods && source_layout && placement_layout;
+        const auto retire = view_selected && geometry_charge && preview ? graph.model_read_checkpoint() : nullptr;
+        if (view_selected &&
+            !select_placements(graph,
+                source_layout->features.spline,
+                select_lods,
+                instances,
+                demand,
+                state.get(),
+                preview ? preview->map_reads : scratch,
+                operation_failure,
+                stop)) {
+            return false;
+        }
+        std::shared_ptr<WorldBatch> batch;
+        graph.measure_owners();
+        auto &reads = preview ? preview->map_reads : scratch;
+        if (view_selected && state && coverage && preview && !overview && geometry_charge && graph.memory_budget()) {
+            batch = std::make_shared<WorldBatch>();
+            batch->state = state;
+        }
+        if (view_selected && geometry_charge &&
+            !admit_geometry(
+                graph, demand, batch.get(), reads, *geometry_charge, retire, preview, operation_failure, stop)) {
+            return false;
+        }
+        if (view_selected && state) {
+            // 全图边界索引只需一次。先选档，再为实际使用的模型保留有序候选，避免被全图扫描占满。
+            std::shared_ptr<fastfile::CatalogCandidates> candidates;
+            {
+                const std::lock_guard lock(state->mutex);
+                candidates = state->candidates;
+            }
+            if (!graph.use_map_candidates(candidates, operation_failure)) {
+                return false;
+            }
+            const std::lock_guard lock(state->mutex);
+            state->candidates = std::move(candidates);
+        }
         std::set<View> deformed_sources;
-        if (coarse_static_lods) {
+        if (!view_selected && coarse_static_lods) {
             for (const auto &placement : instances) {
                 if (placement.procedural || placement.spline) {
                     deformed_sources.insert(placement.model);
@@ -1150,49 +1763,72 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 std::vector<float> distances;
-                if (!static_model_lod_distances(graph, placement.model, distances, attempt_3_failure)) {
+                const auto *request = view_selected ? &demand.models.at(placement.model) : nullptr;
+                if (request && !request->distances.empty()) {
+                    distances = request->distances;
+                } else if (!static_model_lod_distances(graph, placement.model, distances, attempt_3_failure)) {
                     return false;
                 }
                 asset::SceneModel model;
                 model.reference_vertical_fov_radians = static_model_reference_fov();
                 model.lods.resize(distances.size());
-                const bool coarse = coarse_static_lods && !deformed_sources.contains(placement.model);
+                const bool coarse = !view_selected && coarse_static_lods && !deformed_sources.contains(placement.model);
                 std::optional<std::uint32_t> base;
                 bool any = false;
-                for (std::size_t attempt = 0; attempt < distances.size(); ++attempt) {
-                    if ((stop).stop_requested()) {
+                std::vector<std::size_t> order;
+                for (std::size_t i = 0; i < distances.size(); ++i) {
+                    const auto level = coarse ? distances.size() - 1 - i : i;
+                    model.lods[level].max_distance = distances[level];
+                    if (!request || (request->levels & (1u << level))) {
+                        order.push_back(level);
+                    }
+                }
+                const auto locator = batch ? ModelIndex::locate(graph, placement.model) : std::nullopt;
+                const auto preferred = order.size();
+                // 请求的档全部缺失时才尝试替代。顺序与绘制端相同，先向粗档查找，再回到细档。
+                if (request && preferred) {
+                    const auto first = order.front();
+                    for (auto i = first + 1; i < distances.size(); ++i) {
+                        if (!(request->levels & (1u << i))) {
+                            order.push_back(i);
+                        }
+                    }
+                    for (auto i = first; i > 0; --i) {
+                        order.push_back(i - 1);
+                    }
+                }
+                for (std::size_t attempt = 0; attempt < order.size(); ++attempt) {
+                    if (stop.stop_requested()) {
                         attempt_3_failure = diagnostics::cancellation_failure();
                         return false;
                     }
-
-                    const auto level = coarse ? distances.size() - 1 - attempt : attempt;
-                    auto &lod = model.lods[level];
-                    lod.max_distance = distances[level];
-                    if (coarse && any) {
-                        QCODEX_MEASURE_COUNT(Ff25::WorldStaticLodsDeferred, 1);
-                        continue;
+                    if (any && (coarse || attempt >= preferred)) {
+                        QCODEX_MEASURE_COUNT(Ff25::WorldStaticLodsDeferred, order.size() - attempt);
+                        break;
                     }
+                    const auto level = order[attempt];
+                    auto &lod = model.lods[level];
                     QCODEX_MEASURE_COUNT(Ff25::WorldStaticLodsRequested, 1);
                     diagnostics::Failure attempt_2_failure;
                     const bool attempt_2 = [&]() -> bool {
-                        asset::ModelGeometry decoded;
-                        asset::GeometryCoverage candidate;
-                        if (coverage) {
-                            qcodex::asset_readers::ff25::native::ModelUnits units;
+                        ModelUnits loaded;
+                        std::shared_ptr<const ModelBlock> cached;
+                        if (locator && !batch->find({*locator, level}, cached, attempt_2_failure)) {
+                            return false;
+                        }
+                        if (!cached && coverage) {
                             if (!read_model_units(graph,
                                     placement.model,
                                     static_cast<std::uint32_t>(level),
                                     stream,
-                                    units,
+                                    loaded,
                                     attempt_2_failure,
                                     stop,
                                     *root,
                                     ModelAssemblyPurpose::static_reference)) {
                                 return false;
                             }
-                            decoded = std::move(units.data);
-                            candidate = std::move(units.coverage);
-                        } else {
+                        } else if (!cached) {
                             asset::ModelGeometry read_1;
                             if (!read_model(graph,
                                     placement.model,
@@ -1204,8 +1840,10 @@ namespace qcodex::asset_readers::ff25::native {
                                     ModelAssemblyPurpose::static_reference)) {
                                 return false;
                             }
-                            decoded = std::move(read_1);
+                            loaded.data = std::move(read_1);
                         }
+                        const auto &decoded = cached ? cached->data : loaded.data;
+                        auto candidate = cached ? cached->coverage : std::move(loaded.coverage);
                         if (coarse && decoded.meshes.empty()) {
                             const auto issue = std::ranges::find_if(candidate.units, [](const auto &unit) {
                                 return unit.capability == "geometry" && unit.diagnostic.has_value();
@@ -1229,7 +1867,12 @@ namespace qcodex::asset_readers::ff25::native {
                             diagnostics::Failure attempt_1_failure;
                             const bool attempt_1 = [&]() -> bool {
                                 if (appearance) {
-                                    if (!appearance->model(placement.model, decoded, attempt_1_failure, !coarse, *base)) {
+                                    if (!appearance->model(placement.model,
+                                            decoded,
+                                            attempt_1_failure,
+                                            !coarse && !request,
+                                            *base,
+                                            request ? (request->levels | (1u << level)) : 0)) {
                                         return false;
                                     }
                                 }
@@ -1253,40 +1896,72 @@ namespace qcodex::asset_readers::ff25::native {
                             }
                         }
                         const auto mesh_base = scene.meshes.size();
-                        for (auto &mesh : decoded.meshes) {
-                            if (!rebase(mesh, *base, attempt_2_failure)) {
-                                return false;
-                            }
-                        }
                         if (decoded.meshes.size() > UINT32_MAX - scene.meshes.size()) {
                             attempt_2_failure = diagnostics::Failure{"invalid_content",
                                 qcodex::localization::message("message.world.scene_mesh_count_exceeds_u32")};
                             return false;
                         }
-                        for (auto &mesh : decoded.meshes) {
-                            if (scene.meshes.size() > UINT32_MAX) {
-                                attempt_2_failure = diagnostics::Failure{"invalid_content",
-                                    qcodex::localization::message("message.world.scene_mesh_count_exceeds_u32")};
+                        for (const auto &mesh : decoded.meshes) {
+                            if (mesh.material_slot > UINT32_MAX - *base) {
+                                attempt_2_failure = {"invalid_content",
+                                    localization::message("message.world.static_material_slot_rebase_overflows")};
                                 return false;
                             }
-                            lod.meshes.push_back(static_cast<std::uint32_t>(scene.meshes.size()));
-                            QCODEX_MEASURE_COUNT(Ff25::WorldStaticMeshGeometryBytes, mesh_geometry_capacity(mesh));
-                            QCODEX_MEASURE_COUNT(Ff25::WorldStaticMeshEvidenceBytes, mesh.payload.bytes.capacity());
-                            scene.meshes.push_back(std::move(mesh));
+                        }
+                        std::shared_ptr<const ModelBlock> block = cached;
+                        if (cached) {
+                            reads.shared_model_bytes += block->bytes;
+                        } else if (locator && !loaded.data.meshes.empty() && candidate.complete()) {
+                            auto owned = std::make_shared<ModelBlock>();
+                            for (const auto &mesh : loaded.data.meshes) {
+                                const auto channels = mesh_geometry_capacity(mesh);
+                                QCODEX_MEASURE_COUNT(Ff25::WorldStaticMeshGeometryBytes, channels);
+                                QCODEX_MEASURE_COUNT(Ff25::WorldStaticMeshEvidenceBytes, mesh.payload.bytes.capacity());
+                                owned->bytes += channels + mesh.payload.bytes.capacity();
+                            }
+                            owned->data = std::move(loaded.data);
+                            owned->coverage = candidate;
+                            owned->inputs = batch->inputs;
+                            const auto remaining = geometry_charge->bytes();
+                            const auto bytes = owned->bytes;
+                            geometry_charge->shrink(remaining > bytes ? remaining - bytes : 0);
+                            if (!graph.memory_budget()->manage(owned, bytes, attempt_2_failure)) {
+                                return false;
+                            }
+                            batch->charged += bytes;
+                            block = std::move(owned);
+                        }
+                        if (block) {
+                            ++reads.shared_levels;
+                            batch->blocks.emplace(LevelKey{*locator, level}, block);
+                            for (const auto &mesh : block->data.meshes) {
+                                lod.meshes.push_back(static_cast<std::uint32_t>(scene.meshes.size()));
+                                scene.meshes.share(
+                                    std::shared_ptr<const asset::MeshData>(block, &mesh), *base + mesh.material_slot);
+                            }
+                        } else {
+                            for (auto &mesh : loaded.data.meshes) {
+                                if (!rebase(mesh, *base, attempt_2_failure)) {
+                                    return false;
+                                }
+                            }
+                            for (auto &mesh : loaded.data.meshes) {
+                                lod.meshes.push_back(static_cast<std::uint32_t>(scene.meshes.size()));
+                                scene.meshes.push_back(std::move(mesh));
+                            }
+                        }
+                        if (!lod.meshes.empty()) {
                             any = true;
+                            ++reads.actual_levels;
+                            reads.reused_levels += bool(cached);
+                            reads.substitute_levels += attempt >= preferred;
                         }
                         if (coverage) {
-                            for (auto &unit : candidate.units) {
-                                unit.object = std::format("{}/{}", placement.label(), unit.object);
-                                if (unit.material_slot) {
-                                    unit.object += std::format("/source_slot:{}", *unit.material_slot);
-                                    *unit.material_slot += *base;
-                                }
-                                if (unit.mesh) {
-                                    *unit.mesh += static_cast<std::uint32_t>(mesh_base);
-                                }
-                                coverage->units.push_back(std::move(unit));
-                            }
+                            append_model_coverage(*coverage,
+                                std::move(candidate),
+                                placement.label(),
+                                *base,
+                                static_cast<std::uint32_t>(mesh_base));
                         }
                         return true;
                     }();
@@ -1358,9 +2033,10 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
         }
-        std::map<std::tuple<View, std::uint16_t, std::uint32_t>, std::optional<std::uint32_t>> deformed_models;
+        std::map<CurveKey, std::optional<std::uint32_t>> deformed_models;
         std::size_t procedural_instances = 0;
         std::size_t spline_instances = 0;
+        std::uint64_t borrowed_curve_bytes = 0;
         std::uint64_t released_curve_payload_capacity = 0;
         const auto &source = graph.zones()[0].source;
         QCODEX_MEASURE_SCOPE(Ff25::RealizeWorldPlacements);
@@ -1377,10 +2053,9 @@ namespace qcodex::asset_readers::ff25::native {
                 continue;
             }
             if (placement.procedural || placement.spline) {
-                const auto kind = std::uint16_t(placement.spline ? 1 : 2);
                 const auto row = placement.spline ? placement.spline->index : placement.procedural->index;
                 const auto row_name = placement.spline ? "spline_row" : "procedural_rest_row";
-                const auto deformed_identity = std::tuple{placement.model, kind, row};
+                const auto deformed_identity = curve_key(placement);
                 auto found = deformed_models.find(deformed_identity);
                 if (found == deformed_models.end()) {
                     diagnostics::Failure failure;
@@ -1390,9 +2065,51 @@ namespace qcodex::asset_readers::ff25::native {
                         auto model = scene.models[*index];
                         std::vector<asset::MeshData> meshes;
                         std::vector<asset::GeometryUnit> proofs;
-                        for (auto &lod : model.lods) {
+                        auto levels = view_selected ? demand.curves.at(deformed_identity) : UINT32_MAX;
+                        if (view_selected) {
+                            for (std::size_t i = 0; i < model.lods.size(); ++i) {
+                                if (!(levels & (1u << i)) || !model.lods[i].meshes.empty()) {
+                                    continue;
+                                }
+                                auto substitute = i;
+                                while (substitute < model.lods.size() && model.lods[substitute].meshes.empty()) {
+                                    ++substitute;
+                                }
+                                if (substitute == model.lods.size()) {
+                                    substitute = i;
+                                    while (substitute && model.lods[substitute].meshes.empty()) {
+                                        --substitute;
+                                    }
+                                }
+                                levels |= 1u << substitute;
+                            }
+                        }
+                        for (std::size_t level = 0; level < model.lods.size(); ++level) {
+                            auto &lod = model.lods[level];
+                            if (!(levels & (1u << level))) {
+                                lod.meshes.clear();
+                                continue;
+                            }
                             for (auto &mesh_index : lod.meshes) {
-                                auto mesh = scene.meshes[mesh_index];
+                                const auto &base_mesh = scene.meshes[mesh_index];
+                                const auto slot = scene.meshes.slot(mesh_index);
+                                asset::MeshData mesh;
+                                if (batch && !base_mesh.skin && !base_mesh.subdivision && !base_mesh.base_mesh) {
+                                    mesh.base_mesh = scene.meshes.owner(mesh_index);
+                                    mesh.surface_index = base_mesh.surface_index;
+                                    mesh.material_slot = slot;
+                                    borrowed_curve_bytes +=
+                                        base_mesh.triangles.size() * sizeof(base_mesh.triangles.front()) +
+                                        (base_mesh.primary_uvs() ? base_mesh.primary_uvs()->size() * sizeof(asset::Vec2)
+                                                                 : 0) +
+                                        base_mesh.payload.bytes.size();
+                                } else {
+                                    mesh = base_mesh;
+                                    if (slot != mesh.material_slot &&
+                                        !rebase(mesh, slot - mesh.material_slot, failure)) {
+                                        return false;
+                                    }
+                                }
                                 const auto ready = placement.spline
                                     ? spline_geometry(*placement.spline,
                                           mesh,
@@ -1408,7 +2125,7 @@ namespace qcodex::asset_readers::ff25::native {
                                 if (!ready) {
                                     return false;
                                 }
-                                // 派生网格随场景保存完整原证据，序列化增长所余的容量无需随之存活。
+                                // 常驻派生网格借原网格证据，只为变化记录保留实际容量。
                                 auto &retained_wire = mesh.payload.bytes;
                                 const auto encoded_capacity = retained_wire.capacity();
                                 retained_wire.shrink_to_fit();
@@ -1446,9 +2163,9 @@ namespace qcodex::asset_readers::ff25::native {
                             return false;
                         }
                         prepared = static_cast<std::uint32_t>(scene.models.size());
-                        scene.meshes.insert(scene.meshes.end(),
-                            std::make_move_iterator(meshes.begin()),
-                            std::make_move_iterator(meshes.end()));
+                        for (auto &mesh : meshes) {
+                            scene.meshes.push_back(std::move(mesh));
+                        }
                         scene.models.push_back(std::move(model));
                         if (coverage) {
                             coverage->units.insert(coverage->units.end(),
@@ -1512,7 +2229,7 @@ namespace qcodex::asset_readers::ff25::native {
                         {},
                         {}});
                 }
-                scene.model_instances.push_back({*index, *object_partition, placement.transform, {}});
+                scene.model_instances.push_back({*index, *object_partition, placement.transform, {}, true});
                 continue;
             }
             if (!static_partition) {
@@ -1526,7 +2243,7 @@ namespace qcodex::asset_readers::ff25::native {
                         {*root, std::move(placement.clutter_object), "placement", {}, {}, {}, {}, {}, {}});
                 }
                 scene.model_instances.push_back(
-                    {*index, *static_partition, placement.transform, std::move(*placement.clutter)});
+                    {*index, *static_partition, placement.transform, std::move(*placement.clutter), true});
                 continue;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_2;
@@ -1539,6 +2256,10 @@ namespace qcodex::asset_readers::ff25::native {
             }
             // 原生 UGB 曲线已在世界空间生成，序列化的原姿态只用于来源核验。
             const auto &transform = placement.procedural || placement.spline ? identity : placement.transform;
+            // 普通放置的 24 B 姿态在半精度缩放后另有标志。环境姿态该位置仍是浮点缩放。
+            const auto &pose = *placement_layout->child("instance_poses")->element;
+            const bool blocked = placement.pose.size() != pose.wire.size || placement.procedural || placement.spline ||
+                (placement.pose[pose.wire.at("placement_flags")] & 1u);
             const PlacementSnapshot snapshot{{source.adapter_revision,
                                                  source.identity.family_id,
                                                  source.identity.format_version,
@@ -1558,10 +2279,33 @@ namespace qcodex::asset_readers::ff25::native {
                 coverage->units.push_back(
                     {*root, placement.label(), "placement", {}, {}, {}, placement.source_index, {}, {}});
             }
-            scene.model_instances.push_back({*index, *static_partition, transform, std::move(payload)});
+            scene.model_instances.push_back({*index, *static_partition, transform, std::move(payload), blocked});
         }
         placement_progress.update(placement_count);
+        if (appearance && !overview && !scene.effect_sources.empty()) {
+            scene.effect_sources.push_back(appearance->mark_receivers(scene.material_keys.size()));
+        }
+        QCODEX_MEASURE_COUNT(Ff25::BorrowedCurveBytes, borrowed_curve_bytes);
         QCODEX_MEASURE_COUNT(Ff25::ReleasedCurvePayloadCapacity, released_curve_payload_capacity);
+        if (geometry_charge && *geometry_charge) {
+            std::uint64_t actual = 0;
+            for (const auto &mesh : scene.meshes) {
+                actual += mesh_geometry_capacity(mesh) + mesh.payload.bytes.capacity();
+            }
+            QCODEX_MEASURE_COUNT(Ff25::ResidentMapGeometryBytes, actual);
+            const auto created = batch ? batch->charged : 0;
+            QCODEX_MEASURE_COUNT(Ff25::NewModelBlockBytes, created);
+            const auto separate = reads.shared_surface_bytes + reads.shared_model_bytes + created;
+            actual = actual > separate ? actual - separate : 0;
+            reads.local_geometry_bytes = actual;
+            reads.new_model_bytes = created;
+            QCODEX_MEASURE_COUNT(Ff25::LocalGeometryBytes, actual);
+            if (!graph.memory_budget()->grow(*geometry_charge, actual, operation_failure)) {
+                return false;
+            }
+            geometry_charge->shrink(actual);
+            geometry_charge->observe(actual);
+        }
         if (procedural_instances) {
             scene.diagnostics.push_back({"procedural_rest_geometry",
                 std::format("{} procedural instances retain native rest curves; frame deformation remains unavailable",
@@ -1587,6 +2331,16 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
+        if (view_selected && state && preview) {
+            record_levels(graph, demand, *state, preview->map_reads);
+            if (batch) {
+                preview->map_state = std::move(batch);
+            }
+            QCODEX_MEASURE_COUNT(Ff25::SharedModelBytes, reads.shared_model_bytes);
+            QCODEX_MEASURE_COUNT(Ff25::SharedSurfaceBytes, reads.shared_surface_bytes);
+            QCODEX_MEASURE_COUNT(Ff25::ActualModelLevels, reads.actual_levels);
+            QCODEX_MEASURE_COUNT(Ff25::ReusedModelLevels, reads.reused_levels);
+        }
         operation_output = std::move(scene);
         return true;
     }
@@ -1601,10 +2355,15 @@ namespace qcodex::asset_readers::ff25::native {
         const asset::AssetRef *ref,
         const WorldZoneReader &external,
         const asset::GeometryReadProgressSink &progress,
-        bool coarse_static_lods) {
+        bool coarse_static_lods,
+        const WorldTerrainInputs &clutter,
+        const asset::SceneLodSelection &select_lods,
+        bool overview,
+        memory::Lease *geometry_charge,
+        asset::SourceGeometryPreview *preview,
+        const asset::SourceGeometryPreview *base) {
         asset::SceneGeometry read_1;
-        if (!read_world_impl(
-                graph,
+        if (!read_world_impl(graph,
                 root,
                 stream,
                 &appearance,
@@ -1615,7 +2374,13 @@ namespace qcodex::asset_readers::ff25::native {
                 ref,
                 external,
                 progress,
-                coarse_static_lods)) {
+                coarse_static_lods,
+                clutter,
+                select_lods,
+                overview,
+                geometry_charge,
+                preview,
+                base)) {
             return false;
         }
         operation_output = std::move(read_1);
@@ -1631,8 +2396,22 @@ namespace qcodex::asset_readers::ff25::native {
         const asset::AssetRef *ref,
         const WorldZoneReader &external) {
         asset::SceneGeometry read_1;
-        if (!read_world_impl(
-                graph, root, stream, nullptr, read_1, operation_failure, stop, coverage, ref, external, {}, false)) {
+        if (!read_world_impl(graph,
+                root,
+                stream,
+                nullptr,
+                read_1,
+                operation_failure,
+                stop,
+                coverage,
+                ref,
+                external,
+                {},
+                false,
+                {},
+                {},
+                false,
+                nullptr)) {
             return false;
         }
         operation_output = std::move(read_1);

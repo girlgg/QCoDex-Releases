@@ -2,11 +2,15 @@
 #include <qcodex/catalog/service.hpp>
 #include <qcodex/composition/index.hpp>
 #include <qcodex/jobs/executor.hpp>
+#include <qcodex/localization/message.hpp>
 #include <array>
 #include <chrono>
 #include <mutex>
 #include <set>
 namespace qcodex::application {
+    /// @brief 将目录阶段与实际处理计数转换为本地化说明。
+    localization::Text catalog_progress_text(const catalog::CatalogProgress &);
+
     /** @brief 发现核对、来源入库、查询索引及名称并行段的实际墙钟时间（毫秒）。 */
     using CatalogLoadDurations = std::array<double, 4>;
 
@@ -29,6 +33,13 @@ namespace qcodex::application {
     class CatalogLoading final {
     public:
         CatalogLoading(jobs::Executor &, const catalog::Service &, const composition::IndexService &);
+        /// @brief 对已有目录补齐未结算的根，显式强制时重新投影所选范围，不重建原始目录。
+        bool prepare_assembly(const source::SourceContext &,
+            diagnostics::Failure &,
+            std::stop_token,
+            const composition::RosterProgressSink & = {},
+            const catalog::SourceSelection & = {},
+            bool force = false) const;
         /** @brief 结清目录、名称及请求的定义索引，取消保留实际提交的成果。
          * @param[in] overlap_names 允许桌面全量刷新在资产行稳定后并行补齐显示名称。此时使用 stop 取消后台读取。
          * @param[in] safe_point 新来源准入与阶段边界调用；false 表示停止继续准入。

@@ -6,6 +6,7 @@
 #include "content_lease.hpp"
 #include "dependencies.hpp"
 #include "../native/material_fields.hpp"
+#include "../native/model_export.hpp"
 #include "../native/images.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <format>
@@ -702,7 +703,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
     bool MaterialReader::prepare(diagnostics::Failure &operation_failure) {
         return prepare_meshes({}, operation_failure, nullptr);
     }
-    bool MaterialReader::prepare_meshes(std::span<const asset::MeshData> meshes,
+    bool MaterialReader::prepare_meshes(asset::MeshView meshes,
         diagnostics::Failure &failure,
         const material::IProgramInputsResolver *resolver,
         const asset::SceneGeometry *scene) {
@@ -719,7 +720,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         if (this->options.images) {
             std::vector<bool> masked(prepared_appearance.images.size());
             std::vector<bool> needed(prepared_appearance.images.size(),
-                meshes.empty() || this->options.all_images || this->purpose == MaterialReadPurpose::export_fields);
+                meshes.empty() || this->options.all_images || this->purpose != MaterialReadPurpose::preview);
             for (std::size_t n = 0; n < basic_inputs.size(); ++n) {
                 const auto &snapshot = material_snapshots[n];
                 const auto &appearance = prepared_appearance.materials[n];
@@ -817,11 +818,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     !decode(false)) {
                     return false;
                 }
+                const bool missing = decoded.diagnostic &&
+                    (decoded.diagnostic->code == "missing_stream" || decoded.diagnostic->code == "missing_cdn");
+                decoded.automatic_mip_upgrade = read.prefer_independent_part && !read.mip &&
+                    decoded.dimension == asset::ImageDimension::d2 &&
+                    (!read.native_max_edge || (std::max)(decoded.width, decoded.height) <= *read.native_max_edge) &&
+                    (missing || decoded.selected_mip.value_or(0) > 0);
                 image.description = std::move(decoded);
                 image.diagnostic = image.description.diagnostic;
             }
         }
-        if (this->purpose == MaterialReadPurpose::export_fields) {
+        if (this->purpose != MaterialReadPurpose::preview) {
             for (std::size_t n = 0; n < prepared_appearance.materials.size(); ++n) {
                 if (this->material_snapshots[n].techset_diagnostic) {
                     const auto &diagnostic = *this->material_snapshots[n].techset_diagnostic;
@@ -1045,6 +1052,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
         auto read_4 = std::move(read_4_input_value);
         result.appearance = std::move(read_4);
+        if (options.native_fields && !native::material_export_fields(result.appearance, operation_failure, cancel)) {
+            return false;
+        }
         root.reset();
         for (const auto &[id, observation] : dependencies.observations()) {
             result.dependencies.push_back(observation.ref);

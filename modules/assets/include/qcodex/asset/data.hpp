@@ -188,12 +188,26 @@ namespace qcodex::asset {
         DataValue view;
     };
 
+    /// @brief 字符串表的原生字典元数据。列顺序与 DataTable 一致，保留未用于显示的索引。
+    struct StringTableStorage {
+        struct Column {
+            std::uint8_t tag = 0;
+            std::string encoding;
+            std::optional<std::vector<std::uint16_t>> indices[3];
+        };
+        std::vector<Column> columns;
+        std::vector<std::uint64_t> auxiliary;
+    };
+
     /// @brief 提供方声明的只读表格。缺失单元与实际空值分开表达。
     struct DataTable {
         std::size_t rows = 0;
         std::vector<DataColumn> columns;
         /// @brief 按 DataLocalLink::index 定位本表及其子视图的源内目标。
         std::vector<DataLocalTarget> local_targets;
+
+        /// @brief 仅原生字符串表携带字典存储信息。
+        std::shared_ptr<const StringTableStorage> storage;
 
         const DataValue *cell(std::size_t row, std::size_t column) const {
             const auto &data = columns.at(column);

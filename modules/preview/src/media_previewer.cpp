@@ -10,9 +10,9 @@
 namespace qcodex::preview {
     namespace {
         const auto descriptors = [] {
-            std::array<PreviewerDescriptor, 8> result;
+            std::array<PreviewerDescriptor, 9> result;
             constexpr std::array kinds = {
-                "model", "scene", "image", "material", "animation", "audio", "shape", "surface_set"};
+                "model", "scene", "image", "material", "animation", "audio", "shape", "surface_set", "particle"};
             const std::array names = {qcodex::localization::message("ui.AssemblyPane.model"),
                 qcodex::localization::message("message.media-previewer.scene"),
                 qcodex::localization::message("message.material-inspector.image"),
@@ -20,7 +20,8 @@ namespace qcodex::preview {
                 qcodex::localization::message("ui.Main.animation"),
                 qcodex::localization::message("ui.AudioPane.audio"),
                 qcodex::localization::message("ui.AssetType.physics_fx_shape"),
-                qcodex::localization::message("ui.AssetType.model_surface_set")};
+                qcodex::localization::message("ui.AssetType.model_surface_set"),
+                localization::message("ui.AssetPane.particles")};
             for (std::size_t i = 0; i < result.size(); ++i) {
                 result[i] = {std::string("builtin.preview.") + kinds[i],
                     1,
@@ -29,7 +30,10 @@ namespace qcodex::preview {
                         "message.media-previewer.bounded_read_only_preview_game_providers_explicitly_register_input_capabilities"),
                     {std::string("qcodex.preview.input.") + kinds[i], 1},
                     {std::string("qcodex.preview.") + kinds[i], 1},
-                    std::string("builtin.view.") + (i == kinds.size() - 1 ? "shape" : kinds[i])};
+                    std::string("builtin.view.") +
+                        (std::string_view(kinds[i]) == "surface_set"       ? "shape"
+                                : std::string_view(kinds[i]) == "particle" ? "scene"
+                                                                           : kinds[i])};
             }
             return result;
         }();
@@ -172,7 +176,11 @@ namespace qcodex::preview {
         Snapshot &snapshot,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        const ReadProgressSink &progress) const {
+        const ReadProgressSink &progress,
+        const asset::SceneLodSelection &select_lods,
+        const asset::SceneProjectionSelection &select_projection,
+        const asset::SourceGeometryPreview *map_base,
+        bool static_decals) const {
         const auto *origin = std::get_if<AssetOrigin>(&request.origin);
         if (!origin) {
             operation_failure = {"unsupported_origin", "Native preview factories require an asset origin"};
@@ -233,8 +241,15 @@ namespace qcodex::preview {
                 return false;
             }
             snapshot.source = *geometry;
-        } else if (kind == Kind::scene) {
+        } else if (kind == Kind::scene || kind == Kind::particle) {
             asset::SceneReadOptions options;
+            if (request.dependency_selections.size() > 1) {
+                operation_failure = {"invalid_preview", "Scene preview accepts at most one visual environment"};
+                return false;
+            }
+            if (!request.dependency_selections.empty()) {
+                options.visual_environment = request.dependency_selections.front();
+            }
             options.materials = true;
             options.inspect_materials = request.inspect_materials;
             options.image_options.max_edge = request.max_edge;
@@ -249,23 +264,37 @@ namespace qcodex::preview {
             options.stream_progress = stream_progress;
             options.read_progress = geometry_progress;
             asset::SceneReadOptions configured;
-            if (!scene_options(configured, operation_failure, std::move(options))) {
-                return false;
-            }
-            const auto &map_mips = configuration.values.at("map_material_mips");
-            if (is_ff25_source(ref.identity) && !configured.image_options.mip && map_mips.is_boolean() &&
-                map_mips.get_boolean()) {
-                constexpr std::uint32_t base_edge = 256;
-                configured.base_material_texture_edge =
-                    std::min(configured.image_options.native_max_edge.value_or(base_edge), base_edge);
-            }
-            const auto &context = configuration.values.at("vehicle_context");
-            if (!context.is_null()) {
-                catalog::CatalogEntry entry;
-                if (!catalog_service.asset(installation, context.get_string(), entry, operation_failure, stop)) {
+            if (kind == Kind::particle) {
+                options.image_options = appearance_image_options(std::move(options.image_options));
+                configured = std::move(options);
+            } else {
+                if (!scene_options(configured, operation_failure, std::move(options))) {
                     return false;
                 }
-                configured.vehicle_context = std::move(entry.ref);
+                const auto &stream_geometry = configuration.values.at("stream_map_geometry");
+                if (is_ff25_source(ref.identity) && ref.type_id == "native:25:02dbd7a1" &&
+                    stream_geometry.is_boolean() && stream_geometry.get_boolean()) {
+                    configured.select_model_lods = select_lods;
+                    configured.select_projection = select_projection;
+                    configured.map_base = map_base;
+                    configured.static_decals = static_decals;
+                    configured.map_overview = !select_lods;
+                }
+                const auto &map_mips = configuration.values.at("map_material_mips");
+                if (is_ff25_source(ref.identity) && !configured.image_options.mip && map_mips.is_boolean() &&
+                    map_mips.get_boolean()) {
+                    constexpr std::uint32_t base_edge = 512;
+                    configured.base_material_texture_edge =
+                        std::min(configured.image_options.native_max_edge.value_or(base_edge), base_edge);
+                }
+                const auto &context = configuration.values.at("vehicle_context");
+                if (!context.is_null()) {
+                    catalog::CatalogEntry entry;
+                    if (!catalog_service.asset(installation, context.get_string(), entry, operation_failure, stop)) {
+                        return false;
+                    }
+                    configured.vehicle_context = std::move(entry.ref);
+                }
             }
             asset::GeometryPreviewSource source;
             if (!catalog_service.geometry_preview(
@@ -431,7 +460,7 @@ namespace qcodex::preview {
                 255,
                 0});
         }
-        if (this->kind <= Kind::material) {
+        if (this->kind <= Kind::material || this->kind == Kind::particle) {
             result.fields.push_back({"mip",
                 qcodex::localization::message("message.media-previewer.mip_blank_for_highest_local_quality"),
                 qcodex::localization::message("message.media-previewer.read"),
@@ -440,6 +469,8 @@ namespace qcodex::preview {
                 31,
                 nullptr,
                 true});
+        }
+        if (this->kind <= Kind::material) {
             result.fields.push_back({"decode_images",
                 qcodex::localization::message("message.media-previewer.read_pixels"),
                 qcodex::localization::message("message.media-previewer.read"),
@@ -478,6 +509,14 @@ namespace qcodex::preview {
         if (this->kind == Kind::scene) {
             result.fields.push_back({"map_material_mips",
                 qcodex::localization::message("message.media-previewer.map_material_mips"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::boolean,
+                0,
+                0,
+                nullptr,
+                true});
+            result.fields.push_back({"stream_map_geometry",
+                qcodex::localization::message("message.media-previewer.stream_map_geometry"),
                 qcodex::localization::message("message.media-previewer.read"),
                 ParameterType::boolean,
                 0,
@@ -572,6 +611,51 @@ namespace qcodex::preview {
                 nullptr,
                 true,
                 true});
+            result.fields.push_back({"character_eye_channels",
+                qcodex::localization::message("message.media-previewer.character_eye_channels"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"character_eye_target",
+                qcodex::localization::message("message.media-previewer.character_eye_target"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"character_surface_scalars",
+                qcodex::localization::message("message.media-previewer.character_surface_scalars"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"terrain_focus_xz",
+                qcodex::localization::message("message.media-previewer.terrain_focus_xz"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"shadow_sampling",
+                qcodex::localization::message("message.media-previewer.shadow_sampling"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
         }
         if (this->kind == Kind::material) {
             result.fields.push_back({"entry",
@@ -635,7 +719,7 @@ namespace qcodex::preview {
         const auto &values = this->configuration.values;
         const auto &mip = values.at("mip");
         options.mip = mip.is_null() ? std::nullopt : std::optional(mip.as<std::uint32_t>());
-        options.metadata_only = !values.at("decode_images").get<bool>();
+        options.metadata_only = kind != Kind::particle && !values.at("decode_images").get<bool>();
         return options;
     }
 
@@ -767,6 +851,101 @@ namespace qcodex::preview {
                 }
                 options.vehicle_track_motion.push_back(std::move(step));
             }
+        }
+        const auto &sampling = this->configuration.values.at("shadow_sampling");
+        if (!sampling.is_null()) {
+            std::array<float, 7> inputs{};
+            if (!sampling.is_array() || sampling.get_array().size() != inputs.size()) {
+                operation_failure = {"invalid_preview", "Outdoor shadow sampling requires seven parameters"};
+                return false;
+            }
+            for (std::size_t i = 0; i < inputs.size(); ++i) {
+                const auto &item = sampling.get_array()[i];
+                const auto value = item.is_number() ? item.as<double>() : -1.0;
+                if (!std::isfinite(value) || value < 0 || value > std::numeric_limits<float>::max() ||
+                    (i < 2 && (value < 1 || value > 36 || value != std::floor(value))) ||
+                    (i == 4 && (value < 1 || value >= 180)) || (i == 6 && (value > 63 || value != std::floor(value)))) {
+                    operation_failure = {
+                        "invalid_preview", "Invalid outdoor shadow sampling value at index " + std::to_string(i)};
+                    return false;
+                }
+                inputs[i] = static_cast<float>(value);
+            }
+            options.shadow_sampling = inputs;
+        }
+        const auto &focus = this->configuration.values.at("terrain_focus_xz");
+        if (!focus.is_null()) {
+            if (!focus.is_array() || focus.get_array().size() != 2) {
+                operation_failure = {"invalid_preview", "Terrain focus requires world X and Z"};
+                return false;
+            }
+            std::array<float, 2> coordinates{};
+            for (std::size_t axis = 0; axis < coordinates.size(); ++axis) {
+                const auto &coordinate = focus.get_array()[axis];
+                if (!coordinate.is_number() || !std::isfinite(coordinate.as<double>()) ||
+                    std::abs(coordinate.as<double>()) > std::numeric_limits<float>::max()) {
+                    operation_failure = {"invalid_preview", "Terrain focus requires finite float32 coordinates"};
+                    return false;
+                }
+                coordinates[axis] = static_cast<float>(coordinate.as<double>());
+            }
+            options.terrain_focus_xz = coordinates;
+        }
+        const auto &character_scalars = this->configuration.values.at("character_surface_scalars");
+        if (!character_scalars.is_null()) {
+            for (const auto &entry : character_scalars.get_array()) {
+                if (!entry.is_array() || entry.get_array().size() != 2 || !entry.get_array()[0].is_string() ||
+                    !entry.get_array()[1].is_number()) {
+                    operation_failure = {"invalid_preview",
+                        "Each character surface scalar entry requires a field identity and a scalar"};
+                    return false;
+                }
+                const auto value = entry.get_array()[1].as<double>();
+                if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max()) {
+                    operation_failure = {
+                        "invalid_preview", "Character surface scalar values must be finite float32 scalars"};
+                    return false;
+                }
+                options.character_surface_scalars.emplace_back(
+                    entry.get_array()[0].get_string(), static_cast<float>(value));
+            }
+        }
+        const auto &eyes = this->configuration.values.at("character_eye_channels");
+        if (!eyes.is_null()) {
+            const auto &values = eyes.get_array();
+            std::array<float, 4> parsed;
+            if (values.size() != parsed.size()) {
+                operation_failure = {"invalid_preview", "Eye channels require two values per eye, left then right"};
+                return false;
+            }
+            for (std::size_t i = 0; i < parsed.size(); ++i) {
+                const auto value = values[i].is_number() ? values[i].as<double>() : 2.0;
+                if (!std::isfinite(value) || value < -1.0 || value > 1.0) {
+                    operation_failure = {"invalid_preview", "Each eye channel must be finite and in [-1, 1]"};
+                    return false;
+                }
+                parsed[i] = static_cast<float>(value);
+            }
+            options.character_eye_channels = parsed;
+        }
+        const auto &target = this->configuration.values.at("character_eye_target");
+        if (!target.is_null()) {
+            std::array<float, 14> inputs{};
+            if (!eyes.is_null() || !target.is_array() || target.get_array().size() != inputs.size()) {
+                operation_failure = {
+                    "invalid_preview", "Eye target requires 14 inputs and excludes direct eye channels"};
+                return false;
+            }
+            for (std::size_t i = 0; i < inputs.size(); ++i) {
+                const auto &item = target.get_array()[i];
+                if (!item.is_number() || !std::isfinite(item.as<double>()) ||
+                    std::abs(item.as<double>()) > std::numeric_limits<float>::max()) {
+                    operation_failure = {"invalid_preview", "Eye target inputs must be finite float32 scalars"};
+                    return false;
+                }
+                inputs[i] = static_cast<float>(item.as<double>());
+            }
+            options.character_eye_target = inputs;
         }
         const auto &patches = this->configuration.values.at("character_patch_bundles");
         if (!patches.is_null()) {

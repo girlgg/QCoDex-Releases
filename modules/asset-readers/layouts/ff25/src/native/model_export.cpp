@@ -139,33 +139,29 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
         template<class T>
-        bool channel(
-            const Channel<T> &input, const char *name, const std::vector<T> *&output, diagnostics::Failure &failure) {
-            if (input.state == "decoded") {
-                if (!input.values) {
-                    failure = {"invalid_content", "Decoded native channel has no values"};
-                    return false;
-                }
-                output = &*input.values;
+        bool validate_channel(const Channel<T> &input, const char *name, diagnostics::Failure &failure) {
+            if (input.state == "decoded" && input.values) {
                 return true;
             }
-            if (input.state == "absent") {
-                output = nullptr;
+            if (input.state == "absent" && !input.values) {
                 return true;
+            }
+            if (input.state == "decoded" || input.state == "absent") {
+                failure = {"invalid_content", "Native channel storage differs from its declared state"};
+                return false;
             }
             failure = {"semantic_unknown",
                 localization::message("message.model-export.native_vertex_channels_not_fully_read", {name})};
             return false;
         }
     } // namespace
-    bool MaterialReader::record_export_material(const asset::MaterialData &material,
+    bool MaterialReader::record_export_material(asset::MaterialData &material,
         const material_evidence::MaterialSnapshot &raw,
         std::optional<View> image_refs,
         std::size_t image_stride,
         std::size_t image_field,
         diagnostics::Failure &failure) const {
-        asset::MaterialSourceData source;
-        source.name = material.logical_key;
+        auto &source = material.native_fields.emplace();
         std::vector<std::optional<std::string>> textures;
         for (const auto &slot : material.texture_slots) {
             std::optional<std::string> texture;
@@ -177,7 +173,6 @@ namespace qcodex::asset_readers::ff25::native {
                 texture = result.images[*slot.image].description.logical_key;
             }
             textures.push_back(std::move(texture));
-            source.texture_slots.push_back({slot.index, slot.image, {}});
         }
         std::vector<std::string> refs;
         if (image_refs) {
@@ -211,10 +206,13 @@ namespace qcodex::asset_readers::ff25::native {
             dependency = export_records::Dependency{raw.dependency->kind, raw.dependency->key};
         }
         const auto &gpu = raw.gpu;
+        // glz::obj 借用字符串，十六进制正文必须存活到写入结束。
+        const auto header_hex = hex(raw.header.bytes);
+        const auto state_hex = hex(gpu.state.bytes);
         const auto fields = glz::obj{"name",
-            source.name,
+            material.logical_key,
             "header",
-            hex(raw.header.bytes),
+            header_hex,
             "dependency",
             dependency,
             "techset",
@@ -230,7 +228,7 @@ namespace qcodex::asset_readers::ff25::native {
             "constant_values",
             values,
             "state",
-            hex(gpu.state.bytes),
+            state_hex,
             "allocation_or_runtime_index",
             gpu.allocation_or_runtime_index,
             "byte_count_or_runtime_index",
@@ -255,15 +253,11 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {"invalid_content", glz::format_error(error, source.fields_json)};
             return false;
         }
-        export_materials->push_back(std::move(source));
         return true;
     }
     bool model_export_source(const PackageGraph &graph,
         View view,
-        const asset::ModelGeometry &model,
-        const asset::AppearanceData &appearance,
-        std::vector<asset::MaterialSourceData> materials,
-        asset::ModelSourceData &operation_output,
+        asset::ModelGeometry &model,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         if ((stop).stop_requested()) {
@@ -294,13 +288,12 @@ namespace qcodex::asset_readers::ff25::native {
                 lods, std::size_t(model.selected_lod) * layouts.lod.size, layouts.lod.size, lod, operation_failure)) {
             return false;
         }
-        asset::ModelSourceData result;
-        result.properties.push_back({"header", copied(h)});
+        model.source_properties.push_back({"header", copied(h)});
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_1;
         if (!graph.bytes(lod, read_1, operation_failure)) {
             return false;
         }
-        result.properties.push_back({"lods", copied(std::move(read_1))});
+        model.source_properties.push_back({"lods", copied(std::move(read_1))});
         if (model.skeleton) {
             const auto &skeleton = *model.skeleton;
             std::optional<View> header;
@@ -354,7 +347,7 @@ namespace qcodex::asset_readers::ff25::native {
                     operation_failure)) {
                 return false;
             }
-            result.skeleton_properties.push_back({"header", copied(bytes)});
+            model.skeleton->source_properties.push_back({"header", copied(bytes)});
             for (std::size_t n = 0; n < total; ++n) {
                 if ((stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
@@ -379,7 +372,7 @@ namespace qcodex::asset_readers::ff25::native {
                     fields.push_back({"translations",
                         copied(ByteSpan(translations).subspan(i * translation_row.stride, translation_row.stride))});
                 }
-                result.bone_properties.push_back(std::move(fields));
+                model.skeleton->bones[n].source_properties = std::move(fields);
             }
         }
         if (!model.meshes.empty()) {
@@ -410,7 +403,7 @@ namespace qcodex::asset_readers::ff25::native {
             if (!graph.bytes(*surfs, read_4, operation_failure)) {
                 return false;
             }
-            result.properties.push_back({"surfs", copied(std::move(read_4))});
+            model.source_properties.push_back({"surfs", copied(std::move(read_4))});
             for (std::size_t n = 0; n < model.meshes.size(); ++n) {
                 if ((stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
@@ -429,7 +422,7 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!graph.bytes(v, bytes, operation_failure)) {
                     return false;
                 }
-                const auto &mesh = model.meshes[n];
+                auto &mesh = model.meshes[n];
                 std::uint16_t read_5;
                 if (!u16(bytes, surface_profile->surface.at("flags"), read_5, operation_failure)) {
                     return false;
@@ -463,9 +456,8 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!snapshot(mesh.payload, "ff25.mesh", raw, operation_failure)) {
                     return false;
                 }
-                const auto &inputs = raw.native_vertex_inputs;
-                asset::MeshSourceData source;
-                source.properties.push_back({"header", copied(bytes)});
+                auto &inputs = raw.native_vertex_inputs;
+                mesh.source_properties.push_back({"header", copied(bytes)});
                 Bytes rigid;
                 if (!array(graph,
                         v,
@@ -477,37 +469,26 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 if (!rigid.empty()) {
-                    source.properties.push_back({"rigid", rigid});
+                    mesh.source_properties.push_back({"rigid", std::move(rigid)});
                 }
-                const std::vector<std::uint32_t> *primary_uvs;
-                if (!channel(inputs.primary_uv_words, "primary_uv_words", primary_uvs, operation_failure)) {
+                if (!validate_channel(inputs.primary_uv_words, "primary_uv_words", operation_failure) ||
+                    !validate_channel(inputs.packed_colors, "packed_colors", operation_failure) ||
+                    !validate_channel(inputs.secondary_uvs, "secondary_uvs", operation_failure)) {
                     return false;
                 }
-                if (primary_uvs) {
-                    source.properties.push_back({"primary_uv_words", *primary_uvs});
+                if (inputs.primary_uv_words.values) {
+                    mesh.source_properties.push_back({"primary_uv_words", std::move(*inputs.primary_uv_words.values)});
                 }
-                const std::vector<std::uint32_t> *colors;
-                if (!channel(inputs.packed_colors, "packed_colors", colors, operation_failure)) {
-                    return false;
+                if (inputs.packed_colors.values) {
+                    mesh.color_layers.push_back(std::move(*inputs.packed_colors.values));
                 }
-                if (colors) {
-                    source.color_layers.push_back(*colors);
-                }
-                const std::vector<asset::Vec2> *secondary_uvs;
-                if (!channel(inputs.secondary_uvs, "secondary_uvs", secondary_uvs, operation_failure)) {
-                    return false;
-                }
-                if (secondary_uvs) {
-                    source.uv_layers.push_back(*secondary_uvs);
-                }
-
-                if (mesh.tangents) {
-                    source.properties.push_back({"tangents", *mesh.tangents});
+                if (inputs.secondary_uvs.values) {
+                    mesh.uv_layers.push_back(std::move(*inputs.secondary_uvs.values));
                 }
                 if (mesh.skin && raw.reference_pose_auxiliary) {
-                    source.properties.push_back({"first_record_high_u16", std::move(*raw.reference_pose_auxiliary)});
+                    mesh.source_properties.push_back(
+                        {"first_record_high_u16", std::move(*raw.reference_pose_auxiliary)});
                 }
-                result.meshes.push_back(std::move(source));
             }
         }
         std::uint16_t read_13;
@@ -526,13 +507,8 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         if (!handles.empty()) {
-            result.properties.push_back({"material_handles", std::move(handles)});
+            model.source_properties.push_back({"material_handles", std::move(handles)});
         }
-        result.materials = std::move(materials);
-        if (!result.validate(model, appearance, operation_failure)) {
-            return false;
-        }
-        operation_output = std::move(result);
-        return true;
+        return model.validate(operation_failure);
     }
 } // namespace qcodex::asset_readers::ff25::native

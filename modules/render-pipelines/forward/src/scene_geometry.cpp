@@ -1,3 +1,4 @@
+#include <qcodex/measurement/scope.hpp>
 #include <qcodex/forward/model.hpp>
 #include <qcodex/render/camera.hpp>
 #include <qcodex/image/pixels.hpp>
@@ -6,7 +7,6 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/pipeline/scene_geometry.hpp>
 #include <qcodex/forward/display_geometry.hpp>
-#include <qcodex/forward/scene_decals.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
 #include <bit>
@@ -797,16 +797,16 @@ namespace qcodex::pipeline {
             std::stop_token cancel) {
             const auto count = mesh.positions.size();
             std::vector<V> generated(count), tangents(count), bitangents(count);
-            const bool generate_tangents = !mesh.tangents && mesh.uvs;
+            const bool generate_tangents = !mesh.tangents && mesh.primary_uvs();
             if (!mesh.normals || generate_tangents) {
-                for (std::size_t i = 0; i < mesh.triangles.size(); ++i) {
+                for (std::size_t i = 0; i < mesh.faces().size(); ++i) {
                     if ((i & 1023) == 0) {
                         if ((cancel).stop_requested()) {
                             operation_failure = diagnostics::cancellation_failure();
                             return false;
                         }
                     }
-                    const auto face = mesh.triangles[i];
+                    const auto face = mesh.faces()[i];
                     const auto e1 = sub(mesh.positions[face[1]], mesh.positions[face[0]]);
                     const auto e2 = sub(mesh.positions[face[2]], mesh.positions[face[0]]);
                     const auto normal = cross(e1, e2);
@@ -816,7 +816,7 @@ namespace qcodex::pipeline {
                         }
                     }
                     if (generate_tangents) {
-                        const auto &uv = *mesh.uvs;
+                        const auto &uv = *mesh.primary_uvs();
                         const asset::Vec2 d1{uv[face[1]][0] - uv[face[0]][0], uv[face[1]][1] - uv[face[0]][1]},
                             d2{uv[face[2]][0] - uv[face[0]][0], uv[face[2]][1] - uv[face[0]][1]};
                         const auto determinant = d1[0] * d2[1] - d1[1] * d2[0];
@@ -885,9 +885,9 @@ namespace qcodex::pipeline {
             value.normal = basis.normals[i];
             value.tangent = basis.tangents[i];
             const auto uv = [&](std::size_t layer) {
-                return layer < inputs.texcoords.size() ? inputs.texcoords[layer][i]
-                    : layer == 0 && source.uvs         ? (*source.uvs)[i]
-                                                       : asset::Vec2{};
+                return layer < inputs.texcoords.size()   ? inputs.texcoords[layer][i]
+                    : layer == 0 && source.primary_uvs() ? (*source.primary_uvs())[i]
+                                                         : asset::Vec2{};
             };
             const auto uv0 = uv(0), uv1 = uv(1), uv2 = uv(2), uv3 = uv(3);
             value.texcoords_01 = {uv0[0], uv0[1], uv1[0], uv1[1]};
@@ -936,13 +936,19 @@ namespace qcodex::pipeline {
                 const asset::MeshData &source,
                 const material::VertexMaterialInputs *inputs,
                 Frames basis,
+                render::SpatialBounds local,
                 bool refine,
-                std::shared_ptr<const asset::AppearanceData> appearance,
                 std::shared_ptr<const asset::MaterialVertexPreparation> projection)
-                : owner(std::move(owner)), source(&source), inputs(inputs), basis(std::move(basis)), refine(refine),
-                  appearance(std::move(appearance)), projection(std::move(projection)) {}
+                : owner(std::move(owner)), source(&source), inputs(inputs), basis(std::move(basis)), local(local),
+                  refine(refine), projection(std::move(projection)) {}
             std::size_t size() const override {
                 return this->source->positions.size() + (refine ? source->subdivision->positions.size() : 0);
+            }
+            std::optional<render::SpatialBounds> bounds() const override {
+                if (refine) {
+                    return std::nullopt;
+                }
+                return local;
             }
             render::SceneVertex at(std::size_t n) const override {
                 const auto &vertex_inputs = inputs ? *inputs : empty;
@@ -959,8 +965,8 @@ namespace qcodex::pipeline {
             const asset::MeshData *source;
             const material::VertexMaterialInputs *inputs;
             Frames basis;
+            render::SpatialBounds local;
             bool refine;
-            std::shared_ptr<const asset::AppearanceData> appearance;
             std::shared_ptr<const asset::MaterialVertexPreparation> projection;
             material::VertexMaterialInputs empty;
         };
@@ -2318,7 +2324,7 @@ namespace qcodex::pipeline {
             output = std::make_shared<const render::WaterCoverage>(std::move(water));
             return true;
         }
-        bool prepare_geometry(std::span<const asset::MeshData> meshes,
+        bool prepare_geometry(asset::MeshView meshes,
             const asset::SkeletonData *skeleton,
             const PreparedMaterials &materials,
             std::optional<render::Matrix> display_model,
@@ -2483,10 +2489,6 @@ namespace qcodex::pipeline {
                             render::PassResource{"map-lightmap-lighting", std::move(lighting.image), true},
                             render::PassResource{"map-lightmap-direction", std::move(direction.image), true}});
                 }
-            }
-            if (scene && !scene->decals.empty() &&
-                !prepare_static_decals(scene->decals, result.decals, operation_failure, cancel)) {
-                return false;
             }
             if (scene && scene->water) {
                 const bool native_water_sunlight = std::ranges::any_of(
@@ -2960,9 +2962,18 @@ namespace qcodex::pipeline {
                                 render::PassResource{"sky-gradient", std::move(gradient.image), true},
                                 render::PassResource{"sky-mask", std::move(mask.image), true},
                                 render::PassResource{"sky-angles", std::move(angles.image), true},
-                                {sky.panorama_uv, sky.rotation_blend}}});
+                                {sky.panorama_uv,
+                                    sky.rotation_blend,
+                                    sky.gradient_uv,
+                                    sky.solar_scattering,
+                                    sky.direction_luminance,
+                                    {sky.preview_radiance_scale, 0, 0, 0}},
+                                sky.distant_lighting
+                                    ? std::make_shared<const asset::SceneDistantLighting>(*sky.distant_lighting)
+                                    : nullptr}});
                 }
             }
+            std::uint64_t borrowed_topology_bytes = 0;
             result.meshes.reserve(meshes.size());
             std::vector<std::vector<render::SceneInstance>> instance_values;
             std::vector<render::SpatialBounds> local_bounds;
@@ -2978,6 +2989,7 @@ namespace qcodex::pipeline {
             std::array<double, 3> minimum{INFINITY, INFINITY, INFINITY}, maximum{-INFINITY, -INFINITY, -INFINITY};
             bool any = false;
             for (std::size_t index = 0; index < meshes.size(); ++index) {
+                QCODEX_MEASURE_SCOPE(Render::ProjectMesh);
                 if ((cancel).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
@@ -2988,8 +3000,8 @@ namespace qcodex::pipeline {
                 if (selected.placements.empty()) {
                     continue;
                 }
-                if (selected.mesh != index || selected.slot != source.material_slot || !selected.instance ||
-                    source.positions.size() > UINT32_MAX || source.triangles.size() > UINT32_MAX / 3) {
+                if (selected.mesh != index || selected.slot != meshes.slot(index) || !selected.instance ||
+                    source.positions.size() > UINT32_MAX || source.faces().size() > UINT32_MAX / 3) {
                     operation_failure = diagnostics::Failure{"invalid_content",
                         qcodex::localization::message(
                             "message.scene-geometry.geometry_mesh_identity_or_native_index_range_differs")};
@@ -2999,27 +3011,8 @@ namespace qcodex::pipeline {
                 const material::VertexMaterialInputs *inputs = &empty;
                 const asset::MaterialVertexPreparation *vertex = nullptr;
                 if (selected.inputs_prepared) {
-                    if (selected.preview_vertex) {
-                        vertex = selected.preview_vertex.get();
-                    } else {
-                        if (!materials.appearance || !selected.vertex_candidate) {
-                            operation_failure = diagnostics::Failure{"invalid_content",
-                                qcodex::localization::message(
-                                    "message.scene-geometry.prepared_geometry_material_has_no_vertex_source")};
-                            return false;
-                        }
-                        const auto binding = std::ranges::find(
-                            materials.appearance->model_slots, selected.slot, &asset::ModelMaterialBinding::slot);
-                        if (binding == materials.appearance->model_slots.end() ||
-                            *selected.vertex_candidate >= binding->vertex_candidates.size()) {
-                            operation_failure = diagnostics::Failure{"invalid_content",
-                                qcodex::localization::message(
-                                    "message.scene-geometry.prepared_geometry_vertex_source_is_absent")};
-                            return false;
-                        }
-                        vertex = &binding->vertex_candidates[*selected.vertex_candidate];
-                    }
-                    if (!vertex->inputs) {
+                    vertex = selected.vertex_input.get();
+                    if (!vertex || vertex->mesh_index != index || !vertex->inputs) {
                         operation_failure = diagnostics::Failure{"invalid_content",
                             qcodex::localization::message(
                                 "message.scene-geometry.prepared_geometry_vertex_values_are_absent")};
@@ -3042,6 +3035,7 @@ namespace qcodex::pipeline {
                 if (!frames(source, basis, operation_failure, cancel)) {
                     return false;
                 }
+                const std::shared_ptr<const void> mesh_owner = scene ? scene->meshes.owner(index) : owner;
                 PreparedMeshGeometry mesh;
                 mesh.mesh = static_cast<std::uint32_t>(index);
                 const auto *color = std::get_if<asset::Vec4>(&inputs->colors);
@@ -3049,15 +3043,17 @@ namespace qcodex::pipeline {
                     inputs->normal_transforms.empty() && inputs->source_buffer.empty() &&
                     (!inputs->positions || *inputs->positions == source.positions) &&
                     (inputs->texcoords.empty() ||
-                        (inputs->texcoords.size() == 1 && source.uvs && inputs->texcoords[0] == *source.uvs));
+                        (inputs->texcoords.size() == 1 && source.primary_uvs() &&
+                            inputs->texcoords[0] == *source.primary_uvs()));
                 if (refine) {
-                    mesh.subdivision = owner
-                        ? std::shared_ptr<const asset::SurfaceSubdivision>(owner, &*source.subdivision)
+                    mesh.subdivision = mesh_owner
+                        ? std::shared_ptr<const asset::SurfaceSubdivision>(mesh_owner, &*source.subdivision)
                         : std::make_shared<const asset::SurfaceSubdivision>(*source.subdivision);
                 }
                 if (source.skin && (source.skin->frame_rebuild || source.skin->frame_factors || refine)) {
-                    mesh.frame_deformation = owner ? std::shared_ptr<const asset::SkinWeights>(owner, &*source.skin)
-                                                   : std::make_shared<const asset::SkinWeights>(*source.skin);
+                    mesh.frame_deformation = mesh_owner
+                        ? std::shared_ptr<const asset::SkinWeights>(mesh_owner, &*source.skin)
+                        : std::make_shared<const asset::SkinWeights>(*source.skin);
                 }
                 mesh.material = selected.instance;
                 mesh.material_diagnostic = selected.diagnostic;
@@ -3068,6 +3064,7 @@ namespace qcodex::pipeline {
                     mesh.camera_depth_prepass = vertex->camera_depth_prepass;
                     mesh.sun_depth = vertex->sun_depth;
                 }
+                mesh.surface_index = source.surface_index;
                 mesh.material_slot = selected.slot;
                 mesh.projected_weather_receiver = scene && scene->projected_weather && selected.material &&
                     std::ranges::find(scene->projected_weather->receivers, *selected.material) !=
@@ -3085,7 +3082,7 @@ namespace qcodex::pipeline {
                         }
                     }
                 }
-                if (!owner) {
+                if (!mesh_owner) {
                     mesh.vertices.reserve(source.positions.size());
                 }
                 mesh.direction_flags = std::move(basis.flags);
@@ -3146,7 +3143,11 @@ namespace qcodex::pipeline {
                                 "message.scene-geometry.scene_instance_transform_is_invalid")};
                         return false;
                     }
+                    instance->placement_index = static_cast<std::uint32_t>(placement);
                     instance->material_channels = requested;
+                    if (source_instance.source == GeometryPlacement::Source::scene_model) {
+                        instance->block_marks(scene->model_instances[source_instance.index].blocks_marks);
+                    }
                     if (!baked_placements.empty() && source_instance.source == GeometryPlacement::Source::scene_model) {
                         const auto &baked = baked_placements[source_instance.index];
                         instance->baked_volume = baked.volume;
@@ -3182,45 +3183,48 @@ namespace qcodex::pipeline {
                     for (const auto &channel : inputs->material_values) {
                         mesh.material_values.push_back(channel[i]);
                     }
-                    if (!owner) {
+                    if (!mesh_owner) {
                         mesh.vertices.push_back(packed_vertex(source, *inputs, basis, i));
                     }
                 }
-                if (owner) {
-                    mesh.vertices.source(std::make_shared<NativeVertexSource>(owner,
+                if (mesh_owner) {
+                    mesh.vertices.source(std::make_shared<NativeVertexSource>(mesh_owner,
                         source,
                         inputs == &empty ? nullptr : inputs,
                         std::move(basis),
+                        local,
                         refine,
-                        materials.appearance,
-                        selected.preview_vertex));
+                        inputs != &empty ? selected.vertex_input : nullptr));
                 } else if (refine) {
                     for (std::size_t i = 0; i < source.subdivision->positions.size(); ++i) {
                         mesh.vertices.push_back(subdivision_vertex(*source.subdivision, *color, i));
                     }
                 }
-                const auto &faces = refine ? source.subdivision->triangles : source.triangles;
+                const auto &faces = refine ? source.subdivision->triangles : source.faces();
                 const auto first_vertex = refine ? static_cast<std::uint32_t>(source.positions.size()) : 0u;
-                mesh.indices.reserve(faces.size() * 3);
-                for (std::size_t i = 0; i < faces.size(); ++i) {
-                    if ((i & 1023) == 0) {
-                        if ((cancel).stop_requested()) {
+                if (mesh_owner && first_vertex == 0) {
+                    mesh.indices = render::GeometryIndices(std::shared_ptr<const render::GeometryIndices::Faces>(
+                        source.base_mesh ? source.base_mesh : mesh_owner, &faces));
+                    borrowed_topology_bytes += mesh.indices.bytes().size();
+                } else {
+                    std::vector<std::uint32_t> indices;
+                    indices.reserve(faces.size() * 3);
+                    for (std::size_t i = 0; i < faces.size(); ++i) {
+                        if ((i & 1023) == 0 && cancel.stop_requested()) {
                             operation_failure = diagnostics::cancellation_failure();
                             return false;
                         }
+                        for (const auto vertex_index : faces[i]) {
+                            indices.push_back(vertex_index + first_vertex);
+                        }
                     }
-                    auto face = faces[i];
-                    for (auto &vertex_index : face) {
-                        vertex_index += first_vertex;
-                    }
-                    for (auto v : face) {
-                        mesh.indices.push_back(v);
-                    }
+                    mesh.indices = std::move(indices);
                 }
                 result.meshes.push_back(std::move(mesh));
                 instance_values.push_back(std::move(instances));
                 local_bounds.push_back(local);
             }
+            QCODEX_MEASURE_COUNT(Render::BorrowedTopologyBytes, borrowed_topology_bytes);
             if (display_model) {
                 result.display_model = *display_model;
             } else if (any) {
@@ -3487,8 +3491,14 @@ namespace qcodex::pipeline {
             }
             const auto deforming = [&](std::size_t index) {
                 const auto &mesh = result.meshes[index];
-                return materials.meshes[mesh.mesh].deforms_vertices ||
-                    std::ranges::any_of(mesh.vertices, [](const auto &vertex) {
+                if (materials.meshes[mesh.mesh].deforms_vertices) {
+                    return true;
+                }
+                const auto &skin = meshes[mesh.mesh].skin;
+                if (!skin || skin->reference_pose_only) {
+                    return false;
+                }
+                return std::ranges::any_of(mesh.vertices, [](const auto &vertex) {
                     return std::ranges::any_of(vertex.weights0,
                                [](float w) {
                         return w != 0;
@@ -3557,6 +3567,7 @@ namespace qcodex::pipeline {
                                     "message.scene-geometry.scene_model_transform_is_invalid")};
                             return false;
                         }
+                        value->block_marks(placement->blocks_marks);
                         if (!baked_placements.empty()) {
                             const auto &baked = baked_placements[placement - scene->model_instances.data()];
                             value->baked_volume = baked.volume;

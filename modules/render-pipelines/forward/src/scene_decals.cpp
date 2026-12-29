@@ -83,30 +83,6 @@ namespace qcodex::pipeline {
             return {xyz[0], xyz[1], xyz[2], w};
         }
 
-        struct Bounds {
-            asset::Vec3 min, max;
-        };
-
-        Bounds projection_bounds(const asset::SceneDecalProjection &source) {
-            // 前两行将平面全宽映射到 [0, 1]，第三行将有符号半深映射到 [-1, 1]。
-            asset::Vec3 radius{};
-            for (std::size_t s = 0; s < source.projection_rows.size(); ++s) {
-                const auto &axis = source.projection_rows[s];
-                const float squared = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
-                const float half = (s == 2 ? 1.0f : 0.5f) / squared;
-                for (std::size_t n = 0; n < radius.size(); ++n) {
-                    radius[n] += std::abs(axis[n]) * half;
-                }
-            }
-            Bounds bounds;
-            for (std::size_t n = 0; n < radius.size(); ++n) {
-                const float padding = 0.001f + std::abs(source.center[n]) * 0.000001f;
-                bounds.min[n] = source.center[n] - radius[n] - padding;
-                bounds.max[n] = source.center[n] + radius[n] + padding;
-            }
-            return bounds;
-        }
-
         bool append_atlas(const Atlas &atlas,
             std::size_t index,
             render::StaticDecalInputs &result,
@@ -165,7 +141,7 @@ namespace qcodex::pipeline {
         std::array<Atlas, format_count> atlases;
         std::map<std::string, std::pair<const asset::SceneDecalTexture *, Texture>> textures;
         std::vector<Volume> volumes;
-        std::vector<Bounds> bounds;
+        std::vector<asset::SceneProjectionBounds> bounds;
         for (const auto &source : partitions) {
             bool sources_match = true;
             const auto bind = [&](const asset::AssetRef &reference) -> std::optional<Texture> {
@@ -226,7 +202,7 @@ namespace qcodex::pipeline {
                     return false;
                 }
                 if (const auto &set = image_sets[input.images]) {
-                    const auto extent = projection_bounds(input);
+                    const auto extent = asset::projection_bounds(input);
                     const auto finite = [](const auto &values) {
                         return std::ranges::all_of(values, [](float value) {
                             return std::isfinite(value);

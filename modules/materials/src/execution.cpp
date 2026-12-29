@@ -153,6 +153,7 @@ namespace qcodex::materials::detail {
         out.camera_composition = declarations::builtin_optional(m, "camera_composition", false);
         out.deforms_vertices = declarations::builtin_optional(m, "deforms_vertices", false);
         out.map_surface_lightmap = declarations::builtin_optional(m, "map_surface_lightmap", false);
+        out.textures_require_primary_uv = declarations::builtin_optional(m, "textures_require_primary_uv", true);
         out.mesh_source_buffer = declarations::builtin_optional(m, "mesh_source_buffer", false);
         out.prepared_positions = declarations::builtin_optional(m, "prepared_positions", false);
         out.material_vertex_channels = declarations::builtin_optional(m, "material_vertex_channels", 0u);
@@ -163,17 +164,14 @@ namespace qcodex::materials::detail {
         out.wire_fragment = declarations::builtin_optional(m, "wire_fragment_entry", std::string("fs_wire"));
         if (m.contains("receiver_overlay")) {
             const auto &overlay = m.at("receiver_overlay");
-            out.receiver_overlay = ReceiverOverlay{
-                declarations::builtin<float>(overlay.at("depth_bias_constant")),
+            out.receiver_overlay = ReceiverOverlay{declarations::builtin<float>(overlay.at("depth_bias_constant")),
                 declarations::builtin<float>(overlay.at("depth_bias_slope")),
                 declarations::builtin<bool>(overlay.at("writes_color")),
                 declarations::builtin_optional(overlay, "split_smoothness_fragment", std::string{})};
         }
-        out.resources.push_back({BindingLayout::parameters,
-            MaterialResourceKind::uniform,
-            program.layouts.at("MaterialParams").size,
-            {},
-            {}});
+        if (const auto size = program.layouts.at("MaterialParams").size) {
+            out.resources.push_back({BindingLayout::parameters, MaterialResourceKind::uniform, size, {}, {}});
+        }
         const auto &textures = program.instance_schema.textures;
         for (std::size_t i = 0; i < textures.size(); ++i) {
             out.resources.push_back({material_bindings.texture(i), texture_kind(textures[i].dimension), 0, {}, {}});

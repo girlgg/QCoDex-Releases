@@ -26,8 +26,9 @@ namespace qcodex::render {
                 callback_failure = diagnostics::Failure{"invalid_content", "Scene pass has no shader source"};
                 return false;
             }
-            if (requested.emplace(src.text.get(), entry, stage).second) {
-                requests.emplace_back(src.name, src.text, entry, stage);
+            const auto unit = scene_entry_source(src.text, entry, stage);
+            if (requested.emplace(unit.get(), entry, stage).second) {
+                requests.emplace_back(src.name, unit, entry, stage);
             }
             return true;
         };

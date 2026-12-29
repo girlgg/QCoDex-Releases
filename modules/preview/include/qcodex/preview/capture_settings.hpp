@@ -1,5 +1,6 @@
 #pragma once
 #include <qcodex/asset/scene_objects.hpp>
+#include <qcodex/asset/source.hpp>
 #include <qcodex/pipeline/kind.hpp>
 #include <qcodex/preview/rendering.hpp>
 #include <qcodex/render/camera.hpp>
@@ -63,7 +64,11 @@ namespace qcodex::preview {
     struct CaptureSettings {
         /// @brief 空集合直接使用当前来源，显式集合以空 source 引用当前来源。
         asset::Scene scene;
-        /// @brief 未指定时保留工作台。
+        /// @brief 当前管线内的渲染器请求，auto 按场景根来源选择。
+        std::string renderer = "auto";
+        /// @brief 文档来源就绪后再确定实际管线及未指定的遮蔽默认值。
+        bool automatic_pipeline = true;
+        bool explicit_screen_occlusion = false;
         pipeline::Kind pipeline_kind = pipeline::Kind::qcodex;
         std::uint32_t path_samples = 64, path_max_depth = 8;
         render::DenoiseOptions denoise;
@@ -77,6 +82,11 @@ namespace qcodex::preview {
         std::optional<std::array<float, 3>> eye, up;
         std::optional<std::array<float, 3>> center;
         std::optional<float> radius;
+        /// @brief 空值按视距选择，手动档仍遵守已准备网格的可用性。
+        std::optional<std::uint32_t> model_lod;
+        /// @brief 仅显式绑定安装的捕获才从本地补图，最高档仍受来源可用性约束。
+        std::optional<source::SourceContext> map_installation;
+        bool highest_visible_mips = false;
         render::CameraLens lens;
         /// @brief 旧归档缺少单位声明时的显式每米来源单位数；已声明尺度不可被覆盖。
         std::optional<float> source_units_per_meter;
@@ -95,7 +105,9 @@ namespace qcodex::preview {
         /// @brief 本次正常前向 Lit 显示中执行地图原 Veil。
         bool map_veil = true;
         /// @brief FF 普通受光视图按线性场景亮度测光，曝光值用作 EV 补偿。
-        bool auto_exposure = true;
+        /// @brief 独立资产默认固定曝光。地图保留原生曝光，显式配置可覆盖。
+        std::optional<bool> auto_exposure;
+        std::optional<std::string> lighting_preset;
         /// @brief 本次前向原生 Lit 启用来自地图 Vision 的局部曝光。
         bool map_local_exposure = true;
         bool map_atmospheric_fog = true;
@@ -103,6 +115,8 @@ namespace qcodex::preview {
         std::optional<std::uint32_t> map_atmospheric_fog_state;
         bool map_water_coverage = true;
         bool map_water_reflection = true;
+        /// @brief 允许粒子先累加屏幕偏移。关闭时由各批直接取样冻结的场景颜色。
+        bool effect_distortion_vectors = true;
         bool map_water_hg_phase = true;
         bool map_water_waves = true;
         /// @brief 从水块高度图求差建立原基态反射法线。
@@ -137,8 +151,16 @@ namespace qcodex::preview {
         bool map_water_moment_sun_tile_filter = true;
         /// @brief 原矩纹理时域更新次数，0 使用单次稳定求值；原默认质量在 4 帧后收敛。
         std::uint32_t map_water_moment_sun_history_frames = 0;
-        /// @brief FF 固定机位连续采样总帧数。0 保持单帧无抖动，正数取最后一帧。
+        /// @brief BF 或 FF 固定机位连续提交总帧数。0 保持单帧，正数取最后一帧。
         std::uint32_t temporal_frames = 0;
+        /// @brief BF 连续捕获的材质与特效时钟步长（秒）。最后一帧取 effect_time_seconds。
+        double bf_history_step_seconds = 0;
+        /// @brief 显式 BF 时域运动除数，零关闭。正值来自视图参数，不能由帧号推断。
+        float bf_temporal_motion_divisor = 0;
+        /// @brief BF 运动模糊快门倍率，零关闭。
+        float bf_motion_shutter = 0;
+        /// @brief BF 原生空间近景起止、远景起止距离和全分辨率弥散圈尺度（像素）。
+        std::optional<std::array<float, 5>> bf_circular_dof;
         /// @brief 在原水面反射中使用已准备的移动法线，可单独停用以比较。
         bool map_water_moving_normals = true;
         /// @brief 相位按原地图水面时钟的秒坐标计算，缺省 0 可复现。
@@ -157,6 +179,13 @@ namespace qcodex::preview {
         std::optional<pipeline::SkyIrradianceFallbackTransition> map_sky_irradiance_fallback_transition;
         /// @brief 独立选择作者启用的天空间接光局部块。
         bool map_sky_irradiance_blocks = true;
+        /// @brief 独立控制特效放置门槛、组件质量及静帧采样时间。序列沿用自身时钟。
+        std::uint32_t effect_detail = 3, effect_quality = 3;
+        bool map_effects = true;
+        double effect_time_seconds = 0;
+        /// @brief 独立粒子的停止发射秒数与单独显示的根组件序号。
+        std::optional<double> effect_stop_seconds;
+        std::optional<std::uint32_t> effect_component;
         /// @brief 总光照开关打开时独立控制分区烘焙体。
         bool map_baked_volumes = true;
         /// @brief 总光照开关打开时独立控制表面光照图。
@@ -198,6 +227,8 @@ namespace qcodex::preview {
     /// @brief 严格读取已知捕获配置并核验字段/范围；成功才发布设置及完整原始 JSON 文本。
     bool read_capture_settings(
         std::string_view, CaptureSettings &, diagnostics::Failure &, const render::DenoiseOptions &defaults = {});
+    /// @brief 核验 BF 圆形景深近远距离的顺序及弥散圈尺度的半精度范围。
+    bool valid_bf_circular_dof(const std::array<float, 5> &range);
     bool validate_capture_settings(const CaptureSettings &, diagnostics::Failure &);
     /// @brief 返回已验证的原始配置文本；程序构造的设置按实际技术与尺寸直接编码。
     bool capture_settings_json(const CaptureSettings &, std::string &, diagnostics::Failure &);

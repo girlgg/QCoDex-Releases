@@ -1,0 +1,129 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.intact_layered",
+    "version": 1,
+    "name": "BF intact layered surface",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "intact_layered.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rigidLayered",
+    "fragment_entry": "layeredGBuffer",
+    "deforms_vertices": false,
+    "program_variants": [
+      {"key": "rigid_layered_mask", "when_u32": {"layer_program": 4}, "vertex_entry": "rigidLayered"},
+      {"key": "static_layered_mask", "when_u32": {"layer_program": 5}, "vertex_entry": "staticLayered"},
+      {"key": "static_layered", "when_u32": {"layer_program": 1}, "vertex_entry": "staticLayered"}
+    ],
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 72
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "default": 0,
+        "required": true
+      },
+      {"name": "layer_program", "type": "u32", "required": true, "default": 0},
+      {"name": "detail_normal_scale", "type": "f32", "editable": true, "required": true, "default": 0},
+      {"name": "detail_scalar_scale", "type": "f32", "editable": true, "required": true, "default": 0},
+      {"name": "draw_flags", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t38",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "dimension": "d2_array",
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t39",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      }
+    ]
+  }
+}

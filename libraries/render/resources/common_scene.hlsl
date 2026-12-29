@@ -123,6 +123,10 @@ struct VertexInput {
     [[vk::location(16)]] float4 uv_normal1 : TEXCOORD9;
     [[vk::location(17)]] float4 uv_normal2 : TEXCOORD10;
     [[vk::location(18)]] float4 uv_normal3 : TEXCOORD11;
+#ifdef QCODEX_INSTANCE_RESPONSE
+    [[vk::location(27)]] float4 instance_color : TEXCOORD25;
+    [[vk::location(28)]] float4 instance_emission : TEXCOORD26;
+#endif
     [[vk::location(31)]] uint baked_sample : TEXCOORD16;
 };
 struct VertexOutput {
@@ -145,7 +149,12 @@ struct VertexOutput {
     [[vk::location(15)]] float4 uv_normal3 : TEXCOORD14;
     [[vk::location(17)]] nointerpolation uint baked_sample : TEXCOORD16;
     // location19–23 保留给光学程序及地图光照的插值量。
-    [[vk::location(24)]] nointerpolation float source_instance_y : TEXCOORD23;
+    [[vk::location(25)]] nointerpolation float blocks_marks : TEXCOORD24;
+#ifdef QCODEX_INSTANCE_RESPONSE
+    [[vk::location(26)]] nointerpolation float4 instance_color : TEXCOORD25;
+    [[vk::location(27)]] nointerpolation float4 instance_emission : TEXCOORD26;
+#endif
+    [[vk::location(24)]] nointerpolation float2 source_instance_xy : TEXCOORD23;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     [[vk::location(19)]] float2 lightmap_uv : TEXCOORD18;
 #endif
@@ -262,7 +271,12 @@ VertexOutput engine_vertex_values(VertexInput input) {
         output.baked_sample = scene_dynamic_sample(draw.state.w, world.xyz);
     }
 #endif
-    output.source_instance_y = input.instance3.y;
+    output.blocks_marks = input.normal1.w;
+    output.source_instance_xy = input.instance3.xy;
+#ifdef QCODEX_INSTANCE_RESPONSE
+    output.instance_color = input.instance_color;
+    output.instance_emission = input.instance_emission;
+#endif
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     output.lightmap_uv = 0.0;
     if (input.baked_sample == 0x80000000u) {
@@ -345,9 +359,15 @@ BackgroundOutput vs_sky_atlas(uint index : SV_VertexID, uint atlas : SV_Instance
     }
     return output;
 }
+float3 preview_backdrop(float y) {
+    float3 top = float3(frame.diffuse_sh[3].w,frame.diffuse_sh[4].w,frame.diffuse_sh[5].w);
+    float3 bottom = float3(frame.diffuse_sh[6].w,frame.diffuse_sh[7].w,frame.diffuse_sh[8].w);
+    return lerp(top,bottom,frame.environment.z == 2.0 ? 0.0 : smoothstep(0.0,1.0,y)) * frame.diffuse_sh[2].w;
+}
 float4 fs_background(BackgroundOutput input) : SV_Target0 {
+    if (frame.environment.z >= 2.0) return float4(preview_backdrop(input.position.y / frame.viewport.y),1.0);
     if (frame.environment.z == 0.0) return float4(0.0, 0.0, 0.0, 0.0);
-    return float4(environment_background.Sample(environment_sampler, latlong(normalize(input.direction))).rgb * frame.environment.y, 1.0);
+    return float4(environment_background.Sample(environment_sampler, latlong(normalize(input.direction))).rgb * frame.diffuse_sh[2].w, 1.0);
 }
 
 // The native sky reference atlas packs the upper hemisphere in rotated L1 coordinates.
@@ -379,33 +399,6 @@ float4 fs_sky_atlas(BackgroundOutput input) : SV_Target0 {
     const float2 uv = sky_atlas_uv(normalize(input.direction));
     const float3 color = environment_background.SampleLevel(environment_sampler, uv, 0.0).rgb;
     return float4(color * sky_sampling.values.z, 1.0);
-}
-
-[[vk::binding(30, 0)]] Texture2D<float4> sky_gradient;
-[[vk::binding(31, 0)]] Texture2D<float4> sky_panorama_mask;
-[[vk::binding(32, 0)]] Texture2D<float> sky_angle_lookup;
-struct SkyPanoramaMapping {
-    float4 uv;
-    float4 rotation_blend;
-};
-[[vk::binding(33, 0)]] ConstantBuffer<SkyPanoramaMapping> sky_panorama_mapping;
-[[vk::binding(34, 0)]] SamplerState sky_angle_sampler;
-
-float4 fs_sky_panorama(BackgroundOutput input) : SV_Target0 {
-    const float3 direction = -normalize(input.direction);
-    const float u = direction.z == 0.0 ? (direction.x < 0.0 ? 0.75 : 0.25) :
-        1.0 - (atan2(direction.x, direction.z) + PI) / (2.0 * PI);
-    const float angle_u = frac(direction.y * 0.4990234375 + 0.5009765625);
-    const float v = 1.0 - sky_angle_lookup.SampleLevel(sky_angle_sampler, float2(angle_u, 0.5), 0.0);
-    float2 gradient_uv = saturate(float2(u, v));
-    float2 panorama_uv = saturate(float2(u, v) * sky_panorama_mapping.uv.xy + sky_panorama_mapping.uv.zw);
-    gradient_uv.x = (gradient_uv.x + sky_panorama_mapping.rotation_blend.x) * sky_panorama_mapping.rotation_blend.y;
-    panorama_uv.x = (panorama_uv.x + sky_panorama_mapping.rotation_blend.x) * sky_panorama_mapping.rotation_blend.y;
-    const float3 gradient = sky_gradient.SampleLevel(environment_sampler, gradient_uv, 0.0).rgb;
-    const float3 panorama = environment_background.SampleLevel(environment_sampler, panorama_uv, 0.0).rgb;
-    const float mask = sky_panorama_mask.SampleLevel(environment_sampler, panorama_uv, 0.0).r;
-    const float weight = mask * sky_panorama_mapping.rotation_blend.z + sky_panorama_mapping.rotation_blend.w;
-    return float4(lerp(gradient, panorama, weight), 1.0);
 }
 
 float2 sky_packed_uv(float3 direction, float2 extent, float2 logical_scale) {

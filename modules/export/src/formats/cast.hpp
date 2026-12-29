@@ -3,8 +3,9 @@
 #include <qcodex/asset/source.hpp>
 namespace qcodex::exporting::detail {
     using CastTexturePaths = std::vector<std::vector<std::optional<std::string>>>;
+    struct ModelExport;
     bool write_cast(const std::filesystem::path &,
-        std::span<const asset::SourceModel>,
+        const ModelExport &,
         std::span<const CastTexturePaths>,
         float,
         diagnostics::Failure &operation_failure,

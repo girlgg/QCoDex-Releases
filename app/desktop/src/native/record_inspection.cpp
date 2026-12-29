@@ -1,3 +1,4 @@
+#include <qcodex/asset/script_graph.hpp>
 #include "record_inspection.hpp"
 #include "widgets.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -595,6 +596,210 @@ namespace qcodex::desktop {
         }
     }
 
+    namespace {
+        void copy_value(const std::string &text, std::string_view language) {
+            if (ImGui::BeginPopupContextItem("##copy")) {
+                if (ImGui::MenuItem(word("ui.DataPreview.copy", language).c_str())) {
+                    ImGui::SetClipboardText(text.c_str());
+                }
+                ImGui::EndPopup();
+            }
+        }
+
+        /// @brief 按当前路径展开引用，同一对象在其他分支仍可访问。分页索引随 ImGui 节点保存。
+        void graph_node(const asset::ScriptGraph &graph,
+            const asset::ScriptValue &value,
+            std::string_view label,
+            std::vector<std::size_t> &path,
+            std::string_view language) {
+            using S = asset::ScriptValue;
+            ImGui::PushID(&value);
+            if (const auto *ref = std::get_if<asset::ScriptReference>(&value.value)) {
+                if (ref->index >= graph.nodes.size() || std::ranges::find(path, ref->index) != path.end()) {
+                    ImGui::TextDisabled("%.*s -> n%zu (cycle)", int(label.size()), label.data(), ref->index);
+                } else {
+                    path.push_back(ref->index);
+                    graph_node(
+                        graph, graph.nodes[ref->index], std::format("{} -> n{}", label, ref->index), path, language);
+                    path.pop_back();
+                }
+            } else if (const auto *array = std::get_if<S::Array>(&value.value)) {
+                if (ImGui::TreeNodeEx("##array",
+                        ImGuiTreeNodeFlags_SpanAvailWidth,
+                        "%.*s  [%zu]",
+                        int(label.size()),
+                        label.data(),
+                        array->size())) {
+                    constexpr int page_size = 128;
+                    const auto pages = std::max(1, int((array->size() + page_size - 1) / page_size));
+                    const auto id = ImGui::GetID("page");
+                    auto *storage = ImGui::GetStateStorage();
+                    int page = std::clamp(storage->GetInt(id, 1), 1, pages);
+                    if (pages > 1 && ImGui::SliderInt("##page", &page, 1, pages)) {
+                        storage->SetInt(id, page);
+                    }
+                    const auto begin = std::size_t(page - 1) * page_size;
+                    for (auto i = begin; i < std::min(array->size(), begin + page_size); ++i) {
+                        graph_node(graph, (*array)[i], std::format("[{}]", i), path, language);
+                    }
+                    ImGui::TreePop();
+                }
+            } else if (const auto *fields = std::get_if<S::Object>(&value.value)) {
+                const auto *key = fields->empty() || fields->front().name != "key"
+                    ? nullptr
+                    : std::get_if<asset::DataSymbol>(&fields->front().data.value);
+                const auto title = key ? std::format("{}  0x{:016x}", label, key->number) : std::string(label);
+                if (ImGui::TreeNodeEx("##object", ImGuiTreeNodeFlags_SpanAvailWidth, "%s", title.c_str())) {
+                    for (const auto &field : *fields) {
+                        graph_node(graph, field.data, field.name, path, language);
+                    }
+                    ImGui::TreePop();
+                }
+            } else {
+                asset::DataValue scalar;
+                std::visit([&](const auto &item) {
+                    if constexpr (requires { scalar.value = item; }) {
+                        scalar.value = item;
+                    }
+                }, value.value);
+                const auto text = display_value(scalar, language);
+                ImGui::TextDisabled("%.*s", int(label.size()), label.data());
+                ImGui::SameLine();
+                ImGui::TextUnformatted(text.c_str());
+                copy_value(text, language);
+            }
+            ImGui::PopID();
+        }
+
+        /// @brief 仅展开当前可见的对象；重复键通过条目序号区分。
+        void script_node(std::string_view label, const asset::DataValue &value, std::string_view language) {
+            using V = asset::DataValue;
+            const auto *array = std::get_if<V::Array>(&value.value);
+            const auto *object = std::get_if<V::Object>(&value.value);
+            ImGui::PushID(&value);
+            if (!array && !object) {
+                const auto text = display_value(value, language);
+                ImGui::TextDisabled("%.*s", int(label.size()), label.data());
+                ImGui::SameLine();
+                ImGui::TextUnformatted(text.c_str());
+                copy_value(text, language);
+            } else {
+                std::string summary = display_value(value, language);
+                if (object && !object->empty() && object->front().name == "key") {
+                    const auto name = std::ranges::find(*object, "name", &asset::DataField::name);
+                    summary = (name == object->end() ? std::string{} : display_value(name->data, language) + "  ") +
+                        display_value(object->front().data, language) + "   " +
+                        display_value(object->back().data, language);
+                }
+                if (ImGui::TreeNodeEx("##node",
+                        ImGuiTreeNodeFlags_SpanAvailWidth,
+                        "%.*s    %s",
+                        int(label.size()),
+                        label.data(),
+                        summary.c_str())) {
+                    if (object) {
+                        for (const auto &child : *object) {
+                            script_node(child.name, child.data, language);
+                        }
+                    } else {
+                        for (std::size_t i = 0; i < array->size(); ++i) {
+                            script_node(std::format("[{}]", i), (*array)[i], language);
+                        }
+                    }
+                    ImGui::TreePop();
+                }
+            }
+            ImGui::PopID();
+        }
+    }
+
+    /** @brief 按显示字典索引取值。搜索覆盖所有列，横向分组避免超过 ImGui 列数上限。 */
+    void RecordInspection::draw_table(const asset::DataTable &table, std::string_view language) {
+        constexpr int page_size = 48;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 15);
+        if (ImGui::InputTextWithHint(
+                "##filter", word("ui.DataPreview.find", language).c_str(), filter, sizeof(filter))) {
+            matches.clear();
+            if (filter[0]) {
+                std::vector<bool> found(table.rows);
+                for (const auto &column : table.columns) {
+                    std::vector<bool> hit;
+                    for (const auto &item : column.values) {
+                        hit.push_back(display_value(item, language).find(filter) != std::string::npos);
+                    }
+                    for (std::size_t row = 0; row < table.rows; ++row) {
+                        if (row < column.indices.size() && column.indices[row] < hit.size() &&
+                            hit[column.indices[row]]) {
+                            found[row] = true;
+                        }
+                    }
+                }
+                for (std::size_t row = 0; row < found.size(); ++row) {
+                    if (found[row]) {
+                        matches.push_back(row);
+                    }
+                }
+            }
+        }
+        const auto count = filter[0] ? matches.size() : table.rows;
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu / %zu  ×  %zu", count, table.rows, table.columns.size());
+        if (table.columns.size() > page_size) {
+            const int pages = static_cast<int>((table.columns.size() + page_size - 1) / page_size);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
+            ImGui::SliderInt("##column-page", &column_page, 1, pages, "%d", ImGuiSliderFlags_AlwaysClamp);
+        }
+        const auto begin = std::size_t(column_page - 1) * page_size;
+        const auto end = std::min(begin + page_size, table.columns.size());
+        if (!count || begin >= end) {
+            ui::detail(word("ui.DataPreview.empty_rows", language).c_str());
+            return;
+        }
+        const auto flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
+            ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg;
+        if (!ImGui::BeginTable("##string-table", int(end - begin) + 1, flags)) {
+            return;
+        }
+        ImGui::TableSetupScrollFreeze(1, 1);
+        ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4);
+        for (auto i = begin; i < end; ++i) {
+            const auto &column = table.storage->columns[i];
+            const auto title = std::format("{} {} ({})", table.columns[i].name, column.encoding, column.tag);
+            ImGui::TableSetupColumn(title.c_str(), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 13);
+        }
+        ImGui::TableHeadersRow();
+        ImGuiListClipper clip;
+        clip.Begin(int(count));
+        while (clip.Step()) {
+            for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+                const auto row = filter[0] ? matches[i] : std::size_t(i);
+                ImGui::PushID(i);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextDisabled("%zu", row);
+                for (auto c = begin; c < end; ++c) {
+                    if (!ImGui::TableSetColumnIndex(int(c - begin) + 1)) {
+                        continue;
+                    }
+                    const auto *cell = table.cell(row, c);
+                    const auto text = cell ? display_value(*cell, language) : "—";
+                    auto line = text;
+                    std::ranges::replace(line, '\n', ' ');
+                    std::ranges::replace(line, '\r', ' ');
+                    ImGui::PushID(int(c));
+                    ImGui::TextUnformatted(line.empty() ? "\"\"" : line.c_str());
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("%s", text.c_str());
+                    }
+                    copy_value(text, language);
+                    ImGui::PopID();
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndTable();
+    }
+
     void RecordInspection::draw(
         std::shared_ptr<const asset::SourceRecord> source, std::string_view language, const OpenAsset &open_asset) {
         if (record != source) {
@@ -602,9 +807,58 @@ namespace qcodex::desktop {
             arrays.clear();
             array_failures.clear();
             record = std::move(source);
-            project_record();
+            filter[0] = 0;
+            column_page = 1;
+            structure = false;
+            matches.clear();
+            if (!record->configuration_field && !record->script_graph) {
+                project_record();
+            } else {
+                fields.clear();
+                regions.clear();
+                ranges.clear();
+                record_descriptions.value = std::monostate{};
+            }
         }
         poll();
+        if ((record->configuration_field || record->script_graph) && record->data) {
+            if (ImGui::Checkbox(word("ui.DataPreview.structure_view", language).c_str(), &structure) && structure) {
+                project_record();
+            }
+            if (!structure) {
+                if (record->data_partial) {
+                    ImGui::SameLine();
+                    ui::detail(word("ui.DataPreview.partial", language).c_str());
+                }
+                if (const auto &graph = record->script_graph) {
+                    if (ImGui::BeginChild("##bundle", {}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+                        std::vector<std::size_t> path{0};
+                        graph_node(*graph,
+                            graph->nodes.front(),
+                            std::format("ScriptBundle  n0  ({} nodes)", graph->nodes.size()),
+                            path,
+                            language);
+                    }
+                    ImGui::EndChild();
+                    return;
+                }
+                const auto &root = std::get<asset::DataValue::Object>(record->data->value);
+                const auto &body = root.at(*record->configuration_field).data;
+                if (const auto *table = std::get_if<std::shared_ptr<const asset::DataTable>>(&body.value)) {
+                    draw_table(**table, language);
+                } else {
+                    if (ImGui::BeginChild("##bundle", {}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+                        const auto &entries = std::get<asset::DataValue::Array>(body.value);
+                        ui::heading(std::format("ScriptBundle  ({})", entries.size()).c_str());
+                        for (std::size_t i = 0; i < entries.size(); ++i) {
+                            script_node(std::format("[{}]", i), entries[i], language);
+                        }
+                    }
+                    ImGui::EndChild();
+                }
+                return;
+            }
+        }
         if (record->data_failure) {
             ImGui::TextWrapped("%s", localization::render(record->data_failure->message, language).c_str());
         } else if (record->data_partial || !record->data) {

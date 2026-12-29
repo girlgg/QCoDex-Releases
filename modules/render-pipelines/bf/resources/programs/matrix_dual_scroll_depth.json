@@ -1,0 +1,71 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.matrix_dual_scroll_depth",
+    "version": 1,
+    "name": "BF matrix part dual scroll depth",
+    "description": "Frostbite independent coverage stream and texture",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "mask.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "matrixScrollDepth",
+    "fragment_entry": "dualScrollCoverage",
+    "param": [
+      {
+        "name": "coverage_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

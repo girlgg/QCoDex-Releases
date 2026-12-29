@@ -96,6 +96,134 @@ namespace qcodex::database {
             return true;
         }
     } // namespace storage
+    bool ReferenceRepository::assembly_page(const DefinitionInputs &inputs,
+        std::span<AssemblyPageRow> rows,
+        diagnostics::Failure &failure,
+        std::stop_token stop) const {
+        storage::Lease lease;
+        storage::Transaction read;
+        storage::Query query;
+        if (!lease.acquire(state, failure, stop) || !read.begin(*lease.db, false, failure) ||
+            !query.prepare(*lease.db,
+                "SELECT b.status,b.payload FROM assets a JOIN assembly_browser b ON b.root_asset_id=a.id "
+                "JOIN index_units u ON u.id=a.unit_id JOIN version_files f ON f.id=u.file_id "
+                "JOIN versions v ON v.id=f.version_id "
+                "WHERE substr(a.locator,1,32)=? AND f.version_id=? AND v.catalog_revision=? AND b.revision=2",
+                failure)) {
+            return false;
+        }
+        for (auto &row : rows) {
+            if (!query.blob(1, row.identity, failure) || !query.bind(2, inputs.version, failure) ||
+                !query.bind(3, inputs.catalog_revision, failure)) {
+                return false;
+            }
+            const auto step = query.step(failure);
+            if (step == sqlite::Step::failed) {
+                return false;
+            }
+            if (step == sqlite::Step::row) {
+                row.status = query.text(0);
+                row.payload = query.text(1);
+            }
+            if (!query.reset(failure)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    bool ReferenceRepository::publish_assembly(const DefinitionInputs &inputs,
+        std::span<const AssemblyPageRow> rows,
+        diagnostics::Failure &failure,
+        std::stop_token stop) const {
+        storage::Write write;
+        storage::Query locate, insert, link, watch;
+        if (!write.begin(state, failure, stop) ||
+            !locate.prepare(write.db(),
+                "SELECT a.id FROM assets a JOIN index_units u ON u.id=a.unit_id JOIN version_files f ON f.id=u.file_id "
+                "JOIN versions v ON v.id=f.version_id WHERE substr(a.locator,1,32)=? AND v.id=? AND v.catalog_revision=?",
+                failure) ||
+            !insert.prepare(write.db(),
+                "INSERT OR REPLACE INTO assembly_browser(root_asset_id,status,payload,revision) VALUES(?,?,?,2)",
+                failure) ||
+            !link.prepare(write.db(), "INSERT OR IGNORE INTO assembly_dependencies VALUES(?,?)", failure) ||
+            !watch.prepare(write.db(), "INSERT OR IGNORE INTO assembly_candidates VALUES(?,?,?)", failure)) {
+            return false;
+        }
+        const auto find = [&](const auto &key, Id &id) {
+            if (!locate.blob(1, key, failure) || !locate.bind(2, inputs.version, failure) ||
+                !locate.bind(3, inputs.catalog_revision, failure)) {
+                return false;
+            }
+            const auto step = locate.step(failure);
+            if (step == sqlite::Step::failed) {
+                return false;
+            }
+            if (step != sqlite::Step::row) {
+                failure = {"source_changed", "Assembly input changed before publication"};
+                return false;
+            }
+            id = locate.number(0);
+            return locate.reset(failure);
+        };
+        for (const auto &row : rows) {
+            Id root;
+            if (!find(row.identity, root) || !insert.bind(1, root, failure) || !insert.bind(2, row.status, failure) ||
+                !insert.bind(3, row.payload, failure) || insert.step(failure) != sqlite::Step::done ||
+                !insert.reset(failure)) {
+                return false;
+            }
+            for (const auto &key : row.dependencies) {
+                Id dependency;
+                if (!find(key, dependency) || !link.bind(1, root, failure) || !link.bind(2, dependency, failure) ||
+                    link.step(failure) != sqlite::Step::done || !link.reset(failure)) {
+                    return false;
+                }
+            }
+            for (const auto &key : row.keys) {
+                if (!watch.bind(1, root, failure) || !watch.bind(2, inputs.version, failure) ||
+                    !watch.bind(3, key, failure) || watch.step(failure) != sqlite::Step::done ||
+                    !watch.reset(failure)) {
+                    return false;
+                }
+            }
+        }
+        return write.commit(failure);
+    }
+    bool ReferenceRepository::read_roster(Id version, std::span<const std::uint8_t> root, std::string &payload,
+        diagnostics::Failure &failure, std::stop_token stop) const {
+        storage::Lease lease;
+        storage::Query query;
+        if (!lease.acquire(state, failure, stop) || !query.prepare(*lease.db,
+            "SELECT r.payload FROM assets a JOIN assembly_rosters r ON r.root_asset_id=a.id "
+            "JOIN index_units u ON u.id=a.unit_id JOIN version_files f ON f.id=u.file_id "
+            "WHERE substr(a.locator,1,32)=? AND f.version_id=? AND length(r.payload)<=16777216", failure) ||
+            !query.blob(1,root,failure) || !query.bind(2,version,failure)) {
+            return false;
+        }
+        const auto step=query.step(failure);
+        if (step==sqlite::Step::failed) {
+            return false;
+        }
+        payload=step==sqlite::Step::row?query.text(0):std::string{};
+        return true;
+    }
+
+    bool ReferenceRepository::save_roster(const DefinitionInputs &inputs, std::span<const std::uint8_t> root,
+        std::string_view payload, diagnostics::Failure &failure, std::stop_token stop) const {
+        storage::Write write;
+        storage::Query query;
+        if (!write.begin(state,failure,stop) || !query.prepare(write.db(),
+            "INSERT INTO assembly_rosters(root_asset_id,payload) SELECT a.id,? FROM assets a "
+            "JOIN index_units u ON u.id=a.unit_id JOIN version_files f ON f.id=u.file_id JOIN versions v ON v.id=f.version_id "
+            "WHERE substr(a.locator,1,32)=? AND v.id=? AND v.catalog_revision=? "
+            "ON CONFLICT(root_asset_id) DO UPDATE SET payload=excluded.payload WHERE payload<>excluded.payload",failure) ||
+            !query.bind(1,payload,failure) || !query.blob(2,root,failure) || !query.bind(3,inputs.version,failure) ||
+            !query.bind(4,inputs.catalog_revision,failure) || query.step(failure)!=sqlite::Step::done) {
+            return false;
+        }
+        return write.commit(failure);
+    }
+
     bool ReferenceRepository::readiness(Id root,
         std::string_view part,
         std::string_view revision,

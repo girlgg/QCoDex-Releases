@@ -913,7 +913,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                             return false;
                         }
                         if (!(key & rule.skip_mask) && !body.data.name_pool.contains(key & token_mask)) {
-                            body.edit(body.data.name_pool, key & token_mask) = target;
+                            body.register_name(key & token_mask, target);
                         }
                         return true;
                     }, failure)) {

@@ -1,0 +1,256 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.terrain_extended_holes",
+    "version": 1,
+    "name": "BF terrain extended surface with holes",
+    "description": "VisualTerrain extended page G-buffer with primary height",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "source": "terrain_extended.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "terrainSurface",
+    "param": [
+      {
+        "name": "page_grid",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "surface_coefficient",
+        "type": "f32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "mask_xz",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "height_transform",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "height_range",
+        "type": "f32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "emission_motion",
+        "type": "vec4f",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "emission_palette_v",
+        "type": "f32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "emission_intensity",
+        "type": "f32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "pooled_occlusion",
+        "type": "f32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false,
+    "fragment_entry": "terrainGBuffer",
+    "texture": [
+      {
+        "name": "atlas_color",
+        "dimension": "d2_array",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "atlas_surface",
+        "dimension": "d2_array",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "atlas_color",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "atlas_normal_xz",
+        "dimension": "d2_array",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "atlas_color",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "coverage",
+        "dimension": "d2_array",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "atlas_color",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "ground_indirection",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "atlas_color",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "terrain_height",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "atlas_color",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "emission_volume",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "dimension": "d3"
+      },
+      {
+        "name": "emission_palette",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "hole_mask",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "atlas_color",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

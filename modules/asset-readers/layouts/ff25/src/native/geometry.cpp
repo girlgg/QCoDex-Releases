@@ -399,6 +399,39 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         }
         return true;
     }
+    double SurfaceBounds::tolerance(std::size_t axis) const {
+        return 1e-3 * max_extent + 4 * (2 * max_extent / 2097151.0) +
+            8 * double(std::numeric_limits<float>::epsilon()) * (std::abs(center[axis]) + extent[axis]);
+    }
+
+    bool surface_bounds(
+        ByteSpan h, const RecordLayout &layout, SurfaceBounds &output, diagnostics::Failure &operation_failure) {
+        SurfaceBounds candidate;
+        auto &[center, extent, max_extent] = candidate;
+        constexpr std::string_view centers[] = {"bounds_center_x", "bounds_center_y", "bounds_center_z"};
+        constexpr std::string_view half_sizes[] = {"bounds_half_size_x", "bounds_half_size_y", "bounds_half_size_z"};
+        for (std::size_t a = 0; a < 3; ++a) {
+            float read_7;
+            if (!f32(h, layout.at(centers[a]), read_7, operation_failure)) {
+                return false;
+            }
+            center[a] = read_7;
+            float read_8;
+            if (!f32(h, layout.at(half_sizes[a]), read_8, operation_failure)) {
+                return false;
+            }
+            extent[a] = read_8;
+            if (!std::isfinite(center[a]) || !std::isfinite(extent[a]) || extent[a] < 0) {
+                operation_failure = diagnostics::Failure{
+                    "invalid_content", qcodex::localization::message("message.geometry.surface_bounds_are_invalid")};
+                return false;
+            }
+            max_extent = (std::max)(max_extent, extent[a]);
+        }
+        output = candidate;
+        return true;
+    }
+
     bool decode_surface(ByteSpan h,
         const RecordLayout &layout,
         const MeshletEvidenceLayout &meshlet,
@@ -469,30 +502,14 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             return false;
         }
         const bool foliage = read_6 == 0x43;
-        std::array<double, 3> center, extent, minimum, maximum;
-        double max_extent = 0;
-        constexpr std::string_view centers[] = {"bounds_center_x", "bounds_center_y", "bounds_center_z"};
-        constexpr std::string_view half_sizes[] = {"bounds_half_size_x", "bounds_half_size_y", "bounds_half_size_z"};
-        for (std::size_t a = 0; a < 3; ++a) {
-            float read_7;
-            if (!f32(h, layout.at(centers[a]), read_7, operation_failure)) {
-                return false;
-            }
-            center[a] = read_7;
-            float read_8;
-            if (!f32(h, layout.at(half_sizes[a]), read_8, operation_failure)) {
-                return false;
-            }
-            extent[a] = read_8;
-            if (!std::isfinite(center[a]) || !std::isfinite(extent[a]) || extent[a] < 0) {
-                operation_failure = diagnostics::Failure{
-                    "invalid_content", qcodex::localization::message("message.geometry.surface_bounds_are_invalid")};
-                return false;
-            }
-            max_extent = (std::max)(max_extent, extent[a]);
-            minimum[a] = INFINITY;
-            maximum[a] = -INFINITY;
+        SurfaceBounds bounds;
+        if (!surface_bounds(h, layout, bounds, operation_failure)) {
+            return false;
         }
+        const auto &[center, extent, max_extent] = bounds;
+        std::array<double, 3> minimum, maximum;
+        minimum.fill(INFINITY);
+        maximum.fill(-INFINITY);
         float read_9;
         if (!f32(h, layout.at("position_scale"), read_9, operation_failure)) {
             return false;
@@ -510,7 +527,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         mesh.positions.reserve(vertices);
         mesh.normals.emplace().reserve(vertices);
         mesh.tangents.emplace().reserve(vertices);
-        mesh.uvs.emplace().reserve(vertices);
+        mesh.uv_layers.emplace_back().reserve(vertices);
         {
             QCODEX_MEASURE_SCOPE(Model::VertexDecode);
             for (std::size_t n = 0; n < vertices; ++n) {
@@ -541,7 +558,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 if (!u16(buffer, offsets[1] + n * 4 + 2, read_11, operation_failure)) {
                     return false;
                 }
-                mesh.uvs->push_back({half(read_10), half(read_11)});
+                mesh.uv_layers.front().push_back({half(read_10), half(read_11)});
                 std::uint32_t read_12;
                 if (!u32(buffer, offsets[2] + n * 4, read_12, operation_failure)) {
                     return false;
@@ -552,8 +569,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             }
         }
         for (std::size_t a = 0; a < 3; ++a) {
-            const auto tolerance = 1e-3 * max_extent + 4 * (2 * max_extent / 2097151.0) +
-                8 * double(std::numeric_limits<float>::epsilon()) * (std::abs(center[a]) + std::abs(extent[a]));
+            const auto tolerance = bounds.tolerance(a);
             if (foliage
                     ? (minimum[a] < center[a] - extent[a] - tolerance || maximum[a] > center[a] + extent[a] + tolerance)
                     : (std::abs(minimum[a] - (center[a] - extent[a])) > tolerance ||

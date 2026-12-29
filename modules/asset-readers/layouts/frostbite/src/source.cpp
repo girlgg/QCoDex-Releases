@@ -5,7 +5,6 @@
 #include <qcodex/io/error.hpp>
 #include <qcodex/sources/resource_service.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
-#include <qcodex/localization/message.hpp>
 #include <algorithm>
 #include <array>
 
@@ -163,6 +162,7 @@ namespace qcodex::asset_readers::frostbite {
                         "d8f5b676ba99d1e84819bef2845be659",
                         {},
                         "Reflection volume data"},
+                    {clip_type, "39ee4f1b4ab5b3bb73417843ed8f943f", "ClipControllerAsset", "ClipControllerAsset"},
                     {newwave_type, "b2c465f6", "NewWave", "NewWave"},
                     {depot_type, "73312045", "ShaderBlockDepot", "ShaderBlockDepot"},
                     {std::string(skeleton_asset_type),
@@ -173,10 +173,19 @@ namespace qcodex::asset_readers::frostbite {
                         "ce02ce54721d0cac107ee516dbe1e749",
                         "Model bundle",
                         "Model bundle"},
+                    {scatter_asset_type, "c18f173020880a200a07cc8a45202aa2", {}, "Mesh scattering database asset"},
                     {std::string(aftermath_asset_type),
                         "aab603d946eb0a72a3b2ff73c3367b46",
                         "AftermathAsset",
                         "AftermathAsset"},
+                    {std::string(enlighten_shader_asset_type),
+                        "4351ffa3c9ee080f65d544ff3d9124f2",
+                        {},
+                        "Enlighten shader data"},
+                    {enlighten_shader_database_type,
+                        "b15ad3fd",
+                        "EnlightenShaderDatabase",
+                        "Enlighten shader database"},
                     {std::string(enlighten_asset_type),
                         "9e36ed46b4cded79b73ec0be2e1808ea",
                         "EnlightenDataAsset",
@@ -233,9 +242,9 @@ namespace qcodex::asset_readers::frostbite {
                         {},
                         "Vehicle model slot"},
                     {object_variation_type, "235f2a9c2c2819d359772c072bc47082", {}, "ObjectVariation"},
-                    {mesh_variation_database_type,
-                        "2efc3d4a4a26ebf0dc11859c3bc1f373", {}, "MeshVariationDatabase"},
+                    {mesh_variation_database_type, "2efc3d4a4a26ebf0dc11859c3bc1f373", {}, "MeshVariationDatabase"},
                     {world_type, "f41c06cbfa33d81c914158775a0185ef", "LevelData", "LevelData"},
+                    {object_blueprint_type, "105645bf1fdd27373f1752f05b965a84", {}, "Object group blueprint"},
                     {prefab_type, "134919fc829d1166507c3345a01b1a05", "ObjectBlueprint", "ObjectBlueprint"},
                     {layer_type, "ad30f93dd314013eddab1a00db057512", "LayerAsset", "LayerAsset"},
                     {level_layer_type, "a10ebe0fa1e907ab9b8084e6e894a792", {}, "Level layer"},
@@ -251,12 +260,14 @@ namespace qcodex::asset_readers::frostbite {
             std::vector<DomainDeclaration> domains() const override {
                 return {{"model", model_types(), {DomainClass::wired}, "qcodex.preview.input.model"},
                     {"image", image_types(), {DomainClass::wired}, "qcodex.preview.input.image"},
+                    {"animation", {clip_type}, {DomainClass::wired}, "qcodex.preview.input.animation"},
                     {"audio", {newwave_type}, {DomainClass::wired}, "qcodex.preview.input.audio"},
                     {"skeleton", {std::string(skeleton_asset_type)}, {DomainClass::wired}, "qcodex.preview.input.data"},
                     {"model_bundle",
                         {std::string(model_bundle_type)},
                         {DomainClass::wired},
                         "qcodex.preview.input.data"},
+                    {"mesh_scattering", {scatter_asset_type}, {DomainClass::wired}, "qcodex.preview.input.data"},
                     {"aftermath",
                         {std::string(aftermath_asset_type)},
                         {DomainClass::wired},
@@ -264,6 +275,8 @@ namespace qcodex::asset_readers::frostbite {
                     {"enlighten",
                         {std::string(enlighten_asset_type),
                             enlighten_database_type,
+                            std::string(enlighten_shader_asset_type),
+                            enlighten_shader_database_type,
                             std::string(render_exported_settings_type)},
                         {DomainClass::wired},
                         "qcodex.preview.input.data"},
@@ -272,7 +285,12 @@ namespace qcodex::asset_readers::frostbite {
                         {DomainClass::wired},
                         "qcodex.preview.input.data"},
                     {"map",
-                        {world_type, prefab_type, layer_type, level_layer_type, terrain_data_type},
+                        {world_type,
+                            prefab_type,
+                            object_blueprint_type,
+                            layer_type,
+                            level_layer_type,
+                            terrain_data_type},
                         {DomainClass::wired},
                         "qcodex.preview.input.scene"},
                     {"character",
@@ -404,7 +422,7 @@ namespace qcodex::asset_readers::frostbite {
             // Content capabilities are deliberately reported independently of the complete native directory.
             bool native_asset(const source::SourceContext &,
                 const AssetRef &,
-                SourceNative &operation_output,
+                SourceNative &,
                 diagnostics::Failure &operation_failure,
                 std::stop_token,
                 const catalog::IReferences *) const override {
@@ -424,7 +442,7 @@ namespace qcodex::asset_readers::frostbite {
             }
             bool file_names(const source::SourceContext &,
                 const FileNameTarget &,
-                SourceNames &operation_output,
+                SourceNames &,
                 diagnostics::Failure &operation_failure,
                 std::stop_token) const override {
                 return unsupported(operation_failure);
@@ -436,13 +454,15 @@ namespace qcodex::asset_readers::frostbite {
                 return model_type(ref.type_id) || image_type(ref.type_id) || audio_available(ref) ||
                     scene_available(ref) || ref.type_id == depot_type || ref.type_id == skeleton_asset_type ||
                     ref.type_id == model_bundle_type || ref.type_id == aftermath_asset_type ||
-                    ref.type_id == enlighten_asset_type || ref.type_id == enlighten_database_type ||
-                    ref.type_id == reflection_volume_data_asset_type || ref.type_id == render_exported_settings_type ||
-                    ref.type_id == shader_parameter_collection_type || ref.type_id == vehicle_model_slot_type ||
-                    ref.type_id == vehicle_model_definition_type || ref.type_id == vehicle_physics_asset_type ||
-                    ref.type_id == vehicle_presentation_proxy_type || ref.type_id == presentation_expression_type ||
-                    ref.type_id == expression_program_type || ref.type_id == vehicle_motion_machine_type ||
-                    ref.type_id == vehicle_motion_controller_type || ref.type_id == simulation_expression_type;
+                    ref.type_id == scatter_asset_type || ref.type_id == enlighten_shader_asset_type ||
+                    ref.type_id == enlighten_shader_database_type || ref.type_id == enlighten_asset_type ||
+                    ref.type_id == enlighten_database_type || ref.type_id == reflection_volume_data_asset_type ||
+                    ref.type_id == render_exported_settings_type || ref.type_id == shader_parameter_collection_type ||
+                    ref.type_id == vehicle_model_slot_type || ref.type_id == vehicle_model_definition_type ||
+                    ref.type_id == vehicle_physics_asset_type || ref.type_id == vehicle_presentation_proxy_type ||
+                    ref.type_id == presentation_expression_type || ref.type_id == expression_program_type ||
+                    ref.type_id == vehicle_motion_machine_type || ref.type_id == vehicle_motion_controller_type ||
+                    ref.type_id == simulation_expression_type;
             }
             bool record(const source::SourceContext &context,
                 const AssetRef &ref,
@@ -460,7 +480,7 @@ namespace qcodex::asset_readers::frostbite {
             }
             bool text(const source::SourceContext &,
                 const AssetRef &,
-                SourceText &operation_output,
+                SourceText &,
                 diagnostics::Failure &operation_failure,
                 std::stop_token) const override {
                 return unsupported(operation_failure);
@@ -497,17 +517,21 @@ namespace qcodex::asset_readers::frostbite {
                 ContentRead read(context, references, stop);
                 return read_model(read, ref, options, operation_output, operation_failure);
             }
-            bool animation_available(const AssetRef &) const override {
-                return false;
+            bool animation_available(const AssetRef &ref) const override {
+                return ref.type_id == clip_type;
             }
-            bool animation(const source::SourceContext &,
-                const AssetRef &,
+            bool animation(const source::SourceContext &context,
+                const AssetRef &ref,
                 const AnimationReadOptions &,
                 SourceAnimation &operation_output,
                 diagnostics::Failure &operation_failure,
-                std::stop_token,
-                const catalog::IReferences *) const override {
-                return unsupported(operation_failure);
+                std::stop_token stop,
+                const catalog::IReferences *references) const override {
+                if (!animation_available(ref)) {
+                    return unsupported(operation_failure);
+                }
+                ContentRead read(context, references, stop);
+                return read_animation(read, ref, operation_output, operation_failure);
             }
             bool skeleton(const source::SourceContext &context,
                 const AssetRef &ref,
@@ -538,7 +562,8 @@ namespace qcodex::asset_readers::frostbite {
                 return read_audio(read, ref, options, output, failure);
             }
             bool scene_available(const AssetRef &ref) const override {
-                return ref.type_id == world_type || ref.type_id == prefab_type || ref.type_id == layer_type ||
+                return ref.type_id == world_type || ref.type_id == prefab_type ||
+                    ref.type_id == object_blueprint_type || ref.type_id == layer_type ||
                     ref.type_id == level_layer_type || ref.type_id == terrain_data_type ||
                     ref.type_id == character_asset_type || ref.type_id == equipment_asset_type ||
                     ref.type_id == vehicle_blueprint_type;
@@ -616,7 +641,7 @@ namespace qcodex::asset_readers::frostbite {
                 std::uint32_t index,
                 const material::InstanceDesc &requested,
                 MaterialPreviewPurpose purpose,
-                std::span<const MeshData>,
+                MeshView,
                 const SceneGeometry *,
                 MaterialPreview &output,
                 diagnostics::Failure &failure,
@@ -625,13 +650,12 @@ namespace qcodex::asset_readers::frostbite {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                if (purpose != MaterialPreviewPurpose::material_instance || index >= appearance.materials.size() ||
-                    !source.lease) {
+                if (index >= appearance.materials.size() || !source.lease) {
                     return unsupported(failure);
                 }
                 const auto &data = appearance.materials[index];
-                if (data.payload.format != "frostbite.compiled-material" || !data.adaptation ||
-                    data.adaptation->selected >= data.adaptation->candidates.size()) {
+                if (data.payload.format != "frostbite.compiled-material" || data.payload.version != 2 ||
+                    !data.adaptation || data.adaptation->selected >= data.adaptation->candidates.size()) {
                     return unsupported(failure);
                 }
                 const auto &selected = data.adaptation->candidates[data.adaptation->selected];
@@ -641,21 +665,38 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 const auto &original = *selected.instance;
                 if (requested.algorithm != original.algorithm || requested.program != original.program ||
-                    requested.textures != original.textures || requested.params != original.params ||
-                    requested.state != original.state || requested.preview_geometry != original.preview_geometry) {
+                    requested.textures != original.textures || requested.state != original.state ||
+                    requested.preview_geometry != original.preview_geometry) {
                     return unsupported(failure);
                 }
                 if (!source.lease->verify(failure)) {
                     return false;
                 }
-                // 徽章由原始软件顶点流的 Color0.B 选择，球体和平面没有该值。
-                if (original.algorithm == character_patch_surface_algorithm) {
-                    failure = {"requires_asset_geometry",
-                        localization::message(
-                            "message.material-primitive.this_material_requires_an_asset_mesh_preview_it_in_a_model_or_map")};
+                MaterialPreview prepared{index, original, {}};
+                if (requested.params != original.params &&
+                    !rebind_surface(data.payload, original, requested, prepared.instance, failure)) {
                     return false;
                 }
-                output = {index, original, {}};
+                if (purpose == MaterialPreviewPurpose::geometry) {
+                    for (const auto &slot : appearance.model_slots) {
+                        if (slot.material != index) {
+                            continue;
+                        }
+                        for (const auto &vertex : slot.vertex_candidates) {
+                            if (vertex.selected && vertex.algorithm == original.algorithm) {
+                                prepared.vertices.push_back(vertex);
+                            }
+                        }
+                    }
+                }
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                if (!source.lease->verify(failure)) {
+                    return false;
+                }
+                output = std::move(prepared);
                 return true;
             }
         };
@@ -686,7 +727,7 @@ namespace qcodex::asset_readers::frostbite {
             {format,
                 "frostbite.preview.scene",
                 "scene",
-                {world_type, prefab_type, layer_type, level_layer_type, terrain_data_type},
+                {world_type, prefab_type, object_blueprint_type, layer_type, level_layer_type, terrain_data_type},
                 {{"qcodex.preview.input.scene", 1}, {"qcodex.preview.input.data", 1}},
                 "builtin.preview.scene",
                 {"builtin.preview.scene", "builtin.preview.data"}},
@@ -744,6 +785,13 @@ namespace qcodex::asset_readers::frostbite {
                 "builtin.preview.data",
                 {"builtin.preview.data"}},
             {format,
+                "frostbite.preview.animation",
+                "animation",
+                {clip_type},
+                {{"qcodex.preview.input.animation", 1}},
+                "builtin.preview.animation",
+                {"builtin.preview.animation"}},
+            {format,
                 "frostbite.preview.skeleton",
                 "skeleton",
                 {std::string(skeleton_asset_type)},
@@ -754,6 +802,13 @@ namespace qcodex::asset_readers::frostbite {
                 "frostbite.preview.model_bundle",
                 "model_bundle",
                 {std::string(model_bundle_type)},
+                {{"qcodex.preview.input.data", 1}},
+                "builtin.preview.data",
+                {"builtin.preview.data"}},
+            {format,
+                "frostbite.preview.mesh_scattering",
+                "mesh_scattering",
+                {scatter_asset_type},
                 {{"qcodex.preview.input.data", 1}},
                 "builtin.preview.data",
                 {"builtin.preview.data"}},
@@ -769,6 +824,8 @@ namespace qcodex::asset_readers::frostbite {
                 "enlighten",
                 {std::string(enlighten_asset_type),
                     enlighten_database_type,
+                    std::string(enlighten_shader_asset_type),
+                    enlighten_shader_database_type,
                     std::string(render_exported_settings_type)},
                 {{"qcodex.preview.input.data", 1}},
                 "builtin.preview.data",

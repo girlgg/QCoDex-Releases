@@ -480,8 +480,8 @@ namespace qcodex::cli {
                 numbers(value.positions),
                 numbers(value.normals),
                 numbers(value.tangents),
-                numbers(value.uvs),
-                &value.triangles,
+                value.primary_uvs() ? std::optional{numbers(*value.primary_uvs())} : std::nullopt,
+                &value.faces(),
                 {},
                 payload_record(value.payload)};
             if (value.skin) {

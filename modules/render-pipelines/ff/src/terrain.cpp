@@ -80,16 +80,35 @@ namespace qcodex::pipeline::ff {
         }
 
         /// @brief 选择整域一致的最高有效页层。丢失子页时整层回退，避免跨级取高的边缘断差。
-        unsigned complete_level(const asset::SceneTerrainHeightSource &h) {
+        unsigned complete_level(const asset::SceneTerrainHeightSource &h, std::span<const unsigned> mask) {
+            const auto empty = [&](unsigned side, unsigned i) {
+                const auto grid = mask[0];
+                if (grid < side) {
+                    return false;
+                }
+                const auto span = grid / side;
+                const auto first = 2 + i / side * span * grid + i % side * span;
+                for (unsigned y = 0; y < span; ++y) {
+                    for (unsigned x = 0; x < span; ++x) {
+                        if (mask[first + y * grid + x] != 1) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            };
             const auto &bank = h.banks.front();
             for (unsigned side = 1u << (bank.levels - 1); side; side /= 2) {
-                if (side == 2 || side == 4) {
+                if (side == 2 || side == 4 || side > 128) {
                     continue;
                 }
                 const auto first = (side * side - 1) / 3;
                 bool full = true;
                 for (unsigned i = 0; i < side * side; ++i) {
                     const auto id = bank.nodes[first + i];
+                    if (!id && side > 1 && empty(side, i)) {
+                        continue;
+                    }
                     if (!id || h.pages[*id].diagnostic) {
                         full = false;
                         break;
@@ -152,7 +171,7 @@ namespace qcodex::pipeline::ff {
             !indices(*source->high_lod_topology, triangles)) {
             return invalid(failure);
         }
-        pages = complete_level(h);
+        pages = complete_level(h, words);
         if (!pages) {
             return invalid(failure);
         }
@@ -171,40 +190,52 @@ namespace qcodex::pipeline::ff {
         std::unordered_map<std::uint64_t, unsigned> keys;
         PassImage image;
         const auto first = (pages * pages - 1) / 3;
+        const unsigned rows = terrain_page_rows(pages * pages);
+        unsigned count = 0;
+        unsigned w = 0;
         for (unsigned i = 0; i < pages * pages; ++i) {
             if (cancel.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            const auto id = *h.banks.front().nodes[first + i];
-            page_ids.push_back(id);
-            const auto &page = h.pages[id];
-            if (page.width < 2 || page.width > 4096) {
+            const auto id = h.banks.front().nodes[first + i];
+            page_ids.push_back(id.value_or(UINT32_MAX));
+            if (!id) {
+                lookup.push_back(UINT32_MAX);
+                continue;
+            }
+            const auto &page = h.pages[*id];
+            if (page.width < 2 || page.width > 4096 || (w && w != page.width)) {
                 return invalid(failure);
             }
-            unsigned layer = static_cast<unsigned>(image.uploads.size());
+            w = page.width;
+            const auto bytes = page.texels.size();
             if (page.stream_key) {
-                const auto [entry, added] = keys.emplace(*page.stream_key, layer);
+                const auto [entry, added] = keys.emplace(*page.stream_key, count);
                 if (!added) {
-                    layer = entry->second;
-                    if (std::memcmp(image.uploads[layer].data.data(), page.texels.data(), page.texels.size())) {
+                    const auto index = entry->second;
+                    const auto &data = image.uploads[index / rows].data;
+                    if (std::memcmp(data.data() + (index % rows) * bytes, page.texels.data(), bytes)) {
                         return invalid(failure);
                     }
+                    lookup.push_back(terrain_page_address(index, rows));
+                    continue;
                 }
             }
-            if (layer == image.uploads.size()) {
-                if (layer >= 2048) {
-                    return invalid(failure);
-                }
+            if (count % rows == 0) {
                 auto &upload = image.uploads.emplace_back();
-                upload.first_layer = layer;
-                upload.data.resize(page.texels.size());
-                std::memcpy(upload.data.data(), page.texels.data(), page.texels.size());
+                upload.first_layer = count / rows;
+                upload.data.resize(bytes * rows);
             }
-            lookup.push_back(layer);
+            std::memcpy(image.uploads.back().data.data() + (count % rows) * bytes, page.texels.data(), bytes);
+            lookup.push_back(terrain_page_address(count, rows));
+            ++count;
         }
-        const auto w = h.pages[page_ids.front()].width;
-        image.description = {{w, w}, VK_FORMAT_R16_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+        if (!count) {
+            return invalid(failure);
+        }
+        image.description = {
+            {w, w * rows}, VK_FORMAT_R16_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
         image.description.array_layers = static_cast<unsigned>(image.uploads.size());
         image.description.array_view = true;
         model.draft.result.updates->observations.terrain_page_side = pages;
@@ -307,7 +338,11 @@ namespace qcodex::pipeline::ff {
         float sample(
             const asset::SceneTerrainHeightSource &h, std::span<const unsigned> ids, unsigned pages, float u, float v) {
             const auto x = std::min(unsigned(u * pages), pages - 1), y = std::min(unsigned(v * pages), pages - 1);
-            const auto &p = h.pages[ids[y * pages + x]];
+            const auto id = ids[y * pages + x];
+            if (id == UINT32_MAX) {
+                return h.bounds_midpoint[2];
+            }
+            const auto &p = h.pages[id];
             const auto w = p.width;
             const float a = pages == 1 ? u * (w - 1) : (u * pages - x) * 256 + 2;
             const float b = pages == 1 ? v * (w - 1) : (v * pages - y) * 256 + 2;
@@ -443,7 +478,8 @@ namespace qcodex::pipeline::ff {
         params.model = frame.model;
         params.eye = {eye[0], eye[1], above, k};
         params.domain = {left, bottom, width, float(pages)};
-        params.height = {h.height_bias, h.height_scale, float(h.pages[page_ids.front()].width), float(side)};
+        params.height = {
+            h.height_bias, h.height_scale, pages == 1 ? float(h.pages[page_ids.front()].width) : 260.f, float(side)};
         params.options = {snapshot.lighting.material_view, unsigned(snapshot.mode), 0, 0};
         if (auto i = snapshot.lighting.sun_light; i && *i < snapshot.lighting.count) {
             const auto &light = snapshot.lighting.lights[*i];

@@ -1,3 +1,4 @@
+#include <qcodex/asset_readers/iw_fastfile/script_file.hpp>
 #include <qcodex/cache/contracts.hpp>
 #include <qcodex/localization/message.hpp>
 // Loader addresses identify storage; portable links use block IDs and physical byte offsets.
@@ -151,36 +152,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 failure);
         }
 
-        std::string rawfile_path(std::uint32_t key) {
-            for (const std::string_view extension : {".atr",
-                     ".lua",
-                     ".luac",
-                     ".gsc",
-                     ".csv",
-                     ".ddl",
-                     ".hkt",
-                     ".js",
-                     ".css",
-                     ".html",
-                     ".json",
-                     ".cfg",
-                     ".tif",
-                     ".bin",
-                     ".png",
-                     ".ttf",
-                     ".txt",
-                     ".news",
-                     ".graph"}) {
-                std::uint32_t hash = 0x811c9dc5;
-                for (unsigned char c : extension) {
-                    hash = (hash ^ c) * 0x1000193;
-                }
-                if (hash == key) {
-                    return "rawfile" + std::string(extension);
-                }
-            }
-            return "rawfile.bin";
-        }
         bool buffer(const serialization::NativeSerialization &source,
             std::shared_ptr<const Bytes> body,
             std::size_t slot,
@@ -456,7 +427,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     body,
                     layout.record.at("payload_slot"),
                     compressed ? std::size_t(compressed) : std::size_t(plain) + layout.plain_suffix,
-                    rawfile_path(storage_type),
+                    iw_fastfile::rawfile_path(storage_type),
                     out.files,
                     operation_failure,
                     RawfileStorage{std::format("{:08x}", storage_type), compressed, plain, !compressed})) {

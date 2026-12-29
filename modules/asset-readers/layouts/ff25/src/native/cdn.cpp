@@ -1,3 +1,4 @@
+#include <qcodex/io/file_lock.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/message.hpp>
 // KAPI v23 descriptors/game-cache reads from frozen streaming/cdn*.rs.
@@ -212,7 +213,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
         };
         struct AvailableCachePackages {
-            CachePackageReads game, owned;
+            std::array<CachePackageReads, 2> roots;
         };
     } // namespace
     struct CdnStore::View {
@@ -224,9 +225,9 @@ namespace qcodex::asset_readers::ff25::native {
         return view ? view->inputs : nullptr;
     }
     bool CdnStore::ReadSession::verify_cache_packages(diagnostics::Failure &failure, std::stop_token stop) const {
-        return !view ||
-            (view->cache_packages->game.session.verify(failure, stop) &&
-                view->cache_packages->owned.session.verify(failure, stop));
+        return !view || std::ranges::all_of(view->cache_packages->roots, [&](const auto &item) {
+            return item.session.verify(failure, stop);
+        });
     }
     CdnStore::CdnStore(std::filesystem::path cache, std::shared_ptr<memory::Budget> cpu)
         : cache(std::move(cache)), cpu(std::move(cpu)), reclaim(this->cpu->reclaimer([this] {
@@ -582,7 +583,7 @@ namespace qcodex::asset_readers::ff25::native {
         const auto directory = this->cache / description.identity.format_version;
         const auto url = object_url(key, entry.size, entry.flags);
         const auto paired = directory / L"xpak_cache";
-        const cdn_cache::Descriptor descriptor{key, entry.size, expected, entry.flags, identity, url};
+        const cdn_cache::Descriptor descriptor{key, entry.size, expected, entry.flags, url};
         auto *available = lookup == Lookup::available_image && session && session->view
             ? session->view->cache_packages.get()
             : nullptr;
@@ -615,57 +616,55 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         };
         std::optional<diagnostics::Failure> game_failure;
-        const auto read_game = [&](std::optional<CdnData> &operation_output,
-                                   diagnostics::Failure &operation_failure) -> bool {
-            std::optional<qcodex::asset_readers::ff25::native::CdnData> read_value;
-            diagnostics::Failure read_failure;
-            const auto game_cache = root.parent_path() / L"xpak_cache";
-            const bool read = available
-                ? available->game.read(game_cache, streams, descriptor, false, read_value, read_failure, cancel)
-                : cdn_cache::read(game_cache, streams, descriptor, false, read_value, read_failure, cancel);
-            if (read) {
-                operation_output = std::move(read_value);
-                return true;
+        // 两个目录共用一条原生读取链，权限只决定是否允许迁移和追加。
+        const std::array roots{root.parent_path() / L"xpak_cache", paired};
+        const auto lookup_cache = [&](std::optional<CdnData> &result, diagnostics::Failure &failure) {
+            for (std::size_t i = 0; i < roots.size(); ++i) {
+                const bool local = i + 1 == roots.size();
+                io::FileLock reader;
+                if (local && !strict) {
+                    if (!writable(directory, root, failure) || !writable(paired, root, failure)) {
+                        return false;
+                    }
+                    {
+                        const std::lock_guard guard(migration_mutex);
+                        if (!migrated) {
+                            if (!cdn_cache::migrate(paired, streams, failure, cancel)) {
+                                return false;
+                            }
+                            migrated = true;
+                        }
+                    }
+                    if (!io::FileLock::acquire(directory / L"xpak_cache.lock",
+                            reader,
+                            failure,
+                            cancel,
+                            io::LockPolicy::wait,
+                            io::LockMode::shared)) {
+                        return false;
+                    }
+                }
+                diagnostics::Failure issue;
+                const bool read = available
+                    ? available->roots[i].read(roots[i], streams, descriptor, local, result, issue, cancel)
+                    : cdn_cache::read(roots[i], streams, descriptor, local, result, issue, cancel);
+                if (!read) {
+                    if (important(issue) ||
+                        (local && (strict || issue.code == "invalid_stream" || issue.code == "invalid_cdn_cache"))) {
+                        failure = issue;
+                        return false;
+                    }
+                    if (strict && issue.code == "invalid_stream") {
+                        game_failure = issue;
+                    }
+                } else if (result) {
+                    return true;
+                }
             }
-            const auto &error = read_failure;
-            if (important(error)) {
-                operation_failure = diagnostics::Failure(error);
-                return false;
-            }
-            if (strict && error.code == "invalid_stream") {
-                game_failure = error;
-            }
-            operation_output = std::optional<CdnData>{};
             return true;
         };
-        const auto owned = [&](std::optional<CdnData> &operation_output,
-                               diagnostics::Failure &operation_failure) -> bool {
-            std::optional<qcodex::asset_readers::ff25::native::CdnData> read_value;
-            diagnostics::Failure read_failure;
-            const bool read = available
-                ? available->owned.read(paired, streams, descriptor, true, read_value, read_failure, cancel)
-                : cdn_cache::read(paired, streams, descriptor, true, read_value, read_failure, cancel);
-            if (read) {
-                operation_output = std::move(read_value);
-                return true;
-            }
-            const auto &error = read_failure;
-            if (strict || important(error) || error.code == "invalid_stream") {
-                operation_failure = diagnostics::Failure(error);
-                return false;
-            }
-            operation_output = std::optional<CdnData>{};
-            return true;
-        };
-        std::optional<CdnData> game;
-        if (!read_game(game, operation_failure)) {
-            return false;
-        }
-        if (game) {
-            return hit(std::move(*game), operation_output, operation_failure);
-        }
         std::optional<CdnData> cached;
-        if (!owned(cached, operation_failure)) {
+        if (!lookup_cache(cached, operation_failure)) {
             return false;
         }
         if (cached) {
@@ -706,15 +705,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
         }
-        std::optional<CdnData> locked_game;
-        if (!read_game(locked_game, operation_failure)) {
-            return false;
-        }
-        if (locked_game) {
-            return hit(std::move(*locked_game), operation_output, operation_failure);
-        }
         std::optional<CdnData> locked_cache;
-        if (!owned(locked_cache, operation_failure)) {
+        if (!lookup_cache(locked_cache, operation_failure)) {
             return false;
         }
         if (locked_cache) {
@@ -758,20 +750,8 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
-        std::optional<CdnData> downloaded_game;
-        if (!read_game(downloaded_game, operation_failure)) {
-            return false;
-        }
-        if (downloaded_game) {
-            if (downloaded_game->data.bytes != decoded) {
-                operation_failure = diagnostics::Failure{
-                    "ambiguous_stream", localization::message("message.cdn.game_cache_differs_from_downloaded_object")};
-                return false;
-            }
-            return finish(std::move(*downloaded_game), operation_output, operation_failure);
-        }
         std::optional<CdnData> downloaded_cache;
-        if (!owned(downloaded_cache, operation_failure)) {
+        if (!lookup_cache(downloaded_cache, operation_failure)) {
             return false;
         }
         if (downloaded_cache) {
@@ -796,7 +776,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
 
         std::optional<qcodex::asset_readers::ff25::native::CdnData> found;
-        if (!cdn_cache::read(paired, streams, descriptor, true, found, operation_failure, cancel)) {
+        if (!lookup_cache(found, operation_failure)) {
             return false;
         }
         if (!found) {

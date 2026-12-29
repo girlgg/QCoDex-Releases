@@ -27,6 +27,15 @@ float ff_receiver_normal(Surface s) {
     return ff_pack_normal(s.world_normal);
 }
 
+// RG32F 的法线整数在 [1,65536]，半单位精确可表示。其他消费者按 uint 截取原法线。
+float ff_prepass_normal(Surface s, float blocked) {
+#ifdef FF_WORLD_MARK_RECEIVER
+    return ff_receiver_normal(s) + (blocked == 0.0 ? 0.5 : 0.0);
+#else
+    return ff_receiver_normal(s);
+#endif
+}
+
 // 普通与分离绘制共享前两个附件。距离三通道分放在底色 alpha 和辅助纹理。
 struct FFOpaque {
     float4 residual : SV_Target0;
@@ -68,7 +77,7 @@ uint4 ff_prepass(VertexOutput input, bool front : SV_IsFrontFace, uint primitive
                  uint sample_id : SV_SampleIndex, out float2 receiver : SV_Target1,
                  out uint coverage : SV_Coverage) : SV_Target0 {
     Surface s = engine_surface(input, front);
-    receiver = float2(input.clip_position.z, ff_receiver_normal(s));
+    receiver = float2(input.clip_position.z, ff_prepass_normal(s, input.blocks_marks));
     coverage = 1u << sample_id;
     if (params.use_coverage != 0u) {
         if (!ff_camera_mask(s, EvaluateAttributeAtSample(input.uv, sample_id), input.clip_position.xy)) {
@@ -81,7 +90,7 @@ uint4 ff_prepass(VertexOutput input, bool front : SV_IsFrontFace, uint primitive
 uint4 ff_prepass(VertexOutput input, bool front : SV_IsFrontFace, uint primitive : SV_PrimitiveID,
                  out float2 receiver : SV_Target1) : SV_Target0 {
     Surface s = engine_surface(input, front);
-    receiver = float2(input.clip_position.z, ff_receiver_normal(s));
+    receiver = float2(input.clip_position.z, ff_prepass_normal(s, input.blocks_marks));
 #if defined(FF_SLOT_COVERAGE) && !defined(FF24)
     if (params.use_coverage != 0u && !ff_camera_mask(s, s.uv, input.clip_position.xy)) {
         discard;
@@ -96,7 +105,51 @@ uint4 ff_prepass(VertexOutput input, bool front : SV_IsFrontFace, uint primitive
 
 #endif
 
-FFOpaque ff_shade_opaque(VertexOutput input, bool front, uint primitive, FFVisibility visibility) {
+// 未配对不透明世界只为印记生成接收面，不写主相机深度和可见性。
+float2 ff_mark_receiver(VertexOutput input, bool front : SV_IsFrontFace) : SV_Target0 {
+    return float2(input.clip_position.z, ff_receiver_normal(engine_surface(input, front)) + (input.blocks_marks == 0.0 ? 0.5 : 0.0));
+}
+
+#ifdef FF_IMPACT_RECEIVER
+#ifdef FF_MULTISAMPLE
+[[vk::binding(180,0)]] Texture2DMS<float4> impact_color;
+[[vk::binding(181,0)]] Texture2DMS<float4> impact_normal;
+[[vk::binding(182,0)]] Texture2DMS<float4> impact_surface;
+#else
+[[vk::binding(180,0)]] Texture2D<float4> impact_color;
+[[vk::binding(181,0)]] Texture2D<float4> impact_normal;
+[[vk::binding(182,0)]] Texture2D<float4> impact_surface;
+#endif
+void apply_impact(inout MaterialSurfaceResponse response, uint2 pixel, uint sample_id) {
+#ifdef FF_MULTISAMPLE
+    float4 c=impact_color.Load(pixel,sample_id);
+    float4 n=impact_normal.Load(pixel,sample_id);
+    float4 surface=impact_surface.Load(pixel,sample_id);
+#else
+    float4 c=impact_color.Load(int3(pixel,0));
+    float4 n=impact_normal.Load(int3(pixel,0));
+    float4 surface=impact_surface.Load(int3(pixel,0));
+#endif
+    response.diffuse=response.diffuse*(1-c.a)+c.rgb;
+    response.f0 = response.f0 * (1 - c.a) + surface.r;
+    if (n.a > 0) {
+        response.normal = normalize(response.normal * (1 - n.a) + n.xyz);
+        response.roughness = response.roughness * (1 - n.a) + (n.a - surface.g);
+    }
+}
+#endif
+
+// 普通模型实例只调制已组装的表面，A 不参与通用镂空或透明判定。
+void ff_instance_response(VertexOutput input, inout MaterialAttributes attributes) {
+#ifdef QCODEX_INSTANCE_RESPONSE
+    attributes.diffuse *= input.instance_color.rgb;
+    if ((params.instance_response & 2u) != 0u) {
+        attributes.emission *= input.instance_emission.rgb * input.instance_emission.w;
+    }
+#endif
+}
+
+FFOpaque ff_shade_opaque(VertexOutput input, bool front, uint primitive, FFVisibility visibility, uint sample_id) {
     Surface s = engine_surface(input, front);
     float4 profile = 0;
 #ifdef QCODEX_SLOT_SURFACE
@@ -104,7 +157,11 @@ FFOpaque ff_shade_opaque(VertexOutput input, bool front, uint primitive, FFVisib
 #else
     MaterialAttributes attributes = evaluate_material(s);
 #endif
+    ff_instance_response(input, attributes);
     MaterialSurfaceResponse response = engine_response(s, attributes);
+#ifdef FF_IMPACT_RECEIVER
+    apply_impact(response, uint2(input.clip_position.xy), sample_id);
+#endif
     FFOpaque output = (FFOpaque)0;
     output.residual.a = 1.0;
     float mode = frame.environment.w;
@@ -154,9 +211,10 @@ FFOpaque ff_shade_opaque(VertexOutput input, bool front, uint primitive, FFVisib
 }
 
 // 混合绘制中普通表面直接写 HDR，保留标准表面的覆盖和可见性合同。
-EngineFragmentOutput ff_shade_direct(VertexOutput input, bool front, FFVisibility visibility) {
+EngineFragmentOutput ff_shade_direct(VertexOutput input, bool front, FFVisibility visibility, uint sample_id) {
     Surface s = engine_surface(input, front);
     MaterialAttributes a = evaluate_material(s);
+    ff_instance_response(input, a);
     float opacity = engine_opacity(a);
     float dx = ddx(opacity);
     float dy = ddy(opacity);
@@ -168,6 +226,9 @@ EngineFragmentOutput ff_shade_direct(VertexOutput input, bool front, FFVisibilit
         color = engine_debug(s, a, mode);
     } else {
         MaterialSurfaceResponse response = engine_response(s, a);
+#ifdef FF_IMPACT_RECEIVER
+        apply_impact(response, uint2(input.clip_position.xy), sample_id);
+#endif
         FFContributions light = ff_lighting(s, response, uint2(input.clip_position.xy), visibility);
         color = light.residual + light.coefficient * response.diffuse;
     }
@@ -247,19 +308,30 @@ FFBlendSources ff_dual_source(VertexOutput input, bool front : SV_IsFrontFace) {
 
 [earlydepthstencil]
 FFOpaque ff_opaque(VertexOutput input, bool front : SV_IsFrontFace, uint primitive : SV_PrimitiveID) {
-    return ff_shade_opaque(input, front, primitive, ff_unpaired_sun(input, front));
+    return ff_shade_opaque(input, front, primitive, ff_unpaired_sun(input, front), 0);
 }
 
 EngineFragmentOutput ff_direct(VertexOutput input, bool front : SV_IsFrontFace) {
-    return ff_shade_direct(input, front, ff_unpaired_sun(input, front));
+    return ff_shade_direct(input, front, ff_unpaired_sun(input, front), 0);
 }
+
+#ifdef FF_IMPACT_RECEIVER
+[earlydepthstencil]
+FFOpaque ff_mark_opaque(VertexOutput input, bool front : SV_IsFrontFace, uint primitive : SV_PrimitiveID,
+                        uint sample_id : SV_SampleIndex) {
+    return ff_shade_opaque(input, front, primitive, ff_unpaired_sun(input, front), sample_id);
+}
+EngineFragmentOutput ff_mark_direct(VertexOutput input, bool front : SV_IsFrontFace, uint sample_id : SV_SampleIndex) {
+    return ff_shade_direct(input, front, ff_unpaired_sun(input, front), sample_id);
+}
+#endif
 
 [earlydepthstencil]
 FFOpaque ff_paired_opaque(VertexOutput input, bool front : SV_IsFrontFace, uint primitive : SV_PrimitiveID,
                           uint sample_id : SV_SampleIndex) {
-    return ff_shade_opaque(input, front, primitive, ff_read_visibility(input.clip_position, sample_id));
+    return ff_shade_opaque(input, front, primitive, ff_read_visibility(input.clip_position, sample_id), sample_id);
 }
 
 EngineFragmentOutput ff_paired_direct(VertexOutput input, bool front : SV_IsFrontFace, uint sample_id : SV_SampleIndex) {
-    return ff_shade_direct(input, front, ff_read_visibility(input.clip_position, sample_id));
+    return ff_shade_direct(input, front, ff_read_visibility(input.clip_position, sample_id), sample_id);
 }

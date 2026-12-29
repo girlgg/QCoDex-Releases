@@ -1,5 +1,6 @@
 #include <qcodex/cli/application.hpp>
 #include <qcodex/application/composition.hpp>
+#include <qcodex/composition/description.hpp>
 #include "output.hpp"
 #include <qcodex/localization/message.hpp>
 #include "commands/composition/composition_graph.hpp"
@@ -7,6 +8,7 @@
 #include <qcodex/io/atomic_file.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <set>
+#include <charconv>
 #include <ostream>
 
 namespace qcodex::cli::composition_output {
@@ -19,7 +21,7 @@ namespace qcodex::cli::composition_output {
         std::string slot, reference;
         std::optional<std::string> name, asset_id;
         std::string status;
-        std::optional<application::CompositionDiagnostic> diagnostic;
+        std::optional<composition::CompositionDiagnostic> diagnostic;
         std::optional<application::AssetReferenceDescription> asset;
         std::optional<asset::BoneTransform> placement;
         std::vector<std::uint32_t> bone_map;
@@ -39,11 +41,30 @@ namespace qcodex::cli {
         std::optional<std::filesystem::path> input;
         std::optional<std::string> blueprint;
         auto &request = out.graph().request;
+        auto &model = out.graph().model;
+        auto &formats = out.graph().formats;
         for (std::size_t i = 1; i < arguments.size();) {
             const auto key = arguments[i++];
-            if (key != "--attachment" && key != "--weapon-model" && !single.insert(key).second) {
+            if (key != "--model-format" && key != "--attachment" && key != "--weapon-model" &&
+                !single.insert(key).second) {
                 return CommandLine{Command::invalid,
                     qcodex::localization::message("message.composition-graph.repeated_compose_option")};
+            }
+            if (key == "--live") {
+                out.graph().live = true;
+                continue;
+            }
+            if (key == "--assembly") {
+                request.require_assembly = true;
+                continue;
+            }
+            if (key == "--allow-reference-pose") {
+                model.allow_reference_pose = true;
+                continue;
+            }
+            if (key == "--no-textures") {
+                model.textures = false;
+                continue;
             }
             if (key == "--dual-wield") {
                 request.dual_wield = true;
@@ -55,7 +76,27 @@ namespace qcodex::cli {
                         "message.composition-graph.compose_option_requires_a_nonempty_value")};
             }
             const auto value = arguments[i++];
-            if (key == "--resource") {
+            if (key == "--model-format") {
+                if (std::ranges::find(formats, value) != formats.end()) {
+                    return CommandLine{Command::invalid, "Duplicate assembly format"};
+                }
+                formats.emplace_back(value);
+            } else if (key == "--lod-mode") {
+                if (value == "highest") {
+                    model.lod_mode = exporting::LodMode::highest;
+                } else if (value == "one") {
+                    model.lod_mode = exporting::LodMode::one;
+                } else if (value == "all") {
+                    model.lod_mode = exporting::LodMode::all;
+                } else {
+                    return CommandLine{Command::invalid, "Expected --lod-mode highest, one or all"};
+                }
+            } else if (key == "--lod") {
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), model.lod);
+                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || model.lod > 31) {
+                    return CommandLine{Command::invalid, "Expected --lod 0..31"};
+                }
+            } else if (key == "--resource") {
                 out.resource_id = value;
             } else if (key == "--root") {
                 request.root = value;
@@ -116,6 +157,17 @@ namespace qcodex::cli {
         if (blueprint) {
             request.blueprint = composition::BlueprintRequest{input.value_or(std::filesystem::path{}), *blueprint};
         }
+        if (!request.require_assembly &&
+            (!formats.empty() || single.contains("--lod-mode") || single.contains("--lod") ||
+                model.allow_reference_pose)) {
+            return CommandLine{Command::invalid, "Model formats, LOD and pose options require --assembly"};
+        }
+        if ((model.lod_mode == exporting::LodMode::one) != single.contains("--lod")) {
+            return CommandLine{Command::invalid, "Use --lod-mode one and --lod together"};
+        }
+        if ((request.require_assembly || !model.textures) && out.graph().export_directory.empty()) {
+            return CommandLine{Command::invalid, "Composition export options require --export-dir"};
+        }
         request.resource_id = out.resource_id;
         return out;
     }
@@ -123,8 +175,8 @@ namespace qcodex::cli {
         const composition::GraphSnapshot &source,
         const std::optional<composition_output::ExportSummary> &exported,
         diagnostics::Failure &failure) {
-        application::CompositionDescription full;
-        if (!application::describe_composition(source, full, failure)) {
+        composition::CompositionDescription full;
+        if (!composition::describe_composition(source, full, failure)) {
             return false;
         }
         std::vector<composition_output::Slot> nodes;
@@ -222,6 +274,9 @@ namespace qcodex::cli {
             selection,
             input.output,
             arguments.export_directory,
+            arguments.model,
+            arguments.formats,
+            arguments.live,
             composed_value,
             composed_failure,
             stop);
@@ -261,7 +316,7 @@ namespace qcodex::cli {
             exported = composition_output::ExportSummary{report.succeeded,
                 report.succeeded,
                 report.failed,
-                "builtin.model.cast",
+                arguments.formats.size() > 1 ? "multiple" : report.items.front().exporter_id.value_or(""),
                 std::move(path),
                 glz::raw_json{std::move(result)}};
         }

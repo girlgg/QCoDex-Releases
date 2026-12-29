@@ -1,0 +1,1 @@
+#define BF_TERRAIN_EXTENDED 1

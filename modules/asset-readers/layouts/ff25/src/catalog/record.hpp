@@ -46,7 +46,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         asset::SourceRecord &,
         diagnostics::Failure &,
         std::stop_token,
-        const catalog::IReferences *);
+        const catalog::IReferences *,
+        std::string_view text_encoding);
     /// @brief 按登记读取已经核验的原生记录。
     bool project_record_data(const native::fastfile::PackageGraph &,
         native::fastfile::zone::View,
@@ -54,7 +55,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         asset::SourceRecord &,
         diagnostics::Failure &,
         std::stop_token,
-        const catalog::IReferences *);
+        const catalog::IReferences *,
+        std::string_view text_encoding);
     bool read_record(const source::SourceContext &,
         const asset::AssetRef &,
         const native::fastfile::PackageLoader &,
@@ -62,7 +64,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         diagnostics::Failure &operation_failure,
         std::stop_token,
         const catalog::IReferences *,
-        bool include_body = false);
+        bool include_body = false,
+        asset::RecordBatch *batch = nullptr);
     bool record_fields(asset::RecordData &, diagnostics::Failure &, const native::FeatureRecord *layout = nullptr);
     bool streaming_record(const native::fastfile::PackageGraph &,
         native::fastfile::zone::View,

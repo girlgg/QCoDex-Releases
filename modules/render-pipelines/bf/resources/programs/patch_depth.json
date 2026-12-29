@@ -1,0 +1,160 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.patch_depth",
+    "version": 1,
+    "name": "BF character patch depth",
+    "description": "Character patch coverage from NX or detail array",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "patch_depth.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "patchDepth",
+    "fragment_entry": "patchCoverage",
+    "param": [
+      {
+        "name": "mask_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "patch_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "static_surface",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32",
+        "dimension": "d2_array"
+      },
+      {
+        "name": "t4",
+        "required": false,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t3",
+        "required": false,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t4",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t2",
+        "required": false,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t4",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t1",
+        "required": false,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t4",
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ],
+    "two_sided": false,
+    "program_variants": [
+      {
+        "key": "static_patch_depth",
+        "when_u32": {
+          "static_surface": 1
+        },
+        "vertex_entry": "staticPatchDepth"
+      }
+    ]
+  }
+}

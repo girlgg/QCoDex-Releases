@@ -6,6 +6,11 @@
 #include <qcodex/asset/geometry_read_progress.hpp>
 #include <qcodex/asset/image.hpp>
 #include <array>
+#include <set>
+#include <variant>
+#include <type_traits>
+#include <span>
+#include <memory>
 #include <cmath>
 #include <algorithm>
 
@@ -13,6 +18,82 @@ namespace qcodex::asset {
     using Vec2 = std::array<float, 2>;
     using Vec3 = std::array<float, 3>;
     using Vec4 = std::array<float, 4>;
+    /// @note 提供方投影原始字段，消费者仅序列化这些声明类型；原生布局和私有载荷解码仍属于提供方。
+    using SourceValue = std::variant<std::vector<std::uint8_t>,
+        std::vector<std::uint16_t>,
+        std::vector<std::uint32_t>,
+        std::vector<std::uint64_t>,
+        std::vector<float>,
+        std::vector<double>,
+        std::vector<Vec2>,
+        std::vector<Vec3>,
+        std::vector<Vec4>,
+        std::string>;
+    /**
+     * @brief 原始导出属性名与强类型值，保留格式字段名。
+     */
+    struct SourceProperty {
+        std::string name;
+        SourceValue value;
+        static bool validate_all(
+            const std::vector<SourceProperty> &properties, diagnostics::Failure &operation_failure) {
+            std::set<std::string> names;
+            for (const auto &property : properties) {
+                if (property.name.empty() || property.name.size() > UINT16_MAX ||
+                    property.name.find('\0') != std::string::npos || !names.insert(property.name).second) {
+                    operation_failure = diagnostics::Failure{"invalid_content",
+                        qcodex::localization::message(
+                            "message.model-source.source_property_name_is_invalid_or_duplicated")};
+                    return false;
+                }
+                if (!std::visit([&operation_failure](const auto &value) -> bool {
+                    using T = std::decay_t<decltype(value)>;
+                    if constexpr (std::is_same_v<T, std::string>) {
+                        if (value.find('\0') != std::string::npos) {
+                            operation_failure = diagnostics::Failure{"invalid_content",
+                                qcodex::localization::message("message.model-source.source_text_contains_nul")};
+                            return false;
+                        }
+                    } else {
+                        if (value.size() > UINT32_MAX) {
+                            operation_failure = diagnostics::Failure{"invalid_content",
+                                qcodex::localization::message(
+                                    "message.model-source.source_property_count_exceeds_its_format")};
+                            return false;
+                        }
+                        using E = typename T::value_type;
+                        if constexpr (std::is_floating_point_v<E>) {
+                            for (auto v : value) {
+                                if (!std::isfinite(v)) {
+                                    operation_failure = diagnostics::Failure{"invalid_content",
+                                        qcodex::localization::message(
+                                            "message.model-source.non_finite_source_property")};
+                                    return false;
+                                }
+                            }
+                        } else if constexpr (std::is_same_v<E, Vec2> || std::is_same_v<E, Vec3> ||
+                            std::is_same_v<E, Vec4>) {
+                            for (const auto &row : value) {
+                                for (auto v : row) {
+                                    if (!std::isfinite(v)) {
+                                        operation_failure = diagnostics::Failure{"invalid_content",
+                                            qcodex::localization::message(
+                                                "message.model-source.non_finite_source_property")};
+                                        return false;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return true;
+                }, property.value)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    };
     /** @brief 提供方从文件解析的平移基准和比例，保留来源数值。
      * @note 记录通道的来源约定，不执行动画或辅助骨骼程序；原始布局由提供方解释。
      */
@@ -55,6 +136,8 @@ namespace qcodex::asset {
         std::optional<std::uint32_t> parent;
         BoneTransform local, reference_world;
         std::optional<BoneTranslationBasis> translation_basis;
+        /// @brief 提供方按需保留的原始附加字段，随所属对象一起移动。
+        std::vector<SourceProperty> source_properties;
     };
     /** @brief 骨上的有名局部框架；不计入骨数、父表或蒙皮joint索引。
      * @note 当前模型框架为 bone.world * local；identifier保留提供方声明的稳定身份。
@@ -78,7 +161,12 @@ namespace qcodex::asset {
         bool bind_pose_verified = false;
         ProviderPayload payload;
         std::vector<BoneAttachmentFrame> attachment_frames;
+        /// @brief 提供方按需保留的原始附加字段，随所属对象一起移动。
+        std::vector<SourceProperty> source_properties;
         bool validate(diagnostics::Failure &operation_failure) const {
+            if (!SourceProperty::validate_all(source_properties, operation_failure)) {
+                return false;
+            }
             if (bones.empty() || !root_count || root_count > bones.size() || ordinary_bone_count > bones.size()) {
                 operation_failure = diagnostics::Failure{
                     "invalid_content", qcodex::localization::message("message.model.invalid_skeleton_counts")};
@@ -91,7 +179,8 @@ namespace qcodex::asset {
                         "invalid_content", qcodex::localization::message("message.model.invalid_bone_hierarchy")};
                     return false;
                 }
-                if (!b.local.validate(operation_failure)) {
+                if (!SourceProperty::validate_all(b.source_properties, operation_failure) ||
+                    !b.local.validate(operation_failure)) {
                     return false;
                 }
 
@@ -332,15 +421,47 @@ namespace qcodex::asset {
         std::vector<Vec3> positions;
         std::optional<std::vector<Vec3>> normals;
         std::optional<std::vector<Vec4>> tangents;
-        std::optional<std::vector<Vec2>> uvs;
+        /// @brief 按来源层号排列的逐顶点 UV，空层表示缺失。
+        std::vector<std::vector<Vec2>> uv_layers;
+        /// @brief 来源打包颜色，保留原始通道位序。
+        std::vector<std::vector<std::uint32_t>> color_layers;
         /// @note 在已发布来源坐标系中为逆时针绕序。
         std::vector<std::array<std::uint32_t, 3>> triangles;
         std::optional<SkinWeights> skin;
         ProviderPayload payload;
         std::optional<SurfaceSubdivision> subdivision;
+        /// @brief 同拓扑变形的只读原始网格。派生结果只持变化通道，禁止递归派生。
+        std::shared_ptr<const MeshData> base_mesh;
+        /// @brief 提供方按需保留的原始附加字段，随所属对象一起移动。
+        std::vector<SourceProperty> source_properties;
+        const auto &faces() const {
+            return base_mesh ? base_mesh->triangles : triangles;
+        }
+        /// @brief 借用当前拓扑的完整 UV 层。
+        const auto &texture_coordinates() const {
+            return base_mesh ? base_mesh->uv_layers : uv_layers;
+        }
+        /// @brief 借用当前拓扑的颜色层。
+        const auto &vertex_colors() const {
+            return base_mesh ? base_mesh->color_layers : color_layers;
+        }
+        /// @brief 缺少第零层时返回空指针，不将其他层提升为主 UV。
+        const std::vector<Vec2> *primary_uvs() const {
+            const auto &layers = texture_coordinates();
+            return layers.empty() || layers.front().empty() ? nullptr : &layers.front();
+        }
         bool validate(diagnostics::Failure &operation_failure) const {
+            if (!SourceProperty::validate_all(source_properties, operation_failure)) {
+                return false;
+            }
             const auto size = positions.size();
-            if (!size || triangles.empty()) {
+            if (base_mesh &&
+                (base_mesh->base_mesh || !triangles.empty() || !uv_layers.empty() || !color_layers.empty() ||
+                    base_mesh->positions.size() != size || base_mesh->surface_index != surface_index)) {
+                operation_failure = {"invalid_content", "Derived mesh does not match its base topology"};
+                return false;
+            }
+            if (!size || faces().empty()) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message("message.model.mesh_has_no_vertices_or_triangles")};
                 return false;
@@ -354,12 +475,18 @@ namespace qcodex::asset {
             };
             if (!finite(positions) || (normals && (normals->size() != size || !finite(*normals))) ||
                 (tangents && (tangents->size() != size || !finite(*tangents))) ||
-                (uvs && (uvs->size() != size || !finite(*uvs)))) {
+                std::ranges::any_of(texture_coordinates(),
+                    [&](const auto &layer) {
+                return !layer.empty() && (layer.size() != size || !finite(layer));
+            }) ||
+                std::ranges::any_of(vertex_colors(), [&](const auto &layer) {
+                return layer.size() != size;
+            })) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message("message.model.mesh_vertex_channel_count_or_value_is_invalid")};
                 return false;
             }
-            for (auto t : triangles) {
+            for (auto t : faces()) {
                 if (t[0] >= size || t[1] >= size || t[2] >= size || t[0] == t[1] || t[0] == t[2] || t[1] == t[2]) {
                     operation_failure = diagnostics::Failure{
                         "invalid_content", qcodex::localization::message("message.model.invalid_triangle_indices")};
@@ -377,6 +504,115 @@ namespace qcodex::asset {
             return true;
         }
     };
+
+    /// @brief 在同步借用期间按场景或模型顺序遍历原始网格。
+    template<class Range> struct MeshIterator {
+        using value_type = MeshData;
+        using difference_type = std::ptrdiff_t;
+        const Range *owner = nullptr;
+        std::size_t index = 0;
+        const MeshData &operator*() const {
+            return (*owner)[index];
+        }
+        MeshIterator &operator++() {
+            ++index;
+            return *this;
+        }
+        MeshIterator operator++(int) {
+            auto old = *this;
+            ++*this;
+            return old;
+        }
+        bool operator==(const MeshIterator &) const = default;
+    };
+    /** @brief 场景按本地序号持有只读网格。多个表面可通过别名指针共用同一块和成本租约。 */
+    class SceneMeshes {
+    public:
+        SceneMeshes() = default;
+        SceneMeshes(std::vector<MeshData> values) {
+            reserve(values.size());
+            for (auto &value : values) {
+                push_back(std::move(value));
+            }
+        }
+        void reserve(std::size_t count) {
+            entries.reserve(count);
+        }
+        void push_back(MeshData value) {
+            const auto slot = value.material_slot;
+            entries.push_back({std::make_shared<const MeshData>(std::move(value)), slot});
+        }
+        void share(std::shared_ptr<const MeshData> mesh, std::uint32_t slot) {
+            entries.push_back({std::move(mesh), slot});
+        }
+        /// @brief 装配期替换单个表面，不修改其他场景已经引用的网格。
+        void replace(std::size_t index, MeshData value) {
+            const auto slot = value.material_slot;
+            entries.at(index) = {std::make_shared<const MeshData>(std::move(value)), slot};
+        }
+        std::shared_ptr<const MeshData> owner(std::size_t index) const {
+            return entries.at(index).mesh;
+        }
+        const MeshData &operator[](std::size_t index) const {
+            return *entries[index].mesh;
+        }
+        bool empty() const {
+            return entries.empty();
+        }
+        /// @brief 本次外观绑定使用的材质槽，原始 MeshData 保留来源槽号。
+        std::uint32_t slot(std::size_t index) const {
+            return entries[index].slot;
+        }
+        MeshIterator<SceneMeshes> begin() const {
+            return {this, 0};
+        }
+        MeshIterator<SceneMeshes> end() const {
+            return {this, size()};
+        }
+        std::size_t size() const {
+            return entries.size();
+        }
+
+    private:
+        struct Entry {
+            std::shared_ptr<const MeshData> mesh;
+            std::uint32_t slot;
+        };
+        std::vector<Entry> entries;
+    };
+
+    /** @brief 同步借用模型连续网格或场景共享网格，视图和迭代器均不延长来源寿命。 */
+    class MeshView {
+    public:
+        MeshView() = default;
+        MeshView(const std::vector<MeshData> &values) : models(values) {}
+        MeshView(std::span<const MeshData> values) : models(values) {}
+        MeshView(const SceneMeshes &values) : scene(&values) {}
+        /// @brief 本次外观绑定使用的材质槽，原始 MeshData 保留来源槽号。
+        std::uint32_t slot(std::size_t index) const {
+            return scene ? scene->slot(index) : models[index].material_slot;
+        }
+        MeshIterator<MeshView> begin() const {
+            return {this, 0};
+        }
+        MeshIterator<MeshView> end() const {
+            return {this, size()};
+        }
+        std::size_t size() const {
+            return scene ? scene->size() : models.size();
+        }
+        bool empty() const {
+            return size() == 0;
+        }
+        const MeshData &operator[](std::size_t index) const {
+            return scene ? (*scene)[index] : models[index];
+        }
+
+    private:
+        std::span<const MeshData> models;
+        const SceneMeshes *scene = nullptr;
+    };
+
     /**
      * @brief 原始 LOD 索引与 surface 覆盖及不可用原因。
      */
@@ -411,7 +647,12 @@ namespace qcodex::asset {
         std::optional<DataDiagnostic> skeleton_diagnostic;
         /// @brief 原生竖直方向，供观察镜头使用，原始顶点和骨骼保留来源坐标。
         SourceUpAxis source_up_axis = SourceUpAxis::unspecified;
+        /// @brief 提供方按需保留的原始附加字段，随所属对象一起移动。
+        std::vector<SourceProperty> source_properties;
         bool validate(diagnostics::Failure &operation_failure) const {
+            if (!SourceProperty::validate_all(source_properties, operation_failure)) {
+                return false;
+            }
             if (!std::isfinite(source_units_per_meter) || source_units_per_meter < 0) {
                 operation_failure = {"invalid_source_scale",
                     "Source units per metre must be finite and nonnegative; zero means unknown"};

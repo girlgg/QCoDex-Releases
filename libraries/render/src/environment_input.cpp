@@ -8,15 +8,21 @@ namespace qcodex::render {
         std::shared_ptr<memory::Budget> cpu,
         EnvironmentInput &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        int studio) {
+        if (path) {
+            studio = 0;
+        }
         EnvironmentInput out;
+        out.studio = studio;
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
         }
 
         memory::Lease input_memory, preparation;
-        constexpr std::uint64_t workspace = 1024ull * 1024 * 1024;
+        // 固定 512 × 256 的棚拍环境无需预留外部 HDR 解码的最大工作集。
+        const std::uint64_t workspace = (studio ? 16ull : 1024ull) * 1024 * 1024;
         if (!cpu->reserve(workspace, preparation, operation_failure)) {
             return false;
         }
@@ -56,7 +62,7 @@ namespace qcodex::render {
                 return false;
             }
 
-        } else {
+        } else if (!studio) {
             static const unsigned char bundled[] = {
 #include "environment_bytes.inc"
             };
@@ -69,7 +75,7 @@ namespace qcodex::render {
         }
 
         Environment read_2;
-        if (!render::prepare_environment(bytes, workspace, read_2, operation_failure, stop)) {
+        if (!render::prepare_environment(bytes, workspace, read_2, operation_failure, stop, studio)) {
             return false;
         }
         std::uint64_t cost = sizeof(Environment) + read_2.source_sha256.capacity() +

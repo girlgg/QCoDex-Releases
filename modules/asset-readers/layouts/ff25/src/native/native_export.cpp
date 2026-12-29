@@ -1,3 +1,4 @@
+#include <qcodex/asset_readers/iw_fastfile/script_file.hpp>
 #include "model_record.hpp"
 #include <qcodex/localization/message.hpp>
 // Export the physical serialization graph before runtime arena rewriting.
@@ -310,36 +311,6 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
-        std::string rawfile_path(std::uint32_t key) {
-            for (const std::string_view extension : {".atr",
-                     ".lua",
-                     ".luac",
-                     ".gsc",
-                     ".csv",
-                     ".ddl",
-                     ".hkt",
-                     ".js",
-                     ".css",
-                     ".html",
-                     ".json",
-                     ".cfg",
-                     ".tif",
-                     ".bin",
-                     ".png",
-                     ".ttf",
-                     ".txt",
-                     ".news",
-                     ".graph"}) {
-                std::uint32_t hash = 0x811c9dc5;
-                for (unsigned char c : extension) {
-                    hash = (hash ^ c) * 0x1000193;
-                }
-                if (hash == key) {
-                    return "rawfile" + std::string(extension);
-                }
-            }
-            return "rawfile.bin";
-        }
     } // namespace
     bool native_export(const source::SourceContext &installation,
         const asset::AssetRef &ref,
@@ -671,7 +642,7 @@ namespace qcodex::asset_readers::ff25::native {
                     header,
                     layout.at("buffer"),
                     compressed ? std::size_t(compressed) : std::size_t(plain) + layouts.rawfile_plain_suffix,
-                    rawfile_path(read_11),
+                    iw_fastfile::rawfile_path(read_11),
                     out.files,
                     operation_failure,
                     RawfileStorage{std::format("{:08x}", read_11),

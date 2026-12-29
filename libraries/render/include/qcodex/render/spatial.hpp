@@ -50,8 +50,22 @@ namespace qcodex::render {
         float tan_half_fov = 1;
         std::optional<std::uint32_t> manual_lod;
         bool cull_frustum = true;
+        /// @brief 相机以外的投影和参考绘制共用的请求档。实际缺档由 DistanceLod 统一回落。
+        std::uint32_t reference_lod() const {
+            return manual_lod.value_or(0);
+        }
         bool operator==(const VisibilityView &) const = default;
     };
+    /// @brief 来源空间的放置边界，与 InstanceSet 使用相同的负缩放及旋转处理。
+    SpatialBounds placement_bounds(SpatialBounds local, const Matrix &transform);
+    /// @brief 未查询驻留状态的目标档。阈值为非空的来源距离序列，视场角以弧度表示。
+    std::size_t target_lod(const VisibilityView &,
+        SpatialBounds,
+        std::span<const float> thresholds,
+        float reference_tan_half_fov,
+        bool farthest = false);
+    /// @brief 相机范围或沿光线方向向前延伸的投射体是否可能与视锥相交。
+    bool intersects_view(const VisibilityView &, SpatialBounds, Point3 ray = {});
     bool visibility_view(const Matrix &view_projection,
         const Matrix &display_model,
         Point3 eye,
@@ -90,10 +104,11 @@ namespace qcodex::render {
         void visible_ranges(const VisibilityView &, InstanceVisibility &) const;
         /// @brief 脱离相机视锥绘制时，手选级或首个可用级只取一份实例。
         std::size_t reference_level(const VisibilityView &view) const {
-            return lod ? lod->available_level(view.manual_lod.value_or(0)) : 0;
+            return lod ? lod->available_level(view.reference_lod()) : 0;
         }
-        /** @brief 来源坐标中的最近可见实例范围，用于估算资源的屏幕需求。 */
-        std::optional<std::pair<float, std::uint32_t>> closest_visible(const VisibilityView &) const;
+        /// @brief 各绘制档最近可见实例的来源空间距离和实例号，空档无值。
+        using NearestByLod = std::vector<std::optional<std::pair<float, std::uint32_t>>>;
+        NearestByLod closest_visible(const VisibilityView &) const;
 
     private:
         struct Node {
@@ -133,6 +148,8 @@ namespace qcodex::render {
         std::vector<Ranges> projections;
         std::vector<bool> active;
         std::vector<bool> reference_active;
+        /// @brief 主视图按 LOD 统计的可见网格实例数，同一实例的不同网格分别计数。
+        std::vector<std::uint64_t> visible_by_lod;
         bool contains(std::uint32_t key, std::uint32_t instance) const;
     };
     /**

@@ -1,3 +1,4 @@
+#include <qcodex/composition/roster_cache.hpp>
 #include "../parallel_read.hpp"
 #include <qcodex/measurement/scope.hpp>
 #include "../read_builds.hpp"
@@ -22,7 +23,9 @@ namespace qcodex::asset_readers::ff25 {
         namespace w = weapons;
         using namespace composition;
         template<class T> std::uint64_t snapshot_storage_cost(const T &value) {
-            if constexpr (std::same_as<T, std::string>) {
+            if constexpr (std::same_as<T, std::filesystem::path>) {
+                return value.native().capacity() * sizeof(std::filesystem::path::value_type);
+            } else if constexpr (std::same_as<T, std::string>) {
                 return value.capacity();
             } else if constexpr (requires {
                                      value.capacity();
@@ -93,8 +96,47 @@ namespace qcodex::asset_readers::ff25 {
                     std::stop_token stop,
                     const RosterProgressSink &progress) override {
                     WeaponDefinition result;
-                    if (!owner->read_asset_impl(game, ref, false, result.source, failure, stop, progress)) {
+                    w::Snapshot snapshot;
+                    const bool browsing = owner->preparation->browsing;
+                    if (!owner->read_asset_impl(game,
+                            ref,
+                            browsing,
+                            result.source,
+                            failure,
+                            stop,
+                            progress,
+                            browsing ? &snapshot : nullptr)) {
                         return false;
+                    }
+                    if (browsing) {
+                        w::OptionCache options_cache;
+                        assess(snapshot, result);
+                        const auto collect = [&](const WeaponAppearance &appearance,
+                                                 WeaponOptions &options,
+                                                 diagnostics::Failure &issue) {
+                            w::Edited edited;
+                            if (!w::edit(snapshot,
+                                    owner->definition_view,
+                                    appearance.preview->assembly_source,
+                                    {},
+                                    false,
+                                    edited,
+                                    issue,
+                                    stop,
+                                    false,
+                                    false,
+                                    {},
+                                    &options_cache)) {
+                                return false;
+                            }
+                            options = std::move(edited.options);
+                            return true;
+                        };
+                        if (!collect_appearance_slots(result, collect, failure, stop)) {
+                            return false;
+                        }
+                        output = std::move(result);
+                        return true;
                     }
                     WeaponOptions defaults;
                     diagnostics::Failure options_failure;
@@ -112,6 +154,100 @@ namespace qcodex::asset_readers::ff25 {
                 }
 
             private:
+                /// @brief 只对未生成外观的根核对原生字段，不用显示名推断资产类型。
+                static void assess(const w::Snapshot &snapshot, WeaponDefinition &result) {
+                    if (!result.source.weapons.empty()) {
+                        return;
+                    }
+                    auto &e = result.evidence;
+                    const auto root = std::ranges::find(snapshot.data.records, 57u, &w::WeaponRecord::kind);
+                    if (root == snapshot.data.records.end() || !root->weapon) {
+                        e.reason = "missing_weapon";
+                        return;
+                    }
+                    const auto &weapon = *root->weapon;
+                    e.metadata = weapon.metadata.has_value();
+                    if (weapon.metadata) {
+                        for (const auto &model : weapon.metadata->model_references) {
+                            auto key = w::raw(model.raw);
+                            if (!key || model.resolution_error) {
+                                ++e.invalid;
+                            }
+                            if (key) {
+                                *key &= w::mask;
+                            }
+                            if (key.value_or(0) || model.resolution_error) {
+                                e.fields.push_back(std::format("model[{}]={} key={} candidates={} {}",
+                                    model.offset,
+                                    model.source_raw.value_or(model.raw.value_or("?")),
+                                    model.raw.value_or("?"),
+                                    model.catalog_candidates.size(),
+                                    model.resolution_error ? model.resolution_error->code : ""));
+                            }
+                            if (model.usage == "base") {
+                                e.base = key;
+                            } else if (model.usage == "viewmodel") {
+                                e.viewmodel = key;
+                            } else if (key.value_or(0)) {
+                                ++e.other_models;
+                            }
+                        }
+                    }
+                    const auto check = [&](std::string_view kind, const w::SlotReference &slot) {
+                        if (slot.error) {
+                            ++e.invalid;
+                            e.fields.push_back(std::format("{}[{},{}]={} {} {}",
+                                kind,
+                                slot.slot.value_or(0),
+                                slot.index.value_or(0),
+                                slot.raw.value_or("?"),
+                                slot.error->code,
+                                slot.error->message));
+                        }
+                    };
+                    for (const auto &slot : weapon.default_attachments) {
+                        e.fixed += !w::zero(slot.raw);
+                        check("fixed", slot);
+                    }
+                    for (const auto &group : weapon.attachment_arrays) {
+                        if (group.error || (group.count && w::zero(group.reference))) {
+                            ++e.invalid;
+                            e.fields.push_back(std::format("group[{}] count={} {}",
+                                group.slot,
+                                group.count,
+                                group.error ? group.error->code : "missing_array"));
+                        }
+                        for (const auto &slot : group.entries) {
+                            e.candidates += !w::zero(slot.raw);
+                            check("candidate", slot);
+                        }
+                    }
+                    if (weapon.blueprints.error || (weapon.blueprints.count && w::zero(weapon.blueprints.reference))) {
+                        ++e.invalid;
+                        e.fields.push_back(std::format("blueprints count={} {}",
+                            weapon.blueprints.count,
+                            weapon.blueprints.error ? weapon.blueprints.error->code : "missing_array"));
+                    }
+                    for (const auto &slot : weapon.blueprints.entries) {
+                        e.blueprints += !w::zero(slot.raw);
+                        check("blueprint", slot);
+                    }
+                    if (e.invalid || !result.source.blocked.empty()) {
+                        e.reason = "invalid_reference";
+                    } else if (e.blueprints || e.fixed || e.base.value_or(0)) {
+                        e.reason = "unresolved_configuration";
+                    } else if (e.viewmodel.value_or(0)) {
+                        e.reason = "viewmodel_only";
+                    } else if (e.other_models) {
+                        e.reason = "other_model_slots";
+                    } else if (e.candidates) {
+                        e.reason = "candidates_only";
+                    } else if (!e.metadata) {
+                        e.reason = "absent_metadata";
+                    } else {
+                        e.reason = e.base ? "zero_model_keys" : "missing_base_field";
+                    }
+                }
                 std::unique_ptr<WeaponRoster> owner;
                 source::SourceContext game;
             };
@@ -207,7 +343,8 @@ namespace qcodex::asset_readers::ff25 {
                 Weapons &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
-                const RosterProgressSink &progress) const {
+                const RosterProgressSink &progress,
+                w::Snapshot *browser_snapshot = nullptr) const {
                 QCODEX_MEASURE_SCOPE(Ff25::ReadWeaponRelations);
                 if (!formats::validate_source_context(installation, operation_failure)) {
                     return false;
@@ -251,6 +388,19 @@ namespace qcodex::asset_readers::ff25 {
                 if (!reader_cache_key(request_key, installation, ref, cache_key, operation_failure)) {
                     return false;
                 }
+                const composition::RosterCache persistent(this->catalog,
+                    view,
+                    ref,
+                    preparation || !resolve_names ? std::string{} : cache_key,
+                    stop,
+                    "native:25:ddc67364",
+                    "asset");
+                std::string catalog_revision;
+                database::DefinitionInputs catalog_inputs;
+                if (!view.definition_revision(catalog_revision,catalog_inputs,operation_failure)) {
+                    return false;
+                }
+                cache_key += ":catalog:" + catalog_revision;
                 if (preparation) {
                     cache_key = preparation->cache_key(cache_key);
                 }
@@ -260,7 +410,19 @@ namespace qcodex::asset_readers::ff25 {
                 if (!build.can_read(operation_failure)) {
                     return false;
                 }
-                if (const auto old = build.value ? build.value : this->memory->get<Weapons>(cache_key, cache_scope)) {
+                auto old = build.value ? build.value : this->memory->get<Weapons>(cache_key,cache_scope);
+                if (!old && !preparation && resolve_names) {
+                    Weapons restored;
+                    if (persistent.restore(restored)) {
+                        auto retained=std::make_shared<const Weapons>(std::move(restored));
+                        if (!this->memory->manage(retained,relation_cost(*retained),operation_failure)) {
+                            return false;
+                        }
+                        this->memory->retain(cache_key,retained,relation_cost(*retained),cache_epoch,cache_scope);
+                        old=std::move(retained);
+                    }
+                }
+                if (old && !browser_snapshot) {
                     if (preparation) {
                         preparation->hold_input(old->lease);
                         for (const auto &source : old->sources) {
@@ -330,7 +492,18 @@ namespace qcodex::asset_readers::ff25 {
                 std::vector<std::uint64_t> keys;
                 for (const auto &record : snapshot.data.records) {
                     if (record.kind == 57 && record.weapon) {
-                        if (const auto key = w::raw(record.weapon->name_key)) {
+                        const auto &data = *record.weapon;
+                        // 只有可产生默认外观或蓝图的定义会消费译名。空定义仍按原生记录完整诊断。
+                        const auto visible = !browser_snapshot || !data.blueprints.entries.empty() ||
+                            std::ranges::any_of(data.default_attachments,
+                                [](const auto &slot) {
+                            return !w::zero(slot.raw);
+                        }) ||
+                            (data.metadata &&
+                                std::ranges::any_of(data.metadata->model_references, [](const auto &model) {
+                            return model.usage == "base" && (w::raw(model.raw).value_or(0) & w::mask);
+                        }));
+                        if (const auto key = w::raw(data.name_key); visible && key) {
                             keys.push_back(*key);
                         }
                     }
@@ -342,8 +515,17 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 roster_names::Tables labels;
                 if (resolve_names &&
-                    !roster_names::read(
-                        (*read_5), ref, view, packages, keys, this->memory, labels, operation_failure, stop)) {
+                    !roster_names::read((*read_5),
+                        ref,
+                        view,
+                        packages,
+                        keys,
+                        this->memory,
+                        labels,
+                        operation_failure,
+                        stop,
+                        preparation ? preparation->languages.get() : nullptr,
+                        preparation ? &preparation->label_queries : nullptr)) {
                     return false;
                 }
                 std::map<std::string, std::optional<std::uint64_t>> label_keys;
@@ -359,6 +541,7 @@ namespace qcodex::asset_readers::ff25 {
                 out.name_lookups = labels.lookups;
                 out.sources.push_back(snapshot.source);
                 out.lease = snapshot.source.lease;
+                std::map<std::string, asset::AssetRef> bound;
                 for (auto &row : out.weapons) {
                     row.asset = ref;
                     const auto bind = [&](WeaponAppearance &appearance,
@@ -371,11 +554,15 @@ namespace qcodex::asset_readers::ff25 {
                         selection.roster_input_sha256 = out.input_sha256;
                         selection.model_references.clear();
                         for (const auto &id : selection.model_asset_ids) {
-                            catalog::CatalogEntry read_1;
-                            if (!view.asset(id, read_1, operation_failure)) {
-                                return false;
+                            const auto [position, inserted] = bound.try_emplace(id);
+                            if (inserted) {
+                                catalog::CatalogEntry model;
+                                if (!view.asset(id, model, operation_failure)) {
+                                    return false;
+                                }
+                                position->second = std::move(model.ref);
                             }
-                            selection.model_references.push_back(std::move(read_1).ref);
+                            selection.model_references.push_back(position->second);
                         }
                         return true;
                     };
@@ -408,6 +595,12 @@ namespace qcodex::asset_readers::ff25 {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
                 }
+                if (browser_snapshot) {
+                    *browser_snapshot = std::move(snapshot);
+                    operation_output = std::move(out);
+                    return true;
+                }
+                persistent.remember(out);
                 auto retained = std::make_shared<const Weapons>(out);
                 if (!this->memory->manage(retained, relation_cost(out), operation_failure)) {
                     return false;
@@ -926,6 +1119,10 @@ namespace qcodex::asset_readers::ff25 {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
                 }
+                if (preparation && preparation->browsing) {
+                    operation_output = std::move(result);
+                    return true;
+                }
                 auto retained = std::make_shared<const w::Snapshot>(result);
                 if (!this->memory->manage(retained, snapshot_cost(result.data), operation_failure)) {
                     return false;
@@ -1064,6 +1261,9 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 projections.resize(available ? ids.size() : 0);
                 documents.resize(available ? 0 : ids.size());
+                if (progress) {
+                    progress({"weapon.model",localization::message("message.weapon-service.read_weapon_model_parts"),0,references.size()});
+                }
                 ReadProgress<RosterProgress> parts_progress;
                 ReadProgress<asset::StreamProgress> stream_progress;
                 std::atomic_size_t completed = 0;
@@ -1132,6 +1332,15 @@ namespace qcodex::asset_readers::ff25 {
             mutable bool definition_view_ready = false;
         };
     } // namespace
+    std::uint64_t weapons::candidate_cost(const std::vector<ModelCandidate> &values) {
+        auto bytes = snapshot_storage_cost(values) + 80;
+        for (const auto &item : values) {
+            if (item.reference) {
+                bytes += sizeof(asset::AssetRef) + 32 + snapshot_storage_cost(*item.reference);
+            }
+        }
+        return bytes;
+    }
     std::uint64_t weapons::projection_cost(const weapons::WeaponRecord &value) {
         return record_projection_cost(value);
     }

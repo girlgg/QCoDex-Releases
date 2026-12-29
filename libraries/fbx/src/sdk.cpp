@@ -219,7 +219,21 @@ int qcodex_fbx_mesh(Scene *scene, const FbxMeshView *view) noexcept {
         (view->triangle_count && !view->triangle_indices)) {
         return fail(scene, FbxError::invalid_input, "mesh view");
     }
-    const auto [name, vertices, positions, normals, tangents, uvs, faces, indices, material] = *view;
+    const auto [name,
+        vertices,
+        positions,
+        normals,
+        tangents,
+        uvs,
+        uv_count,
+        colors,
+        color_count,
+        faces,
+        indices,
+        material] = *view;
+    if (uv_count < 0 || color_count < 0 || (uv_count && !uvs) || (color_count && !colors)) {
+        return fail(scene, FbxError::invalid_input, "mesh layers");
+    }
     for (std::int64_t i = 0; i < faces * 3LL; ++i) {
         if (indices[i] >= static_cast<unsigned>(vertices)) {
             return fail(scene, FbxError::invalid_input, "triangle control point");
@@ -273,14 +287,35 @@ int qcodex_fbx_mesh(Scene *scene, const FbxMeshView *view) noexcept {
             }
         }
     }
-    if (uvs) {
-        auto layer = mesh->CreateElementUV("UVMap");
+    for (int index = 0; index < uv_count; ++index) {
+        char label[32] = "UVMap";
+        if (index) {
+            std::snprintf(label, sizeof(label), "UVMap%d", index);
+        }
+        auto layer = mesh->CreateElementUV(label);
         SDK_REQUIRE(layer);
         layer->SetMappingMode(FbxLayerElement::eByControlPoint);
         layer->SetReferenceMode(FbxLayerElement::eDirect);
         for (int i = 0; i < vertices; ++i) {
-            const auto offset = static_cast<size_t>(i) * 2;
+            const auto offset = (static_cast<size_t>(index) * vertices + i) * 2;
             SDK_REQUIRE(layer->GetDirectArray().Add(FbxVector2(uvs[offset], uvs[offset + 1])) >= 0);
+        }
+    }
+    for (int index = 0; index < color_count; ++index) {
+        if (!colors[index]) {
+            return fail(scene, FbxError::invalid_input, "mesh colors");
+        }
+        auto layer = mesh->CreateElementVertexColor();
+        SDK_REQUIRE(layer);
+        layer->SetMappingMode(FbxLayerElement::eByControlPoint);
+        layer->SetReferenceMode(FbxLayerElement::eDirect);
+        for (int i = 0; i < vertices; ++i) {
+            const auto value = colors[index][i];
+            const FbxColor color((value & 255u) / 255.0,
+                ((value >> 8) & 255u) / 255.0,
+                ((value >> 16) & 255u) / 255.0,
+                (value >> 24) / 255.0);
+            SDK_REQUIRE(layer->GetDirectArray().Add(color) >= 0);
         }
     }
     if (material >= 0) {

@@ -74,8 +74,8 @@ namespace qcodex::preview {
                         return false;
                     }
 
-                    if (value.native_export) {
-                        if (!value.native_export->validate(value.model, *value.appearance, operation_failure)) {
+                    if (value.native_fields_loaded) {
+                        if (!value.appearance->validate_native_fields(operation_failure)) {
                             return false;
                         }
                     }
@@ -383,7 +383,9 @@ namespace qcodex::preview {
                     document_detail::invalid(localization::message("message.document.not_a_qcodex_preview_document"));
                 return false;
             }
-            if (format != version || order != endian_tag) {
+            reader.legacy_mesh_fields = format == 189;
+            reader.has_instance_mark_flags = format >= 191;
+            if (format < 189 || format > version || order != endian_tag) {
                 operation_failure = diagnostics::Failure{"document_version_unsupported",
                     localization::message("message.document.preview_document_version_or_byte_order_is_unsupported")};
                 return false;

@@ -256,6 +256,10 @@ namespace qcodex::materials {
         description.magFilter = state.mag_filter == material::Filter::nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         description.mipmapMode = state.mip_filter == material::Filter::nearest ? VK_SAMPLER_MIPMAP_MODE_NEAREST
                                                                                : VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        if (state.max_anisotropy > 1) {
+            description.anisotropyEnable = VK_TRUE;
+            description.maxAnisotropy = static_cast<float>(state.max_anisotropy);
+        }
         description.maxLod = 32.f;
         operation_output = std::move(description);
         return true;

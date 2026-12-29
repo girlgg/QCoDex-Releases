@@ -25,7 +25,8 @@ namespace qcodex::preview {
             animation,
             audio,
             shape,
-            surface_set
+            surface_set,
+            particle
         };
 
     public:
@@ -41,7 +42,11 @@ namespace qcodex::preview {
             Snapshot &snapshot,
             diagnostics::Failure &operation_failure,
             std::stop_token stop,
-            const ReadProgressSink &progress) const;
+            const ReadProgressSink &progress,
+            const asset::SceneLodSelection &select_lods = {},
+            const asset::SceneProjectionSelection &select_projection = {},
+            const asset::SourceGeometryPreview *map_base = nullptr,
+            bool static_decals = true) const;
         const PreviewerDescriptor &descriptor() const;
         SettingsSchema settings_schema() const;
         bool validate_settings(

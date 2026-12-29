@@ -1,4 +1,6 @@
 #pragma once
+#include <map>
+#include <set>
 #include <qcodex/asset/physics.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/localization/message.hpp>
@@ -11,7 +13,6 @@
 #include <qcodex/asset/image.hpp>
 #include <qcodex/asset/model.hpp>
 #include <qcodex/asset/material.hpp>
-#include <qcodex/asset/model_source.hpp>
 #include <qcodex/asset/animation.hpp>
 #include <qcodex/asset/audio.hpp>
 #include <qcodex/asset/scene.hpp>
@@ -28,6 +29,15 @@ namespace qcodex::catalog {
     class IReferences;
 }
 namespace qcodex::asset {
+    /// @brief 批量读取时串行借用的提供方工作集。仅持有当前组，切换来源时释放，编码不借用此对象。
+    struct RecordBatch {
+        /// @brief 私有准备结果由实际提供方解释，持有者仍需核对输入修订和依赖。
+        struct Preparation {
+            virtual ~Preparation() = default;
+        };
+        std::shared_ptr<const Preparation> prepared;
+        std::uint64_t builds = 0, hits = 0;
+    };
 
     /**
      * @brief 本次读取涉及的物理文件、字节长度及可用的修订值。
@@ -99,11 +109,26 @@ namespace qcodex::asset {
     /**
      * @brief 保持派生结果的物理输入稳定至发布，并提供读后重新核验能力。
      */
+    class ISourceLease;
+    /** @brief 可重新打开的关系输入。目录仅用于记录缺席候选和成员范围的变化。 */
+    struct RelationInputs {
+        std::set<std::filesystem::path> files, absent, directories;
+        std::set<const ISourceLease *> visited;
+        bool decoder = false;
+        bool collect(const std::shared_ptr<const ISourceLease> &);
+    };
     class ISourceLease {
     public:
         virtual ~ISourceLease() = default;
+        /// @brief 仅在可完整重建该租约时提供关系依赖，未知租约禁止落盘复用。
+        virtual bool relation_inputs(RelationInputs &) const {
+            return false;
+        }
         virtual bool verify(diagnostics::Failure &operation_failure) const = 0;
     };
+    inline bool RelationInputs::collect(const std::shared_ptr<const ISourceLease> &lease) {
+        return lease && (!visited.insert(lease.get()).second || lease->relation_inputs(*this));
+    }
     /** @brief 单个模型的原生材质声明；lods 和槽保留全部声明，不读取几何载荷。 */
     struct ModelMaterialDeclaration {
         AssetRef asset;
@@ -136,6 +161,8 @@ namespace qcodex::asset {
         std::shared_ptr<const ISourceLease> lease;
         std::optional<names::SnapshotState> name_dictionary;
         std::vector<LabelBaseline> label_baseline;
+        /// @brief 提供方声明的材质、图像等资产名称查询域。空值表示没有声明。
+        std::string label_domain;
         /// @note 记录本次实际消费的定义条目；物理输入保护仍由 lease 持有。
         std::vector<AssetRef> dependencies;
         std::optional<ReferenceDiscovery> reference_discovery;
@@ -263,6 +290,7 @@ namespace qcodex::asset {
      * @brief 原始记录数据及其 AssetRef 和来源核验收据。
      */
     struct DataValue;
+    struct ScriptGraph;
     struct DataBodyView;
     struct SourceGeometryPreview;
     /// @brief 本发生项实际核验的有效正文坐标，end 是末尾后一字节。
@@ -271,15 +299,86 @@ namespace qcodex::asset {
         /// @brief true 表示提供方的结构读取器走到了 end，false 表示仅核验了本地原字节的独立边界。
         bool walked = false;
     };
+    /// @brief 记录读取用途。粒子结构检查不准备显示资源。
+    enum class RecordProjection {
+        data,
+        original,
+        particles,
+        /// @brief 额外检查所选粒子的原生依赖，不解码图像。
+        particle_dependencies
+    };
+
+    /// @brief 按原始次序保存模块，正文缺失时不推断启用状态。
+    struct ParticleModuleRecord {
+        std::uint32_t state = 0, phase = 0, tag = 0;
+        std::optional<bool> enabled;
+        std::vector<std::string> candidates;
+        /// @brief 提供方从已核验正文读取的诊断值。缺失字段不代表零。
+        std::map<std::string, std::uint64_t> inputs;
+    };
+    /// @brief 数组位置即原始组件序号，问题仅影响本组件的解释。
+    struct ParticleComponentRecord {
+        std::uint32_t states = 0;
+        std::vector<std::uint32_t> state_types;
+        std::vector<ParticleModuleRecord> modules;
+        std::vector<std::string> issues;
+    };
+    /// @brief 所选根和可读取子定义的原生声明。按本次解析顺序记录，不作为全局身份。
+    struct ParticleDependencies {
+        std::vector<std::string> definitions, materials, images, issues;
+    };
+    /// @brief 原生定义读取结果，未执行图像解码及模拟。
+    struct ParticleRecord {
+        std::vector<ParticleComponentRecord> components;
+        std::optional<ParticleDependencies> dependencies;
+    };
+    /// @brief 实际候选序号指向本次文档的原生外观表，子序号在同一粒子预览内有效，零表示空槽。
+    struct ParticleInputs {
+        std::vector<std::uint32_t> materials;
+        std::vector<std::uint64_t> children;
+    };
+    /// @brief 目录打开期间解析的系统与组件，保留原始槽次序，不跨来源复用局部序号。
+    struct ParticleDefinition {
+        std::uint64_t id = 0;
+        std::string key, source_asset_id;
+        std::vector<ParticleComponentRecord> components;
+        std::vector<ParticleInputs> inputs;
+    };
+    /// @brief 由提供方按实际原生技术与槽生成的预览绑定。空请求表示输入未核验通过。
+    struct ParticleBinding {
+        std::uint32_t material = 0;
+        std::string source_asset_id;
+        std::vector<std::uint32_t> requests;
+        std::map<std::string, std::uint32_t> images;
+    };
+    /// @brief 仅供活动文档检查，不参与渲染和导出。可跳转的资产 ID 必须属于同一来源收据。
+    struct ParticlePreview {
+        std::vector<ParticleDefinition> systems;
+        std::vector<ParticleBinding> bindings;
+    };
+    /// @brief 从原生容器恢复的逻辑文件，字节不含容器压缩层和存储后缀。
+    struct DecodedFile {
+        std::string extension;
+        std::vector<std::uint8_t> bytes;
+        /// @brief 已核验结构的离线指令或链接记录清单，不执行脚本。
+        std::string listing;
+    };
     struct SourceRecord : SourceReceipt {
+        /// @brief 与 data 同次读取发布，受同一来源租约保护。
+        std::shared_ptr<const DecodedFile> decoded_file;
         AssetRef asset;
         RecordData record;
+        std::shared_ptr<const ParticleRecord> particles;
         /// @brief 提供方已发布的数据预览字段，拥有字典值和真实资产引用。
         std::shared_ptr<const DataValue> data;
         /// @brief 仅结构化投影失败时的真实原因，原始记录仍可查看。
         std::optional<diagnostics::Failure> data_failure;
         /// @brief 结构化投影包含尚未解释的内容。
         bool data_partial = false;
+        /// @brief 配置正文在 data 根对象中的字段下标。按冻结来源完整读取，和原始布局字段分开。
+        std::optional<std::size_t> configuration_field;
+        /// @brief 按原生对象身份共享的脚本配置，独立于通用结构观察字段。
+        std::shared_ptr<const ScriptGraph> script_graph;
         /// @brief 同一资产从原始记录所携带的独立几何预览，保留该条目的来源身份。
         std::shared_ptr<const SourceGeometryPreview> geometry_preview;
         /// @brief 只有来源读者能证明此发生项的边界时才提供。
@@ -314,17 +413,20 @@ namespace qcodex::asset {
         std::uint32_t image_index = 0;
         MaterialImage image;
     };
+    /// @brief 根来源确认的渲染版本线索，不改变原始资产绑定和读取布局。
+    struct GeometryOrigin {
+        std::string installation_candidate;
+        std::optional<std::uint32_t> effective_changelist;
+    };
     /**
      * @brief 模型几何及可用的外观、原生导出数据和来源收据。
      */
-    struct SourceModel : SourceReceipt {
-        /// @brief 读取器本次能确认的模型来源线索，仅用于诊断，不参与归档绑定和格式选择。
-        std::string installation_candidate;
-        std::optional<std::uint32_t> effective_changelist;
+    struct SourceModel : SourceReceipt, GeometryOrigin {
         AssetRef asset;
         ModelGeometry model;
         std::optional<AppearanceData> appearance;
-        std::optional<ModelSourceData> native_export;
+        /// @brief 当前 LOD 的原始字段已读取并核验，不代表图像或其他 LOD 已加载。
+        bool native_fields_loaded = false;
         std::shared_ptr<const ModelPhysics> physics;
         std::optional<DataDiagnostic> physics_diagnostic;
     };
@@ -354,18 +456,62 @@ namespace qcodex::asset {
     /**
      * @brief 场景几何、可用外观及原始来源核验收据。
      */
-    struct SourceScene : SourceReceipt {
+    struct SourceScene : SourceReceipt, GeometryOrigin {
+        /// @brief 地形分块的无光照表面。按场景槽绑定，颜色是 sRGB，法线、粗糙度与遮蔽为线性 RGBA8。
+        struct SurfaceTile {
+            std::uint32_t slot = 0, edge = 0;
+            std::vector<std::uint8_t> color, normal, roughness, occlusion;
+        };
+        std::vector<SurfaceTile> surface_tiles;
+        /// @brief 提供方核验的地被放置序号及材质索引到覆盖图像表下标的映射。
+        std::vector<std::uint32_t> ground_cover;
+        std::map<std::uint32_t, std::uint32_t> coverage_images;
         AssetRef asset;
         SceneGeometry scene;
         std::optional<AppearanceData> appearance;
         /// @brief 地图使用场景的原始照明；组装物件可沿用普通预览灯组。
         bool map_scene = true;
+        /// @brief 独立粒子活动目录的导航和绑定证据，不向离线归档保存目录导航状态。
+        std::shared_ptr<const ParticlePreview> particle_preview;
     };
     /**
      * @brief 仅证明已发布 draw unit 覆盖的预览投影，不能作为完整模型 / 场景导出输入。
      * @note 预览投影只证明已发布绘制单元，不证明完整模型或场景；严格模型 / 导出入口使用独立类型，不能误收该替代值。
      */
-    struct SourceGeometryPreview : SourceReceipt {
+    struct SourceGeometryPreview : SourceReceipt, GeometryOrigin {
+        /// @brief 与已发布批次实际档的交集。只有同一块所有者才算免解码。
+        struct MapOverlap {
+            std::uint32_t common = 0, reused = 0, retired = 0;
+            std::uint64_t reused_bytes = 0, retired_bytes = 0;
+        };
+        /// @brief 提供方私有的地图读取状态，仅随活动取景来源存活，不写入归档。
+        struct MapState {
+            virtual ~MapState() = default;
+            /// @brief 对照仍存活的旧批次，不查询全局最近请求。
+            virtual MapOverlap overlap(const MapState &) const {
+                return {};
+            }
+        };
+        std::shared_ptr<MapState> map_state;
+        /// @brief 一次来源读取的分区、模型索引和基础档需求统计，字节为解码通道估算。
+        struct MapReads {
+            std::uint32_t partitions = 0, surface_partitions = 0, partition_hits = 0;
+            /// @brief 主读取请求中实际查询的依赖目录页数及复用完整候选列表的次数。
+            std::uint32_t dependency_pages = 0, dependency_hits = 0;
+            std::uint32_t surfaces = 0, reused_surfaces = 0;
+            std::uint32_t indexed = 0, measured = 0, unlocated = 0, missing = 0;
+            std::uint32_t levels = 0, common_levels = 0;
+            /// @brief 实际非空基础模型档、其中的替代档、免解码档与直接共享网格的档数。
+            std::uint32_t actual_levels = 0, substitute_levels = 0, reused_levels = 0, shared_levels = 0;
+            /// @brief 同一来源直接借用的表面和模型档通道与原生证据容量，不含场景索引。
+            std::uint64_t shared_surface_bytes = 0, shared_model_bytes = 0;
+            std::uint64_t bytes = 0, common_bytes = 0;
+            /// @brief 独立新增块、其余场景自有几何容量及可暂持的整批模型成本估计，单位字节。
+            std::uint64_t new_model_bytes = 0, local_geometry_bytes = 0, transfer_bytes = 0;
+            /// @brief 已验证存活且参与本次选档的档数和实际容量，准入估计以字节计。
+            std::uint32_t available_levels = 0;
+            std::uint64_t available_bytes = 0, geometry_estimate = 0;
+        } map_reads;
         AssetRef asset;
         SceneGeometry scene;
         std::optional<AppearanceData> appearance;
@@ -415,7 +561,7 @@ namespace qcodex::asset {
                         return false;
                     }
                     const auto &mesh = scene.meshes[*unit.mesh];
-                    if (unit.surface != mesh.surface_index || unit.material_slot != mesh.material_slot ||
+                    if (unit.surface != mesh.surface_index || unit.material_slot != scene.meshes.slot(*unit.mesh) ||
                         ++proofs[*unit.mesh] != 1) {
                         operation_failure =
                             diagnostics::Failure{"invalid_preview", "Preview mesh source mapping is inconsistent"};
@@ -510,6 +656,8 @@ namespace qcodex::asset {
         std::string domain, key;
         std::uint16_t bit_width = 0;
         std::vector<AssetRef> matches;
+        /// @brief 发起本次查找的名称目标，空候选也可据此跟踪后续新增的语言条目。
+        std::string owner_asset_id;
     };
     /**
      * @brief 批次显示名称结果及全部物理来源、查找和成员证明。
@@ -728,9 +876,20 @@ namespace qcodex::asset {
             diagnostics::Failure &operation_failure,
             std::stop_token stop,
             const catalog::IReferences *references = nullptr,
-            bool include_body = false) const {
+            RecordProjection projection = RecordProjection::data,
+            RecordBatch * = nullptr) const {
+            if (projection == RecordProjection::particles || projection == RecordProjection::particle_dependencies) {
+                operation_failure = {"unsupported_layout", "Particle inspection is unavailable for this format"};
+                return false;
+            }
             qcodex::asset::SourceRecord value_value;
-            if (!record(installation, ref, value_value, operation_failure, stop, references, include_body)) {
+            if (!record(installation,
+                    ref,
+                    value_value,
+                    operation_failure,
+                    stop,
+                    references,
+                    projection == RecordProjection::original)) {
                 return false;
             }
             operation_output = std::move(std::make_shared<const SourceRecord>(std::move(value_value)));
@@ -935,7 +1094,7 @@ namespace qcodex::asset {
             std::uint32_t index,
             const material::InstanceDesc &,
             MaterialPreviewPurpose purpose,
-            std::span<const MeshData>,
+            MeshView,
             const SceneGeometry *,
             MaterialPreview &operation_output,
             diagnostics::Failure &operation_failure,

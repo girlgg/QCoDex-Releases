@@ -50,6 +50,10 @@ namespace qcodex::preview {
         const auto &observations() const {
             return updates->observations;
         }
+        /// @brief 当前已准备的实际渲染器，区别于视口正在等待的请求。
+        std::string_view renderer_id() const {
+            return selected_renderer;
+        }
         const auto &geometry() const {
             return scene_geometry;
         }
@@ -95,6 +99,7 @@ namespace qcodex::preview {
         PreparationStatistics preparation_stats;
         std::vector<pipeline::MaterialExecutionIssue> material_issues;
         pipeline::MaterialDisplay display = pipeline::MaterialDisplay::native;
+        std::string selected_renderer;
         std::shared_ptr<const pipeline::SceneGeometry> scene_geometry;
         std::optional<std::uint32_t> prepared_weather_row;
         std::shared_ptr<const pipeline::SceneGeometryRecipe> recipe;

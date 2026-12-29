@@ -1,0 +1,68 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.pool_pre",
+    "version": 1,
+    "name": "BF parallax liquid",
+    "description": "Frostbite premultiplied forward lighting",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "pool_pre.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "poolVertex",
+    "fragment_entry": "poolPreForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ]
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.projected_palette",
+    "version": 1,
+    "name": "BF projected palette",
+    "description": "Frostbite intact surface with instance and material type colors",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "projected_palette.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "paletteVertex",
+    "fragment_entry": "paletteGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 85
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 14
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "projection_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 1
+      },
+      {
+        "name": "use_instance_color",
+        "type": "u32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

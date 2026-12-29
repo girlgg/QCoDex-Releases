@@ -1,0 +1,189 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.rotor_weighted",
+    "version": 1,
+    "name": "BF rotating weighted layers",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "rotor_weighted.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rotorWeighted",
+    "fragment_entry": "layeredGBuffer",
+    "deforms_vertices": true,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 40
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "layer_program",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "detail_normal_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "detail_scalar_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t36",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t37",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "dimension": "d2_array",
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t38",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "dimension": "d2_array",
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t39",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "dimension": "d2_array",
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t40",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      }
+    ]
+  }
+}

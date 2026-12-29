@@ -1,0 +1,2 @@
+#define BF_WEIGHTED_LAYER 1
+#define BF_MATRIX_WEIGHTED 1

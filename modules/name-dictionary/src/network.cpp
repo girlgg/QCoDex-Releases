@@ -358,7 +358,21 @@ namespace qcodex::names {
             request->SetURL(location);
             request->SetResponseSizeLimit(size);
             request->SetResponseFile(cached_path);
-            request->SetResumeEnabled(true);
+            request->SetFileValidation(target.digest,
+                [expected = target.digest, length = size](
+                    const auto &path, diagnostics::Failure &failure, std::stop_token stop) {
+                io::ReadOnlyFile input;
+                std::string digest;
+                if (!io::ReadOnlyFile::open(path, input, failure) ||
+                    !crypto::sha256_file(input, digest, failure, stop) || !input.verify(failure)) {
+                    return false;
+                }
+                if (input.opened_observation().size != length || digest != expected) {
+                    failure = {"http_content_mismatch", "Release archive size or SHA-256 differs from metadata"};
+                    return false;
+                }
+                return true;
+            });
             request->SetParallelTransferEnabled(true);
             if (progress) {
                 request->OnRequestProgress().BindLambda([progress](http::RequestPtr, std::uint64_t done, std::uint64_t total) {
@@ -371,14 +385,6 @@ namespace qcodex::names {
             }
             io::ReadOnlyFile archive;
             if (!io::ReadOnlyFile::open(response->completed_file, archive, failure)) {
-                return false;
-            }
-            std::string digest;
-            if (!crypto::sha256_file(archive, digest, failure, stop) || !archive.verify(failure)) {
-                return false;
-            }
-            if (archive.opened_observation().size != size || digest != target.digest) {
-                failure = {"name_release_integrity", "Release ZIP size or SHA-256 differs from GitHub metadata"};
                 return false;
             }
             output = std::move(archive);
@@ -421,9 +427,22 @@ namespace qcodex::names {
             auto request = http::HttpModule::Get().CreateRequest();
             request->SetURL(url);
             request->SetResponseSizeLimit((std::max)(blob.size, std::size_t(1)));
-            const auto received_path = cache / (blob.sha + ".receive");
-            request->SetResponseFile(received_path);
-            request->SetResumeEnabled(true);
+            request->SetResponseFile(path);
+            request->SetFileValidation(blob.sha,
+                [size = blob.size, expected = blob.sha](
+                    const auto &file, diagnostics::Failure &failure, std::stop_token stop) {
+                io::ReadOnlyFile input;
+                std::string hash;
+                if (!io::ReadOnlyFile::open(file, input, failure) || !detail::fingerprint(input, hash, failure, stop) ||
+                    !input.verify(failure)) {
+                    return false;
+                }
+                if (input.opened_observation().size != size || hash != expected) {
+                    failure = {"http_content_mismatch", "CSV size or Git blob identity differs from pinned commit"};
+                    return false;
+                }
+                return true;
+            });
             request->SetParallelTransferEnabled(true);
             http::Timeouts timeouts;
             timeouts.read = std::chrono::seconds(600);
@@ -437,27 +456,6 @@ namespace qcodex::names {
                 return false;
             }
             if (github_failure(url, response, operation_failure)) {
-                return false;
-            }
-            {
-                io::ReadOnlyFile received_file;
-                if (!io::ReadOnlyFile::open(response->completed_file, received_file, operation_failure)) {
-                    return false;
-                }
-                std::string hash;
-                if (received_file.opened_observation().size != blob.size) {
-                    operation_failure = {"name_sync_integrity", "CSV length differs from the pinned commit"};
-                    return false;
-                }
-                if (!detail::fingerprint(received_file, hash, operation_failure, cancel)) {
-                    return false;
-                }
-                if (hash != blob.sha) {
-                    operation_failure = {"name_sync_integrity", "CSV Git blob identity differs from the pinned commit"};
-                    return false;
-                }
-            }
-            if (!io::publish_staged_file(response->completed_file, path, operation_failure, cancel)) {
                 return false;
             }
             operation_output = std::move(path);
@@ -666,6 +664,11 @@ namespace qcodex::names {
                 return false;
             }
             const auto prepare_inputs = [&](std::vector<Input> &configured, diagnostics::Failure &failure) -> bool {
+                std::erase_if(configured_blobs, [&](const auto *blob) {
+                    return std::ranges::none_of(configured, [&](const auto &input) {
+                        return input.spec.path == blob->path;
+                    });
+                });
                 if (progress) {
                     progress({"download", {}, 0, configured_blobs.size()});
                 }

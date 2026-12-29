@@ -70,7 +70,14 @@ namespace qcodex::desktop {
             return;
         }
         options.backend = frozen.geometry.scene->pipeline;
+        capture.automatic_pipeline = false;
         capture.pipeline_kind = options.backend->kind();
+        capture.renderer = view.renderer_choice();
+        if (capture.pipeline_kind == pipeline::Kind::bf) {
+            capture.bf_temporal_motion_divisor = view.temporal_motion_divisor();
+            capture.bf_motion_shutter = view.motion_shutter();
+            capture.bf_circular_dof = view.circular_dof();
+        }
         if (!application::validate_render_request(options, failure)) {
             return;
         }

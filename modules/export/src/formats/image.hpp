@@ -4,14 +4,13 @@
 namespace qcodex::exporting::detail {
     struct ImageExport {
         static constexpr std::string_view contract = "qcodex.image";
-        asset::SourceImage source;
+        std::shared_ptr<const asset::SourceImage> source;
         asset::AssetRef ref;
         bool verify(diagnostics::Failure &operation_failure) const;
         bool inputs(std::string &operation_output, diagnostics::Failure &operation_failure) const;
         ImageExportDetails details(std::string_view format) const;
     };
-    bool prepare_image(const SourceData &,
-        const ExecuteRequest &,
+    bool prepare_image(const PrepareRequest &,
         const ImageConfiguration &,
         bool png,
         ImageExport &operation_output,

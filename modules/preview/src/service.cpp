@@ -69,8 +69,10 @@ namespace qcodex::preview::detail {
             }
             if (binding.accepts_catalog_records &&
                 (binding.previewers != std::vector<std::string>{"builtin.preview.data"} ||
-                    !catalog_record_formats.emplace(binding.identity.provider_id,
-                        binding.identity.family_id, binding.identity.format_version).second)) {
+                    !catalog_record_formats
+                        .emplace(
+                            binding.identity.provider_id, binding.identity.family_id, binding.identity.format_version)
+                        .second)) {
                 operation_failure = {"invalid_preview_binding",
                     "A format may register only one catalog record binding for the raw asset preview"};
                 return false;
@@ -245,8 +247,10 @@ namespace qcodex::preview::detail {
         }
         if (!request.dependency_selections.empty() &&
             info->descriptor.input_contract.id != "qcodex.preview.input.model" &&
-            info->descriptor.input_contract.id != "qcodex.preview.input.material") {
-            operation_failure = {"invalid_preview", "Explicit dependencies require a model or material input contract"};
+            info->descriptor.input_contract.id != "qcodex.preview.input.material" &&
+            !(info->descriptor.input_contract.id == "qcodex.preview.input.scene" && origin &&
+                origin->asset.identity.provider_id == "native" && origin->asset.identity.family_id == "frostbite")) {
+            operation_failure = {"invalid_preview", "This preview does not accept explicit dependencies"};
             return false;
         }
         Configuration configuration;
@@ -297,6 +301,17 @@ namespace qcodex::preview {
         }
         return result;
     }
+    std::vector<std::string> Service::particle_types(const source::SourceContext &context) const {
+        std::set<std::string> types;
+        for (const auto &format : context.formats()) {
+            for (const auto &binding : core->bindings) {
+                if (binding.identity == format && binding.name == "particle") {
+                    types.insert(binding.type_ids.begin(), binding.type_ids.end());
+                }
+            }
+        }
+        return {types.begin(), types.end()};
+    }
     std::vector<std::string> Service::native_types(
         const source::FormatIdentity &identity, const PreviewContract &contract) const {
         std::set<std::string> types;
@@ -323,7 +338,20 @@ namespace qcodex::preview {
         if (!core->normalize(installation, std::move(request), normalized, operation_failure)) {
             return false;
         }
+        return start_session(installation, std::move(normalized), {}, operation_output, operation_failure);
+    }
+    bool Service::start_assembly(const source::SourceContext &installation, Request request, AssemblyReader reader,
+        Session &output, diagnostics::Failure &failure) const {
+        if (!reader || !std::holds_alternative<CompositionOrigin>(request.origin)) {
+            failure = {"invalid_preview", "Missing assembly selection or reader"};
+            return false;
+        }
+        return start_session(installation, std::move(request), std::move(reader), output, failure);
+    }
+    bool Service::start_session(const source::SourceContext &installation, Request normalized, AssemblyReader reader,
+        Session &operation_output, diagnostics::Failure &operation_failure) const {
         auto state = std::make_shared<detail::SessionState>(core, installation, std::move(normalized));
+        state->assembly = std::move(reader);
         {
             std::lock_guard lock(core->mutex);
             if (core->closing.load()) {

@@ -6,41 +6,113 @@
 
 namespace qcodex::preview {
     LightingOptions default_lighting() {
-        const auto light =
-            [](const char *name, float az, float el, float intensity, bool area, float width, float height) {
+        using Color = std::array<float, 3>;
+        // 表内为线性灯色，编辑器与配置按 sRGB 保存。
+        const auto light = [](const char *name,
+                               float az,
+                               float el,
+                               float intensity,
+                               float width,
+                               float height,
+                               Color rgb = Color{1, 1, 1}) {
             LightOptions l;
             l.name = name;
             l.azimuth = az;
             l.elevation = el;
             l.intensity = intensity;
-            l.area = area;
-            l.width = width;
-            l.height = height;
+            l.area = width > 0;
+            if (l.area) {
+                l.width = width;
+                l.height = height;
+            }
+            for (int i = 0; i < 3; ++i) {
+                l.color[i] = rgb[i] <= .0031308f ? rgb[i] * 12.92f : 1.055f * std::pow(rgb[i], 1.f / 2.4f) - .055f;
+            }
             return l;
         };
         LightingOptions value;
-        for (auto &rig : value.rigs) {
-            LightOptions l;
-            l.name = "Sun";
-            rig.lights.push_back(l);
+        value.rigs.resize(lighting_presets.size());
+        auto &r = value.rigs;
+        for (auto &rig : r) {
+            rig.environment = true;
+            rig.follow_camera = true;
+            rig.backdrop = 2;
         }
-        value.rigs[1].lights = {light("Key", -50, 40, 5, true, 3, 3),
-            light("Fill", -145, 15, 2, true, 4, 4),
-            light("Rim", 70, 30, 6, true, 1.5f, 4)};
-        value.rigs[2].lights = {
-            light("Softbox Left", -40, 25, 6, true, 4, 5), light("Softbox Right", -140, 35, 4, true, 4, 5)};
-        value.rigs[3].lights = {light("Rim", 65, 20, 9, true, 1.5f, 5), light("Fill", -60, 25, 1.5f, true, 4, 4)};
-        value.rigs[4].lights = {light("Sun", -60, 50, 4, false, 1, 1)};
-        value.rigs[4].environment = true;
-        value.rigs[4].strength = .5f;
-        value.rigs[5].lights = {
-            light("Neutral Left", -40, 35, 4, true, 5, 5), light("Neutral Right", 140, 35, 4, true, 5, 5)};
-        value.rigs[6].lights.clear();
-        value.rigs[6].environment = true;
+        r[0].lights = {light("Key", -49, 24, 1.05f, 3.4f, 3.8f, {1, .94f, .87f}),
+            light("Rim", 96, 20, 2.3f, 1.15f, 4, {.66f, .85f, 1})};
+        r[0].strength = .24f;
+        r[1].lights = {light("Key", -13, 22, .9f, 4, 4), light("Edge", -127, 25, 1.7f, 1, 4)};
+        r[1].studio = 3;
+        r[1].strength = .34f;
+        r[2].lights = {
+            light("Key", 24, 22, .83f, 3, 4, {.94f, .97f, 1}), light("Strip", -119, 15, 2.2f, 1, 4, {.79f, .91f, 1})};
+        r[2].studio = 2;
+        r[2].strength = .28f;
+        r[2].specular_gain = 1.45f;
+        r[3].lights = {
+            light("Key", 37, 17, 1.2f, 3, 4, {.72f, .88f, 1}), light("Edge", -129, 12, 2.6f, 1, 4, {1, .42f, .23f})};
+        r[3].studio = 5;
+        r[3].strength = .13f;
+        r[3].top = {.155f, .18f, .21f};
+        r[4].lights = {light("Key", -39, 15, .58f, 2.6f, 3, {1, .9f, .8f}),
+            light("Rim", 93, 24, 3, 1.1f, 4, {.44f, .68f, 1}),
+            light("Edge", -147, 5, 1.4f, .8f, 4, {1, .17f, .09f})};
+        r[4].studio = 1;
+        r[4].strength = .16f;
+        r[4].top = {.12f, .165f, .23f};
+        r[4].bottom = {.025f, .035f, .055f};
+        r[5].lights = {
+            light("Sun", 21, 14, 1.45f, 0, 0, {1, .78f, .59f}), light("Fill", -123, 15, 1.4f, 1, 4, {.68f, .8f, 1})};
+        r[5].strength = .42f;
+        r[5].top = {.31f, .27f, .24f};
+        r[6].lights = {light("Sky", -28, 36, .56f, 4, 4, {.88f, .94f, 1})};
+        r[6].studio = 4;
+        r[6].strength = 1.35f;
+        r[7].strength = 1;
+        r[7].follow_camera = false;
+        r[8].environment = false;
+        r[8].lights = {light("Sun", -32, 6, 1.65f, 0, 0)};
         return value;
     }
 
+    void orient_lighting(render::SceneLighting &lighting, const std::array<float, 3> &back) {
+        if (!lighting.follow_camera) {
+            return;
+        }
+        const int side = lighting.y_up ? 2 : 1;
+        const float horizontal = lighting.y_up ? -back[2] : back[1];
+        const auto angle = std::hypot(back[0], horizontal) < 1.e-5f ? 0.f : std::atan2(horizontal, back[0]);
+        const float c = std::cos(angle), s = std::sin(angle) * (lighting.y_up ? -1.f : 1.f);
+        auto rotate = [&](auto &v) {
+            const auto x = v[0];
+            v[0] = c * x - s * v[side];
+            v[side] = s * x + c * v[side];
+        };
+        for (unsigned i = 0; i < lighting.count; ++i) {
+            auto &light = lighting.lights[i];
+            rotate(light.source);
+            if (light.source[3] > 0) {
+                rotate(light.axis_u);
+                rotate(light.axis_v);
+            }
+        }
+        lighting.follow_camera = false;
+    }
+
     bool validate_lighting(const RigOptions &rig, diagnostics::Failure &failure) {
+        const auto gain = [](float v) {
+            return std::isfinite(v) && v >= 0 && v <= 10;
+        };
+        const auto color = [](float v) {
+            return std::isfinite(v) && v >= 0 && v <= 1;
+        };
+        if (rig.studio < 0 || rig.studio > 5 || rig.backdrop < 0 || rig.backdrop > 2 || !gain(rig.diffuse_gain) ||
+            !gain(rig.specular_gain) || !gain(rig.background_gain) || rig.hdr_path.contains('\0') ||
+            rig.label.contains('\0') || !std::ranges::all_of(rig.top, color) ||
+            !std::ranges::all_of(rig.bottom, color)) {
+            failure = {"invalid_configuration", "Invalid preview environment"};
+            return false;
+        }
         if (!std::isfinite(rig.exposure) || !std::isfinite(rig.angle) || !std::isfinite(rig.strength) ||
             rig.strength < 0 || rig.lights.size() > max_stored_lights) {
             failure = {"invalid_configuration", "Invalid lighting rig"};
@@ -67,7 +139,8 @@ namespace qcodex::preview {
         return true;
     }
     bool validate_lighting(const LightingOptions &lighting, diagnostics::Failure &failure) {
-        if (lighting.preset < 0 || std::size_t(lighting.preset) >= lighting.rigs.size()) {
+        if (lighting.rigs.size() < lighting_presets.size() || lighting.rigs.size() > 128 || lighting.preset < 0 ||
+            std::size_t(lighting.preset) >= lighting.rigs.size()) {
             failure = {"invalid_configuration", "Invalid lighting preset"};
             return false;
         }
@@ -92,6 +165,18 @@ namespace qcodex::preview {
         const auto linear = [](float value) {
             return value <= .04045f ? value / 12.92f : std::pow((value + .055f) / 1.055f, 2.4f);
         };
+        out.asset_meter = rig.auto_exposure;
+        out.studio = rig.studio;
+        out.y_up = y_up;
+        out.follow_camera = rig.follow_camera;
+        out.diffuse_gain = rig.diffuse_gain;
+        out.specular_gain = rig.specular_gain;
+        out.background_gain = rig.background_gain;
+        out.backdrop = rig.background && rig.environment ? 0 : rig.backdrop;
+        for (unsigned i = 0; i < 3; ++i) {
+            out.background_top[i] = linear(rig.top[i]);
+            out.background_bottom[i] = linear(rig.bottom[i]);
+        }
         const auto source_basis = [y_up](Vector3 value) {
             if (y_up) {
                 return Vector3{value.x(), value.z(), -value.y()};

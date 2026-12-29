@@ -1,3 +1,4 @@
+#include <qcodex/measurement/scope.hpp>
 #include <qcodex/diagnostics/crash.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/render/device_cache.hpp>
@@ -7,6 +8,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <unordered_map>
 #include "pass_resource_key.hpp"
 
 namespace qcodex::render {
@@ -195,8 +197,8 @@ namespace qcodex::render {
             std::weak_ptr<const PassResource::Value> source;
             std::string key;
         };
-        std::map<const PassResource::Value *, ResourceIdentity> resource_keys;
-        std::map<std::string, std::weak_ptr<const ImmutableResourceAllocation>> resources;
+        std::unordered_map<const PassResource::Value *, ResourceIdentity> resource_keys;
+        std::unordered_map<std::string, std::weak_ptr<const ImmutableResourceAllocation>> resources;
         std::size_t publications = 0;
     };
     DeviceCache::DeviceCache(std::shared_ptr<vulkan::Context> context) : impl(std::make_unique<Impl>()) {
@@ -268,10 +270,13 @@ namespace qcodex::render {
                 qcodex::localization::message("message.device-cache.a_cached_module_needs_a_shader_artifact")};
             return false;
         }
-        return impl->shaders.get(
-            artifact->key, [&](std::shared_ptr<ShaderModule> &value, diagnostics::Failure &failure) {
+        return impl->shaders.get((artifact->module_hash.empty() ? artifact->key : artifact->module_hash),
+            [&](std::shared_ptr<ShaderModule> &value, diagnostics::Failure &failure) {
             return ShaderModule::open(impl->context, *artifact, value, failure);
-        }, operation_output, operation_failure, stop);
+        },
+            operation_output,
+            operation_failure,
+            stop);
     }
     bool DeviceCache::program(std::vector<shader::SharedArtifact> artifacts,
         std::shared_ptr<Program> &operation_output,
@@ -290,6 +295,7 @@ namespace qcodex::render {
         std::shared_ptr<GraphicsPipeline> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
+        QCODEX_MEASURE_SCOPE(Render::DeviceGraphics);
         if (!program || program->context() != impl->context) {
             operation_failure = diagnostics::Failure{"invalid_render_input",
                 qcodex::localization::message(

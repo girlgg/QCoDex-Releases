@@ -1,4 +1,4 @@
-#include <qcodex/export/exporter.hpp>
+#include "export_inputs.hpp"
 #include <qcodex/diagnostics/crash.hpp>
 #include <algorithm>
 #include <set>
@@ -12,11 +12,8 @@ namespace qcodex::exporting {
         operation_failure = wrong_input();
         return false;
     }
-    bool Exporter::prepare(const SourceData &,
-        const ExecuteRequest &,
-        std::unique_ptr<PreparedExport> &,
-        diagnostics::Failure &failure,
-        std::stop_token) {
+    bool Exporter::prepare(
+        const PrepareRequest &, std::unique_ptr<PreparedExport> &, diagnostics::Failure &failure, std::stop_token) {
         failure = wrong_input();
         return false;
     }
@@ -26,7 +23,8 @@ namespace qcodex::exporting {
         diagnostics::Failure &failure,
         std::stop_token stop) {
         std::unique_ptr<PreparedExport> prepared;
-        if (!prepare(data, request, prepared, failure, stop)) {
+        ExportInputs inputs;
+        if (!prepare({data, request, inputs}, prepared, failure, stop)) {
             return false;
         }
         return prepared->encode(output, failure, stop);
@@ -82,10 +80,14 @@ namespace qcodex::exporting {
     namespace detail {
         void register_cast(std::vector<ExportFactory> &);
         void register_fbx(std::vector<ExportFactory> &);
+        void register_map(std::vector<ExportFactory> &);
+        void register_unreal(std::vector<ExportFactory> &);
+        void register_blender(std::vector<ExportFactory> &);
         void register_gltf(std::vector<ExportFactory> &);
         void register_wav(std::vector<ExportFactory> &);
         void register_flac(std::vector<ExportFactory> &);
         void register_material_json(std::vector<ExportFactory> &);
+        void register_configuration(std::vector<ExportFactory> &);
         void register_original(std::vector<ExportFactory> &);
         void register_png(std::vector<ExportFactory> &);
         void register_dds(std::vector<ExportFactory> &);
@@ -96,10 +98,14 @@ namespace qcodex::exporting {
         detail::register_cast(factories);
         detail::register_fbx(factories);
         detail::register_gltf(factories);
+        detail::register_blender(factories);
+        detail::register_map(factories);
+        detail::register_unreal(factories);
         detail::register_wav(factories);
         detail::register_flac(factories);
         detail::register_material_json(factories);
         detail::register_original(factories);
+        detail::register_configuration(factories);
         detail::register_png(factories);
         detail::register_dds(factories);
         detail::register_generic(factories);

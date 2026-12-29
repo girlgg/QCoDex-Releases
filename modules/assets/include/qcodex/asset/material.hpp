@@ -7,8 +7,18 @@
 #include <qcodex/material/support.hpp>
 #include <memory>
 #include <span>
+#include <set>
 
 namespace qcodex::asset {
+    /// @brief 提供方核验的原始语义标识与槽号，槽号不是数组下标。
+    struct MaterialSourceBinding {
+        std::uint32_t semantic = 0, slot = 0;
+    };
+    /// @brief 原生字段 JSON 与资源绑定，图像关系由 MaterialData::texture_slots 唯一持有。
+    struct MaterialNativeFields {
+        std::string fields_json;
+        std::vector<MaterialSourceBinding> bindings;
+    };
     /**
      * @brief 原始材质槽及声明图像索引，无法解析时保留局部诊断。
      */
@@ -16,6 +26,13 @@ namespace qcodex::asset {
         std::uint32_t index = 0;
         std::optional<std::uint32_t> image;
         std::optional<DataDiagnostic> diagnostic;
+        /// @brief 提供方从绑定表读取的资源编号。允许多个，编号本身不声明用途。
+        std::vector<std::uint32_t> resources;
+    };
+    /// @brief 提供方核验的原生常量绑定。原始字节不推断数值类型和单位。
+    struct MaterialConstant {
+        std::uint32_t resource = 0, slot = 0;
+        std::vector<std::uint8_t> bytes;
     };
     /**
      * @brief 材质来源输入尚未请求、已准备或不可用的实际状态。
@@ -61,6 +78,9 @@ namespace qcodex::asset {
         std::string inspection_json;
         /// @brief 提供方已核验原始技术均混合颜色、读取深度及关闭深度写入。
         bool native_read_only_blend = false;
+        /// @brief 独立材质和模型通过 native_fields 请求的原始字段。
+        std::optional<MaterialNativeFields> native_fields;
+        std::vector<MaterialConstant> constants;
     };
     /**
      * @brief 材质声明图像、提供方私有读取载荷及局部诊断。
@@ -164,6 +184,33 @@ namespace qcodex::asset {
         std::vector<MaterialImage> images;
         /// @note 共享检查值，例如文档图像表。
         std::string inspection_json;
+        /// @brief 原始视觉环境提供的只读着色数据，布局仅由所属提供方与对应管线解释。
+        std::optional<ProviderPayload> shading_environment;
+        /// @brief 核验原生材质字段、唯一槽号、绑定与声明图像索引，不代替图像正文校验。
+        bool validate_native_fields(diagnostics::Failure &failure) const {
+            for (const auto &material : materials) {
+                if (!material.native_fields || material.native_fields->fields_json.empty() ||
+                    material.logical_key.empty() || material.logical_key.find('\0') != std::string::npos) {
+                    failure = {"invalid_content",
+                        localization::message("message.model-source.source_material_fields_or_references_are_invalid")};
+                    return false;
+                }
+                std::set<std::uint32_t> slots;
+                for (const auto &slot : material.texture_slots) {
+                    if (!slots.insert(slot.index).second || (slot.image && *slot.image >= images.size())) {
+                        failure = {"invalid_content", "Duplicate material slot or invalid image index"};
+                        return false;
+                    }
+                }
+                for (const auto &binding : material.native_fields->bindings) {
+                    if (!slots.contains(binding.slot)) {
+                        failure = {"invalid_content", "Native material binding refers to an undeclared slot"};
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
     };
     /**
      * @brief 材质准备面向几何预览或独立实例预览的明确用途。

@@ -1,0 +1,146 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.soft_flow",
+    "version": 1,
+    "name": "BF soft flow",
+    "description": "Frostbite premultiplied forward output",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": true,
+    "source": "soft_flow.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "softFlowVertex",
+    "fragment_entry": "softFlowForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 4
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "color_power",
+        "type": "vec3f",
+        "editable": true,
+        "required": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "depth_gain",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "radiance_scale",
+        "type": "vec3f",
+        "editable": true,
+        "required": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "noise_rate",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "fade_u",
+        "type": "vec2f",
+        "editable": true,
+        "required": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "fade_v",
+        "type": "vec2f",
+        "editable": true,
+        "required": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "opacity_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "cycle_rate",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "noise_gain",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

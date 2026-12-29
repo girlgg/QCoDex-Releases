@@ -63,6 +63,7 @@ namespace qcodex::exporting::gltf_document {
         unsigned componentType = 0;
         std::string type;
         std::optional<std::vector<float>> min, max;
+        std::optional<bool> normalized;
     };
     struct Buffer {
         std::size_t byteLength = 0;

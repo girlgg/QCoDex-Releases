@@ -25,12 +25,12 @@ namespace qcodex::exporting::detail {
     };
     template<class O> void add_generic(std::vector<ExportFactory> &factories, const ExporterInfo &info) {
         factories.push_back(source_factory<O, GenericSource>(info,
-            [info](const SourceData &data,
-                const ExecuteRequest &,
+            [info](const PrepareRequest &input,
                 const O &,
                 GenericSource &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token) {
+            const auto &data = input.source;
             if (!data.body) {
                 operation_failure = diagnostics::Failure{"unsupported_export_source",
                     localization::message(

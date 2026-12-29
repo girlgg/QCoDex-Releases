@@ -46,11 +46,42 @@ namespace qcodex::cli {
                 settings, options, settings_failure, runtime.settings.initial().rendering)) {
             return report_failure(errors, settings_failure);
         }
-        auto selected = materials.select(options.pipeline_kind);
-        const auto &backend = *selected;
+        if (!args.location.empty() || !args.resource_id.empty()) {
+            options.map_installation.emplace();
+            diagnostics::Failure failure;
+            if (!runtime.resolve_installation(
+                    args.location, args.resource_id, *options.map_installation, failure, stop, args.text_encoding)) {
+                return report_failure(errors, failure);
+            }
+        }
+        if (options.highest_visible_mips && !options.map_installation) {
+            return report_failure(
+                errors, diagnostics::Failure{"invalid_capture_settings", "Highest visible mips require a map source"});
+        }
+        std::shared_ptr<const asset::SourceAnimation> clip;
+        if (!args.preview().animation_document.empty()) {
+            if (!args.preview().material.empty()) {
+                return report_failure(errors,
+                    diagnostics::Failure{
+                        "invalid_render_input", "An explicit animation document requires a model document"});
+            }
+            qcodex::preview::Document document_input_value;
+            if (diagnostics::Failure document_input_failure; !preview::read_document(
+                    args.preview().animation_document, document_input_value, document_input_failure, stop)) {
+                return report_failure(errors, document_input_failure);
+            }
+            auto document = std::move(document_input_value);
+            const auto *animation =
+                std::get_if<std::shared_ptr<const asset::SourceAnimation>>(&document.snapshot->source);
+            if (!animation || !*animation) {
+                return report_failure(errors,
+                    diagnostics::Failure{
+                        "invalid_render_input", "Animation document does not contain a native animation source"});
+            }
+            clip = *animation;
+        }
         if (args.preview().operation == PreviewOperation::render) {
             application::RenderRequest request;
-            request.backend = selected;
             request.settings = std::move(options);
             request.output = args.output;
             request.first_frame = args.preview().first_frame;
@@ -95,28 +126,19 @@ namespace qcodex::cli {
                     request.playback = prepared.playback;
                 }
             }
-            if (!args.preview().animation_document.empty()) {
-                if (!args.preview().material.empty() || request.playback) {
-                    return report_failure(errors,
-                        diagnostics::Failure{
-                            "invalid_render_input", "An explicit animation document requires a model document"});
-                }
-                qcodex::preview::Document document_input_value;
-                if (diagnostics::Failure document_input_failure; !preview::read_document(
-                        args.preview().animation_document, document_input_value, document_input_failure, stop)) {
-                    return report_failure(errors, document_input_failure);
-                }
-                auto document = std::move(document_input_value);
-                const auto *animation =
-                    std::get_if<std::shared_ptr<const asset::SourceAnimation>>(&document.snapshot->source);
-                if (!animation) {
-                    return report_failure(errors,
-                        diagnostics::Failure{
-                            "invalid_render_input", "Animation document does not contain a native animation source"});
-                }
-                request.animation = *animation;
-                request.animation_mode = args.preview().render_animation_mode;
+            if (const auto *snapshot = std::get_if<std::shared_ptr<const preview::Snapshot>>(&request.source)) {
+                request.backend = materials.select(**snapshot, request.settings);
+            } else {
+                request.settings.automatic_pipeline = false;
+                request.backend = materials.select(request.settings.pipeline_kind);
             }
+            if (clip && request.playback) {
+                return report_failure(errors,
+                    diagnostics::Failure{
+                        "invalid_render_input", "An explicit animation document requires a model document"});
+            }
+            request.animation = clip;
+            request.animation_mode = args.preview().render_animation_mode;
             if (diagnostics::Failure validation; !application::validate_render_request(request, validation)) {
                 return report_failure(errors, validation);
             }
@@ -162,6 +184,8 @@ namespace qcodex::cli {
             material.algorithm = args.preview().material;
             material.program = args.preview().material_program.value_or("");
             material.label = material.algorithm;
+            options.automatic_pipeline = false;
+            const auto &backend = *materials.select(options.pipeline_kind);
             if (!preview::capture_material(material,
                     args.preview().primitive_shape,
                     args.output,
@@ -178,8 +202,11 @@ namespace qcodex::cli {
             }
         } else {
             preview::Document document;
-            if (!preview::read_document(args.preview().document, document, failure, stop) ||
-                !preview::capture_preview(*document.snapshot,
+            if (!preview::read_document(args.preview().document, document, failure, stop)) {
+                return report_failure(errors, failure);
+            }
+            const auto &backend = *materials.select(*document.snapshot, options);
+            if (!preview::capture_preview(std::move(document.snapshot),
                     args.output,
                     publisher,
                     options,
@@ -193,8 +220,9 @@ namespace qcodex::cli {
                     stop,
                     {},
                     {},
+                    std::move(clip),
                     {},
-                    {})) {
+                    {args.preview().time_seconds, args.preview().frame_rate, args.preview().render_animation_mode})) {
                 return report_failure(errors, failure);
             }
         }

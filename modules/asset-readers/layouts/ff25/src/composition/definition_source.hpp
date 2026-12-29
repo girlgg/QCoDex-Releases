@@ -4,6 +4,7 @@
 #include "../native/fastfile/package.hpp"
 #include "../native/fastfile/input_stamp.hpp"
 #include "../catalog/occurrence.hpp"
+#include "roster_names.hpp"
 #include <qcodex/composition/definitions.hpp>
 namespace qcodex::asset_readers::ff25 {
     /** @brief 当前来源的名称、角色和武器共用原生准备；仅串行使用，释放后不延长 arena 寿命。 */
@@ -11,8 +12,10 @@ namespace qcodex::asset_readers::ff25 {
         DefinitionSource(source::SourceContext game,
             asset::AssetRef anchor,
             std::shared_ptr<cache::ICache> memory,
-            std::shared_ptr<const ModelLayouts> layouts)
-            : game(std::move(game)), anchor(std::move(anchor)), packages(std::move(memory), std::move(layouts)) {}
+            std::shared_ptr<const ModelLayouts> layouts,
+            database::AssetRepository &artifacts)
+            : game(std::move(game)), anchor(std::move(anchor)),
+              packages(std::move(memory), std::move(layouts), &artifacts) {}
         bool open(const asset::AssetRef &,
             std::shared_ptr<const native::fastfile::PackageGraph> &,
             diagnostics::Failure &,
@@ -36,6 +39,10 @@ namespace qcodex::asset_readers::ff25 {
             }
             return result;
         }
+        bool browsing = false;
+        /// @brief 首扫名称与组装读取共用的有界语言表，最后一个并发来源完成后释放。
+        std::shared_ptr<catalog_detail::LocalizationCache> languages;
+        roster_names::LookupCache label_queries;
         double preparation_work = 0;
         source::SourceContext game;
         asset::AssetRef anchor;

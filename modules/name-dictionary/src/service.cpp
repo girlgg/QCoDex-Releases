@@ -113,10 +113,6 @@ namespace qcodex::names {
         if (!selected(view, id, sources, failure)) {
             return false;
         }
-        if (!id) {
-            failure = {"name_source_not_found", "No dictionary source is registered"};
-            return false;
-        }
         std::vector<database::DictionarySource> items;
         if (!view.dictionary_sources(items, failure)) {
             return false;
@@ -270,10 +266,6 @@ namespace qcodex::names {
         if (!database.read(view, failure, stop) || !selected(view, id, sources, failure)) {
             return false;
         }
-        if (!id) {
-            output = {};
-            return true;
-        }
         return view.dictionary_status(id, output, failure);
     }
     bool DictionaryService::page(
@@ -308,7 +300,7 @@ namespace qcodex::names {
                 result.status = *known_status;
             }
         }
-        if ((id && !result.status.identity.source_id && !view.dictionary_status(id, result.status, failure)) ||
+        if ((!result.status.identity.source_id && !view.dictionary_status(id, result.status, failure)) ||
             !view.dictionary_page(id, query, result.page, failure)) {
             return false;
         }
@@ -389,10 +381,6 @@ namespace qcodex::names {
         if (!database.read(view, failure, stop) || !selected(view, id, sources, failure)) {
             return false;
         }
-        if (!id) {
-            failure = {"name_source_not_found", "No dictionary source is registered"};
-            return false;
-        }
         CandidateView result;
         Snapshot snapshot;
         if (!view.dictionary_candidates(id, domain, key, result.candidates, failure) ||
@@ -412,8 +400,12 @@ namespace qcodex::names {
         std::stop_token stop,
         std::string_view domain) const {
         database::DictionarySource source;
-        if (!selected(source, operation_failure, stop)) {
-            return false;
+        {
+            database::ReadSession view;
+            if (!database.read(view, operation_failure, stop) ||
+                !selected_source_id(view, source.id, operation_failure)) {
+                return false;
+            }
         }
         if (!database.dictionary().select_name(source.id, domain, key, name, operation_failure, stop)) {
             return false;
@@ -429,9 +421,12 @@ namespace qcodex::names {
         ChoiceUpdate result;
         diagnostics::Failure failure;
         database::DictionarySource source;
-        if (!selected(source, failure, stop)) {
-            result.failure = std::move(failure);
-            return result;
+        {
+            database::ReadSession current;
+            if (!database.read(current, failure, stop) || !selected_source_id(current, source.id, failure)) {
+                result.failure = std::move(failure);
+                return result;
+            }
         }
         if (source.id != expected.source_id) {
             result.failure = diagnostics::Failure{"name_source_changed", "Selected dictionary source changed"};
@@ -661,6 +656,12 @@ namespace qcodex::names {
             if (!report.changed_files) {
                 return true;
             }
+            // 输入清单只决定本轮需要读取的文件，永远不决定词条的寿命。
+            std::erase_if(inputs, [&](const Input &input) {
+                const auto manifest = std::ranges::find(manifests, input.spec.path, &database::DictionaryInput::path);
+                return manifest != manifests.end() &&
+                    std::ranges::find(committed_inputs, *manifest) != committed_inputs.end();
+            });
             if (prepare_inputs && !prepare_inputs(inputs, failure)) {
                 return false;
             }
@@ -697,6 +698,7 @@ namespace qcodex::names {
                 batch_memory.observe(batch.capacity() * sizeof(database::DictionaryEntry), true);
                 return true;
             };
+            const auto asset24 = std::ranges::find(files, "native:24:asset", &DictionaryFile::domain);
             std::uint64_t skipped = 0, completed = 0;
             for (const auto &[physical, bindings] : groups) {
                 if (progress) {
@@ -707,7 +709,8 @@ namespace qcodex::names {
                 if (!local_file && !io::ReadOnlyFile::open(physical.first, remote_file, failure)) {
                     return false;
                 }
-                const auto accept_name = [&](std::string_view name, diagnostics::Failure &failure) {
+                const auto accept_name =
+                    [&](std::string_view name, std::uint64_t declared, diagnostics::Failure &failure) {
                     bool valid = false;
                     if (!detail::valid_name(name, valid, failure)) {
                         return false;
@@ -716,11 +719,18 @@ namespace qcodex::names {
                         ++skipped;
                         return true;
                     }
+                    bool accepted = false;
+                    const auto key = declared & 0x7fffffffffffffffULL;
                     for (const auto *binding : bindings) {
-                        const auto key = binding->spec.hash_name(name);
-                        if (key > INT64_MAX) {
-                            failure = {"invalid_name_key", "Provider dictionary key exceeds 63 bits"};
-                            return false;
+                        if (binding->spec.hash_name(name) != key) {
+                            continue;
+                        }
+                        accepted = true;
+                        const auto &domain = binding->spec.domain;
+                        if (domain == "native:24:asset" && std::ranges::any_of(bindings, [&](const auto *other) {
+                            return other->spec.domain == "asset" && other->spec.hash_name(name) == key;
+                        })) {
+                            continue;
                         }
                         const auto bytes =
                             sizeof(database::DictionaryEntry) + binding->spec.domain.size() + name.size();
@@ -728,11 +738,16 @@ namespace qcodex::names {
                             return false;
                         }
                         batch_bytes += bytes;
-                        batch.push_back({binding->spec.domain, key, std::string(name)});
+                        const auto exclusive =
+                            domain == "asset" && asset24 != files.end() && asset24->hash_name(name) != key;
+                        batch.push_back({exclusive ? "asset:25" : domain, key, std::string(name)});
                         batch_memory.observe(batch_bytes + batch.capacity() * sizeof(database::DictionaryEntry), true);
                         if (batch.size() == batch_size && !flush(failure)) {
                             return false;
                         }
+                    }
+                    if (!accepted) {
+                        ++skipped;
                     }
                     return true;
                 };
@@ -764,7 +779,17 @@ namespace qcodex::names {
                         ++skipped;
                         return true;
                     }
-                    return accept_name(row[1], failure);
+                    std::string_view field = row[0];
+                    if (field.starts_with("0x") || field.starts_with("0X")) {
+                        field.remove_prefix(2);
+                    }
+                    std::uint64_t declared;
+                    const auto parsed_key = std::from_chars(field.data(), field.data() + field.size(), declared, 16);
+                    if (parsed_key.ec != std::errc{} || parsed_key.ptr != field.data() + field.size()) {
+                        ++skipped;
+                        return true;
+                    }
+                    return accept_name(row[1], declared, failure);
                 })) {
                     return false;
                 }

@@ -146,17 +146,17 @@ namespace qcodex::materials::geometry {
                         return false;
                     }
 
-                    if (!mesh.uvs || !mesh.normals || !mesh.tangents) {
+                    if (!mesh.primary_uvs() || !mesh.normals || !mesh.tangents) {
                         unavailable.push_back(
                             qcodex::localization::message("message.projection.mesh_lacks_uv_normal_or_tangent_inputs"));
                         continue;
                     }
-                    const auto &uvs = *mesh.uvs;
+                    const auto &uvs = *mesh.primary_uvs();
                     const auto &normals = *mesh.normals;
                     const auto &tangents = *mesh.tangents;
                     std::vector<std::size_t> parents(mesh.positions.size());
                     std::iota(parents.begin(), parents.end(), std::size_t{0});
-                    for (const auto &triangle : mesh.triangles) {
+                    for (const auto &triangle : mesh.faces()) {
                         for (std::size_t n = 1; n < 3; ++n) {
                             const auto a = root(parents, triangle[0]);
                             const auto b = root(parents, triangle[n]);
@@ -164,12 +164,12 @@ namespace qcodex::materials::geometry {
                         }
                     }
                     std::map<std::size_t, std::vector<std::array<std::uint32_t, 3>>> components;
-                    for (const auto &triangle : mesh.triangles) {
+                    for (const auto &triangle : mesh.faces()) {
                         components[root(parents, triangle[0])].push_back(triangle);
                     }
                     islands += components.size();
                     std::map<std::size_t, std::vector<CentreHit>> centers;
-                    for (const auto &triangle : mesh.triangles) {
+                    for (const auto &triangle : mesh.faces()) {
                         const std::array<std::size_t, 3> indices{triangle[0], triangle[1], triangle[2]};
                         std::optional<Weights> weights;
                         std::optional<Weights> found_value;

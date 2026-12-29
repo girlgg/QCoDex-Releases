@@ -287,6 +287,21 @@ namespace qcodex::cli {
                     ++n;
                     continue;
                 }
+                if (arguments[n] == "--hide-empty-assemblies" && result.command == Command::catalog_query &&
+                    !result.query.hide_empty_assemblies) {
+                    result.query.hide_empty_assemblies = true;
+                    ++n;
+                    continue;
+                }
+                if (arguments[n] == "--assembly-only" &&
+                    (result.command == Command::catalog_refresh || result.command == Command::catalog_query)) {
+                    if (result.assembly_only) {
+                        return CommandLine{Command::invalid, "Repeated --assembly-only option"};
+                    }
+                    result.assembly_only = true;
+                    ++n;
+                    continue;
+                }
                 if (arguments[n] == "--definitions" && result.command == Command::catalog_refresh) {
                     if (result.refresh_definitions) {
                         return CommandLine{Command::invalid, "Repeated --definitions option"};
@@ -305,6 +320,10 @@ namespace qcodex::cli {
                     continue;
                 }
                 const auto key = arguments[n++];
+                if (key == "--implementation" && result.command == Command::material_data && !result.implementation) {
+                    result.implementation = true;
+                    continue;
+                }
                 if (key == "--shaders" && result.command == Command::material_data) {
                     if (result.shaders) {
                         return CommandLine{Command::invalid,
@@ -436,7 +455,11 @@ namespace qcodex::cli {
                     qcodex::localization::message(
                         "message.commands.catalog_commands_require_source_or_resource_content_reads_also_require_asset")};
             }
-            if (result.command == Command::material_data && (result.all_images || result.mip) && !result.images) {
+            if (result.assembly_only && result.refresh_definitions) {
+                return CommandLine{Command::invalid, "--assembly-only cannot be combined with --definitions"};
+            }
+            if (result.command == Command::material_data && (result.all_images || result.mip) && !result.images &&
+                !result.implementation) {
                 return CommandLine{
                     Command::invalid, qcodex::localization::message("message.commands.all_images_mip_requires_images")};
             }
@@ -446,8 +469,14 @@ namespace qcodex::cli {
                     qcodex::localization::message(
                         "message.commands.exact_name_lookup_requires_name_domain_name_key_and_name_bits")};
             }
-            if (result.catalog_page.has_value() != result.catalog_generation.has_value() ||
-                (result.catalog_page && result.query.cursor)) {
+            if (result.query.hide_empty_assemblies && !result.assembly_only) {
+                return CommandLine{Command::invalid, "--hide-empty-assemblies requires --assembly-only"};
+            }
+            if (result.assembly_only && result.query.cursor) {
+                return CommandLine{Command::invalid, "Use --page for assembly browsing"};
+            }
+            if ((!result.assembly_only && result.catalog_page && !result.catalog_generation) ||
+                (!result.catalog_page && result.catalog_generation) || (result.catalog_page && result.query.cursor)) {
                 return CommandLine{Command::invalid,
                     qcodex::localization::message(
                         "message.commands.page_location_requires_page_and_generation_without_cursor")};

@@ -85,7 +85,10 @@ namespace qcodex::preview {
             labels.labels.reserve(receipt->label_baseline.size());
             for (const auto &base : receipt->label_baseline) {
                 if (base.key) {
-                    keys.push_back({base.target.kind == asset::LabelKind::bone ? "bone" : "asset", *base.key});
+                    keys.push_back({base.target.kind == asset::LabelKind::bone ? "bone"
+                            : receipt->label_domain.empty()                    ? "asset"
+                                                                               : receipt->label_domain,
+                        *base.key});
                     targets.push_back({result->sources.size(), labels.labels.size()});
                 }
                 labels.labels.push_back({base.target, base.value});

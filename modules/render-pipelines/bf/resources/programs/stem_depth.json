@@ -1,0 +1,43 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.stem_depth",
+    "version": 1,
+    "name": "BF stem depth",
+    "description": "Frostbite independent position stream for OpaqueZOnly",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "plant.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "stemDepth",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "plant_layout",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false,
+    "program_variants": [
+      {"key": "plant_matrix_wind", "when_u32": {"plant_layout": 10}, "vertex_entry": "matrixWindStemDepth"},
+      {
+        "key": "plant_parts",
+        "when_u32": {
+          "plant_layout": 1
+        },
+        "vertex_entry": "partStemDepth"
+      }
+    ]
+  }
+}

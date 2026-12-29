@@ -197,6 +197,21 @@ namespace qcodex::application {
         request->SetURL(std::move(url));
         request->SetResponseSizeLimit(release.size);
         request->SetResponseFile(destination);
+        request->SetFileValidation(release.sha256,
+            [expected = release.sha256, length = release.size](
+                const auto &path, diagnostics::Failure &failure, std::stop_token stop) {
+            io::ReadOnlyFile input;
+            std::string digest;
+            if (!io::ReadOnlyFile::open(path, input, failure) || !crypto::sha256_file(input, digest, failure, stop) ||
+                !input.verify(failure)) {
+                return false;
+            }
+            if (input.opened_observation().size != length || digest != expected) {
+                failure = {"http_content_mismatch", "Release archive size or SHA-256 differs from metadata"};
+                return false;
+            }
+            return true;
+        });
         request->SetResumeEnabled(true);
         request->SetParallelTransferEnabled(true);
         if (progress) {

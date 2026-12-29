@@ -10,6 +10,7 @@
 #include <qcodex/materials/compiler.hpp>
 #include <qcodex/pipeline/workbench.hpp>
 #include <qcodex/pipeline/ff.hpp>
+#include <qcodex/pipeline/bf.hpp>
 #include <qcodex/renderdoc/capture.hpp>
 
 #include <qcodex/desktop/entry.hpp>
@@ -66,6 +67,7 @@ namespace qcodex::app {
 
         bool needs_material_services(const cli::CommandLine &request) {
             return request.command == cli::Command::desktop || request.command == cli::Command::material_scan ||
+                (request.command == cli::Command::material_data && request.implementation) ||
                 request.command == cli::Command::preview_audit ||
                 (request.command == cli::Command::preview &&
                     (request.preview().operation == cli::PreviewOperation::capture ||
@@ -293,10 +295,11 @@ namespace qcodex::app {
             }
             if (!materials.shaders) {
                 materials.shaders =
-                    std::make_shared<shader::CompilerCache>(runtime->cpu_memory, root / L"cache" / L"shaders" / L"v1");
+                    std::make_shared<shader::CompilerCache>(runtime->cpu_memory, root / L"cache" / L"shaders" / L"v2");
                 materials.shaders->bind(runtime->jobs);
-                std::vector<material::Bundle> bundles{material_library::material_bundle()};
+                std::vector<material::Bundle> bundles{material_library::material_bundle(), pipeline::bf_programs()};
                 materials.compiler = std::make_shared<const materials::Compiler>(std::move(bundles), materials.shaders);
+                materials.bf = pipeline::make_bf(materials.compiler);
                 materials.ff = pipeline::make_ff(materials.compiler);
                 materials.workbench = pipeline::make_workbench(materials.compiler);
             }
@@ -331,7 +334,8 @@ namespace qcodex::app {
                     runtime->exports,
                     runtime->sequence_library,
                     *runtime->characters,
-                    *runtime->weapons},
+                    *runtime->weapons,
+                    *runtime->composition_graph},
                 runtime->jobs,
                 runtime->settings,
                 materials,
@@ -454,6 +458,7 @@ namespace qcodex::app {
                     this->runtime->jobs.shutdown();
                 }
                 this->frontend.reset();
+                this->materials.bf.reset();
                 this->materials.ff.reset();
                 this->materials.workbench.reset();
                 this->materials.compiler.reset();

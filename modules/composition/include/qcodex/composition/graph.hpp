@@ -47,7 +47,7 @@ namespace qcodex::composition {
         std::optional<std::string> provenance;
         /// @brief 该部件绑定坐标至组合模型坐标的实际参考变换；未完成挂接时为空。
         std::optional<asset::BoneTransform> placement;
-        /// @brief 来源骨索引至 weapon_skeleton 骨索引的完整映射；未完成绑定时为空。
+        /// @brief 来源骨索引至实际角色或武器组合骨架索引的完整映射；未完成绑定时为空。
         std::vector<std::uint32_t> bone_map;
         GraphRole role = GraphRole::geometry;
     };
@@ -135,6 +135,10 @@ namespace qcodex::composition {
         std::optional<asset::AssetRef> character_head, character_body;
         /// @brief 对原生武器部件键消歧的完整来源；不改变附件选择或原生挂点。
         std::vector<asset::AssetRef> weapon_models;
+        /// @brief 请求可交付的原生参考放置和骨骼映射，不允许仅有成员关系的图替代。
+        bool require_assembly = false;
+        /// @brief 显式指定皮肤的头身组合，即使两组共享模型也不回退到另一组。
+        std::optional<CharacterKind> character_kind;
     };
     /**
      * @brief 组装图节点、边及实际解析覆盖计数。
@@ -149,6 +153,8 @@ namespace qcodex::composition {
         std::uint32_t schema_version = 2;
         std::string resource_id, root;
         std::optional<std::string> operator_ref, skin;
+        /// @brief 单项导出使用的工程身份与文件名。原始定义引用仍保存在 roots。
+        std::optional<std::string> selection_id, display_name;
         std::vector<GraphNode> nodes;
         std::vector<GraphEdge> edges;
         std::vector<SkinVariant> skin_list;

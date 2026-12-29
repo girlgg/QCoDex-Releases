@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/asset/script_graph.hpp>
 #include <qcodex/asset/source.hpp>
 
 namespace qcodex::asset_readers::ff25::catalog_detail {
@@ -19,6 +20,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
         return bytes;
     }
+    inline std::uint64_t property_cost(const std::vector<asset::SourceProperty> &fields) {
+        auto bytes = container_cost(fields);
+        for (const auto &field : fields) {
+            bytes += field.name.capacity() + std::visit([](const auto &values) {
+                return values.capacity() * sizeof(typename std::decay_t<decltype(values)>::value_type);
+            }, field.value);
+        }
+        return bytes;
+    }
     inline std::uint64_t mesh_cost(const asset::MeshData &v) {
         auto bytes = container_cost(v.positions) + container_cost(v.triangles) + container_cost(v.payload.bytes);
         if (v.normals) {
@@ -27,8 +37,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         if (v.tangents) {
             bytes += container_cost(*v.tangents);
         }
-        if (v.uvs) {
-            bytes += container_cost(*v.uvs);
+        bytes += container_cost(v.uv_layers) + container_cost(v.color_layers) + property_cost(v.source_properties);
+        for (const auto &layer : v.uv_layers) {
+            bytes += container_cost(layer);
+        }
+        for (const auto &layer : v.color_layers) {
+            bytes += container_cost(layer);
         }
         if (v.skin) {
             bytes += container_cost(v.skin->joints) + container_cost(v.skin->weights);
@@ -39,6 +53,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         auto bytes = container_cost(v.materials) + container_cost(v.images) + container_cost(v.model_slots) +
             v.inspection_json.capacity();
         for (const auto &material : v.materials) {
+            if (material.native_fields) {
+                bytes +=
+                    material.native_fields->fields_json.capacity() + container_cost(material.native_fields->bindings);
+            }
             bytes += container_cost(material.payload.bytes) + material.inspection_json.capacity() +
                 material.texture_slots.capacity() * 512;
         }
@@ -54,7 +72,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             512;
     }
     inline std::uint64_t content_cost(const asset::SourceRecord &v) {
-        return sizeof(v) + receipt_cost(v) + container_cost(v.record.bytes) +
+        return sizeof(v) + receipt_cost(v) + (v.script_graph ? v.script_graph->bytes : 0) +
+            container_cost(v.record.bytes) +
             (v.record.fields.capacity() + v.record.dependencies.capacity() + v.record.diagnostics.capacity()) * 512;
     }
     inline std::uint64_t content_cost(const asset::SourceImage &v) {
@@ -66,7 +85,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         for (const auto &mesh : v.model.meshes) {
             bytes += mesh_cost(mesh);
         }
+        bytes += property_cost(v.model.source_properties);
         if (v.model.skeleton) {
+            bytes += property_cost(v.model.skeleton->source_properties);
+            for (const auto &bone : v.model.skeleton->bones) {
+                bytes += property_cost(bone.source_properties);
+            }
             bytes += v.model.skeleton->bones.capacity() * 512 + container_cost(v.model.skeleton->payload.bytes);
         }
         if (v.appearance) {
@@ -75,9 +99,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         return bytes;
     }
     inline std::uint64_t content_cost(const asset::SourceScene &v) {
-        auto bytes = sizeof(v) + receipt_cost(v) + container_cost(v.scene.meshes) + container_cost(v.scene.instances) +
-            container_cost(v.scene.model_instances) + v.scene.models.capacity() * 512 +
-            v.scene.material_keys.capacity() * 512;
+        auto bytes = sizeof(v) + receipt_cost(v) +
+            v.scene.meshes.size() * (sizeof(asset::MeshData) + sizeof(std::shared_ptr<const asset::MeshData>)) +
+            container_cost(v.scene.instances) + container_cost(v.scene.model_instances) +
+            v.scene.models.capacity() * 512 + v.scene.material_keys.capacity() * 512;
         for (const auto &mesh : v.scene.meshes) {
             bytes += mesh_cost(mesh);
         }

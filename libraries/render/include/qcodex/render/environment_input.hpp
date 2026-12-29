@@ -14,6 +14,7 @@ namespace qcodex::render {
         std::shared_ptr<const render::Environment> environment;
         std::shared_ptr<io::ReadOnlyFile> file;
         std::optional<std::filesystem::path> path;
+        int studio = 0;
         bool verify(diagnostics::Failure &operation_failure) const {
             if (file) {
                 if (!file->verify(operation_failure)) {
@@ -27,5 +28,6 @@ namespace qcodex::render {
         std::shared_ptr<memory::Budget>,
         EnvironmentInput &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token);
+        std::stop_token,
+        int studio = 0);
 } // namespace qcodex::render

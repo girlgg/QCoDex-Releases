@@ -24,11 +24,12 @@ namespace qcodex::asset_readers {
         class Definitions final : public composition::IDefinitions {
         public:
             Definitions(const catalog::Service &catalog,
+                database::AssetRepository &artifacts,
                 const assets::SourceService &sources,
                 std::shared_ptr<cache::ICache> memory,
                 std::shared_ptr<const ff25::ModelLayouts> layouts)
                 : sources(sources), ff24(ff24::make_definitions(catalog, memory)),
-                  ff25(ff25::make_definitions(catalog, sources, std::move(memory), std::move(layouts))) {}
+                  ff25(ff25::make_definitions(catalog, artifacts, sources, std::move(memory), std::move(layouts))) {}
             bool supports(const source::FormatIdentity &identity) const override {
                 return ff24->supports(identity) || ff25->supports(identity);
             }
@@ -93,6 +94,16 @@ namespace qcodex::asset_readers {
                     }
                 }
                 return {};
+            }
+            composition::CharacterPair next_preview(const asset::AssetRef &root,
+                const composition::CharacterSkin &skin,
+                const composition::CharacterPair &pair) const override {
+                for (const auto &provider : providers) {
+                    if (provider->supports(root.identity)) {
+                        return provider->next_preview(root, skin, pair);
+                    }
+                }
+                return pair;
             }
             bool read_asset(const source::SourceContext &game,
                 const asset::AssetRef &ref,
@@ -384,10 +395,11 @@ namespace qcodex::asset_readers {
         return ff25::make_offline_sequence(c);
     }
     std::unique_ptr<composition::IDefinitions> make_definitions(const catalog::Service &catalog,
+        database::AssetRepository &artifacts,
         const assets::SourceService &sources,
         std::shared_ptr<cache::ICache> memory,
         std::shared_ptr<const ff25::ModelLayouts> layouts) {
-        return std::make_unique<Definitions>(catalog, sources, std::move(memory), std::move(layouts));
+        return std::make_unique<Definitions>(catalog, artifacts, sources, std::move(memory), std::move(layouts));
     }
 
 } // namespace qcodex::asset_readers

@@ -86,7 +86,7 @@ namespace qcodex::exporting::detail {
         Transaction &transaction,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        const auto &data = std::get<asset::AudioDecoded>(prepared.source.data);
+        const auto &data = std::get<asset::AudioDecoded>(prepared.source->data);
         std::filesystem::path file;
         if (!transaction.primary("wav", file, operation_failure)) {
             return false;
@@ -104,13 +104,12 @@ namespace qcodex::exporting::detail {
     void register_wav(std::vector<ExportFactory> &factories) {
         factories.push_back(source_factory<AudioConfiguration, AudioExport>(
             {"builtin.audio.wav", localization::message("message.service.wav_audio"), "qcodex.audio", "wav"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
+            [](const PrepareRequest &input,
                 const AudioConfiguration &options,
                 AudioExport &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) {
-            return prepare_audio(data, request, operation_output, operation_failure, stop);
+            return prepare_audio(input, operation_output, operation_failure, stop);
         },
             [](AudioExport &prepared,
                 const AudioConfiguration &options,

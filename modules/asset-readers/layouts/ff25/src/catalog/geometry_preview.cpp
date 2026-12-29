@@ -34,8 +34,8 @@
 
 namespace qcodex::asset_readers::ff25::catalog_detail {
     namespace ff = native::fastfile;
-    void describe_model_origin(
-        asset::SourceModel &result, const source::SourceContext &installation, const ff::LoadedZone &zone) {
+    void describe_geometry_origin(
+        asset::GeometryOrigin &result, const source::SourceContext &installation, const ff::LoadedZone &zone) {
         const auto revision = zone.session->wire_body().source_changelist;
         if (revision) {
             result.effective_changelist = revision;
@@ -45,7 +45,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         if (parent.is_absolute() && (parent == root || parent.parent_path() == root)) {
             for (const auto *folder : {L"cod25", L"cod26", L"sp26"}) {
                 if (io::filename_equals(parent.filename(), folder)) {
-                    result.installation_candidate = parent.filename().string();
+                    result.installation_candidate = std::filesystem::path(folder).string();
                     break;
                 }
             }
@@ -196,6 +196,44 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             return used_images;
         }
 
+        /// @brief 分布图独立使用原生 mip 0，不跟随地形绘制、视点或地图纹理预算。
+        bool prepare_world_colors(const ff::PackageGraph &graph,
+            ff::zone::View root,
+            const catalog::IReferences &references,
+            const native::StreamReader &extract,
+            native::MaterialReader &reader,
+            std::optional<asset::AssetRef> &source,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            native::WorldColorDistribution distribution;
+            if (!native::read_world_color_distribution(graph, root, distribution, failure)) {
+                return false;
+            }
+            std::optional<asset::MaterialImage> grid;
+            if (distribution.image) {
+                native::ImageInput input;
+                asset::ImageReadOptions options;
+                options.mip = 0;
+                auto &image = grid.emplace();
+                if (!typed_record_ref(
+                        graph, *distribution.image, ff::zone::image_kind, 0xb35135fa, references, source, failure) ||
+                    !native::image_input(graph, *distribution.image, input, failure, stop) ||
+                    !native::read_image(input, options, extract, image.description, failure, stop)) {
+                    return false;
+                }
+                const auto &data = image.description;
+                if (!source || data.diagnostic || data.dimension != asset::ImageDimension::d2 ||
+                    data.array_layers != 1 || data.width != distribution.dimension ||
+                    data.height != distribution.dimension || data.selected_mip != 0 || data.native_payload().empty()) {
+                    failure = {"invalid_image", "Expected a frozen square color distribution at mip zero"};
+                    return false;
+                }
+                image.source_asset_id = source->asset_id;
+            }
+            reader.set_world_colors(distribution.value, distribution.mapping, std::move(grid));
+            return true;
+        }
+
         /// @brief 将地形图层与实际放置的投影贴花所用纹理冻结到场景。
         bool prepare_world_terrain_texture_bindings(const ff::PackageGraph &graph,
             ff::zone::View root,
@@ -234,6 +272,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             asset::ImageReadOptions image_options;
             image_options.native_max_edge = options.image_options.native_max_edge;
+            if (options.select_model_lods && !scene.surface_textures.empty()) {
+                // FF 地表数组按同格式的最大边长平铺。最坏 BC7 每像素一字节，按使用槽预留一次上传总量。
+                // 不改变 AVT 页、VHM 高度、分布图或普通模型的目标 mip。
+                const auto slots = static_cast<std::uint64_t>(std::ranges::count(used_images, true));
+                const auto &policy = graph.memory_budget()->policy();
+                const auto limit = policy.gpu ? (std::min)(policy.gpu, policy.in_flight) : policy.in_flight;
+                std::uint32_t edge = 16384;
+                while (edge > 4 && slots * edge * edge > limit) {
+                    edge /= 2;
+                }
+                image_options.native_max_edge = (std::min)(image_options.native_max_edge.value_or(edge), edge);
+                QCODEX_MEASURE_COUNT(Ff25::TerrainArrayTextureSlots, slots);
+                QCODEX_MEASURE_COUNT(Ff25::TerrainArrayMaximumEdge, *image_options.native_max_edge);
+            }
             std::map<std::string, std::shared_ptr<const asset::ImageData>> loaded;
             for (std::size_t i = 0; i < native_bindings.referenced_images.size(); ++i) {
                 if (stop.stop_requested()) {
@@ -6059,6 +6111,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
         /** @brief 沿 World 候选和同区 code_post_gfx 冻结反射探针的普通预览输入。 */
         bool read_world_reflection_probes(const ff::PackageGraph &graph,
+            const auto &before_partition,
             ff::zone::View header,
             native::WorldTransientSources &transients,
             ff::PackageRequest &request,
@@ -6114,11 +6167,30 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             result.partitions.reserve(by_partition.size());
             std::map<std::uint16_t, std::map<std::uint16_t, std::vector<asset::SceneReflectionProbe *>>>
                 octahedron_uses;
+            // 同区图像趁分区仍活动时解出。跨区引用延后，最终按原分区、图像顺序发布。
+            using ImageAddress = std::pair<std::uint32_t, std::uint16_t>;
+            std::map<ImageAddress, std::optional<std::uint32_t>> prepared;
+            const auto read_images = [&](std::uint32_t index,
+                                         const native::WorldZoneSource &source,
+                                         const auto &images,
+                                         diagnostics::Failure &issue) {
+                if (!prepare_reflection_octahedra(
+                        source, references, extract, images, result.octahedra, diagnostics, issue, stop)) {
+                    return false;
+                }
+                for (const auto &[image, targets] : images) {
+                    prepared.emplace(ImageAddress{index, image}, targets.front()->octahedron);
+                }
+                return true;
+            };
             for (const auto &[index, selected] : by_partition) {
                 native::WorldZoneSource source;
                 asset::SceneReflectionProbePartition partition;
                 std::vector<native::WorldProbeOctahedronAddress> image_addresses;
                 image_addresses.reserve(selected.size());
+                if (!before_partition(index, failure)) {
+                    return false;
+                }
                 if (!transients.resolve(*world, index, source, failure) ||
                     !read_reflection_probe_partition(
                         source, selected, addresses, references, partition, image_addresses, failure, stop)) {
@@ -6132,8 +6204,38 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         octahedron_uses[address.partition][address.image].push_back(&probes[i]);
                     }
                 }
+                if (index < native::WorldProbeOctahedronAddress::world_images) {
+                    const auto same = octahedron_uses.find(static_cast<std::uint16_t>(index));
+                    if (same != octahedron_uses.end()) {
+                        diagnostics::Failure issue;
+                        if (!read_images(index, source, same->second, issue)) {
+                            if (!asset::isolatable_content_error(issue.code)) {
+                                failure = std::move(issue);
+                                return false;
+                            }
+                            diagnostics.push_back(
+                                {issue.code, localization::Text("FF25 reflection octahedron: ") + issue.message});
+                        }
+                    }
+                }
             }
-            for (const auto &[index, images] : octahedron_uses) {
+            for (auto &[index, images] : octahedron_uses) {
+                std::map<std::uint16_t, std::vector<asset::SceneReflectionProbe *>> pending;
+                if (index != native::WorldProbeOctahedronAddress::world_images) {
+                    for (auto &[image, targets] : images) {
+                        const auto found = prepared.find({index, image});
+                        if (found == prepared.end()) {
+                            pending.emplace(image, targets);
+                        } else {
+                            for (auto *target : targets) {
+                                target->octahedron = found->second;
+                            }
+                        }
+                    }
+                    if (pending.empty()) {
+                        continue;
+                    }
+                }
                 diagnostics::Failure texture_failure;
                 if (index == native::WorldProbeOctahedronAddress::world_images) {
                     if (prepare_world_reflection_octahedra(graph,
@@ -6154,14 +6256,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         texture_failure = {
                             "invalid_content", "FF25 reflection octahedron points outside the World partition table"};
                     } else if (transients.resolve(*world, index, source, texture_failure) &&
-                        prepare_reflection_octahedra(source,
-                            references,
-                            extract,
-                            images,
-                            result.octahedra,
-                            diagnostics,
-                            texture_failure,
-                            stop)) {
+                        read_images(index, source, pending, texture_failure)) {
                         continue;
                     }
                 }
@@ -6172,6 +6267,21 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 diagnostics.push_back({texture_failure.code,
                     localization::Text("FF25 reflection octahedron: ") + texture_failure.message});
             }
+
+            std::vector<asset::SceneImageSource> ordered;
+            ordered.reserve(result.octahedra.size());
+            for (const auto &[partition, images] : octahedron_uses) {
+                for (const auto &[image, targets] : images) {
+                    const auto binding = targets.front()->octahedron;
+                    if (binding) {
+                        for (auto *target : targets) {
+                            target->octahedron = static_cast<std::uint32_t>(ordered.size());
+                        }
+                        ordered.push_back(std::move(result.octahedra[*binding]));
+                    }
+                }
+            }
+            result.octahedra = std::move(ordered);
 
             // MP/SP 原 World PS 的 t45/t46。两个原图在各自地区的 code_post_gfx 中声明。
             constexpr std::array<std::uint64_t, 2> keys{0x437239e791934bd2ull, 0x4d8477a5e2e4d40aull};
@@ -6240,35 +6350,30 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             return true;
         }
 
-        /** @brief 以 World 的表面分区和绘制层号为准，绑定各分区中实际声明的光照图和 UV。 */
-        bool read_world_surface_lightmaps(const ff::PackageGraph &graph,
-            ff::zone::View header,
-            const catalog::IReferences &references,
-            native::WorldTransientSources &transients,
-            asset::SourceGeometryPreview &preview,
+        struct LightmapReceiver {
+            std::uint32_t mesh, world_layer, offset, vertices, source_slot;
+        };
+        using SurfaceReceivers = std::map<std::uint32_t, std::vector<LightmapReceiver>>;
+        using BakedPlacements = std::map<std::uint32_t, std::vector<asset::SceneBakedPlacement>>;
+
+        /** @brief 仅从世界常驻表收集接收面，不在遍历时打开外部分区。 */
+        bool collect_lightmap_receivers(const ff::PackageGraph &graph,
+            ff::zone::View world,
+            const native::WorldSourceLayout &world_layout,
+            const asset::SourceGeometryPreview &preview,
+            ff::zone::View &table,
+            SurfaceReceivers &by_partition,
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using ff::zone::View;
-            std::optional<View> world;
-            if (!native::resolve_world_body(graph, header, world, failure)) {
-                return false;
-            }
-            if (!world) {
-                return true;
-            }
-            native::WorldSourceLayout world_layout;
-            if (!native::world_source_layout(graph, *world, world_layout, failure)) {
-                return false;
-            }
             const auto &input_layout = *world_layout.draw_inputs->element;
             const auto &surface_field = *input_layout.child("surfaces");
             const auto &draw_field = *input_layout.child("surface_draw");
             const auto &partition_field = *input_layout.child("surface_partitions");
             const auto &surface_wire = surface_field.element->wire;
             const auto &draw_wire = draw_field.element->wire;
-            View table;
             std::optional<View> surface_rows, draw_rows, zone_ids;
-            if (!graph.subview(*world, world_layout.draw_inputs->offset, input_layout.wire.size, table, failure) ||
+            if (!graph.subview(world, world_layout.draw_inputs->offset, input_layout.wire.size, table, failure) ||
                 !graph.resolve(table, surface_field.offset, surface_rows, failure) ||
                 !graph.resolve(table, draw_field.offset, draw_rows, failure) ||
                 !graph.resolve(table, partition_field.offset, zone_ids, failure)) {
@@ -6292,10 +6397,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
 
-            struct Receiver {
-                std::uint32_t mesh, world_layer, offset, vertices, source_slot;
-            };
-            std::map<std::uint32_t, std::vector<Receiver>> by_partition;
             for (const auto &placement : preview.scene.instances) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
@@ -6334,171 +6435,158 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 by_partition[zone].push_back({placement.mesh_index, layer, coordinates, vertices, vertex_source});
             }
-            std::map<std::uint32_t, ff::ByteSpan> shared_vertices;
-            for (const auto &[partition, receivers] : by_partition) {
+            return true;
+        }
+
+        /** @brief 借用当前分区读取表面 UV 和图层。跨区只保留世界主表的顶点视图。 */
+        bool read_partition_lightmaps(const ff::PackageGraph &graph,
+            ff::zone::View table,
+            const native::WorldSourceLayout &world_layout,
+            const native::WorldZoneSource &zone_source,
+            std::uint32_t partition,
+            const std::vector<LightmapReceiver> &receivers,
+            std::map<std::uint32_t, ff::ByteSpan> &shared_vertices,
+            const catalog::IReferences &references,
+            asset::SourceGeometryPreview &preview,
+            diagnostics::Failure &zone_failure,
+            std::stop_token stop) {
+            using ff::zone::View;
+            const auto &input_layout = *world_layout.draw_inputs->element;
+            const auto &owner = *zone_source.graph;
+            const auto zone = zone_source.root;
+            const auto *partition_layout = native::world_partition_layout(owner, zone, zone_failure);
+            if (!partition_layout) {
+                return false;
+            }
+            const auto &draw = *partition_layout->child("draw");
+            const auto &atlas_field = *partition_layout->child("descriptors");
+            std::optional<View> atlas;
+            if (!owner.resolve(zone, atlas_field.offset, atlas, zone_failure)) {
+                return false;
+            }
+            if (!atlas) {
+                return true;
+            }
+            const auto *atlas_layout = native::world_surface_atlas_layout(atlas_field, atlas->size);
+            if (!atlas_layout) {
+                zone_failure = {"unsupported_layout", "FF25 surface lightmap differs from the verified layout"};
+                return false;
+            }
+            ff::ByteSpan descriptors;
+            if (!owner.bytes(*atlas, descriptors, zone_failure)) {
+                return false;
+            }
+            // MP 0847b0bf–0847b102 / SP 082fa9ff–082faa42 publish each local atlas at first + local index.
+            const auto &wire = atlas_layout->wire;
+            const auto owner_partition =
+                ff::zone::decode<std::uint32_t>(descriptors.subspan(wire.at("partition_index"), 4));
+            const auto layer_count = ff::zone::decode<std::uint32_t>(descriptors.subspan(wire.at("layer_count"), 4));
+            const auto first_world_layer =
+                ff::zone::decode<std::uint32_t>(descriptors.subspan(wire.at("first_world_layer"), 4));
+            if (owner_partition != partition || layer_count > *atlas_layout->child("descriptor_sets")->fixed_count ||
+                std::uint64_t(first_world_layer) + layer_count > std::numeric_limits<std::uint32_t>::max()) {
+                zone_failure = {"invalid_content", "FF25 surface lightmap partition or atlas range is invalid"};
+                return false;
+            }
+            std::optional<ff::ByteSpan> zone_vertices;
+            std::map<std::uint32_t, std::optional<asset::SceneSurfaceLightmap>> loaded;
+            for (const auto &receiver : receivers) {
                 if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
+                    zone_failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto read_partition = [&](diagnostics::Failure &zone_failure) -> bool {
-                    native::WorldZoneSource source;
-                    if (!transients.resolve(*world, partition, source, zone_failure)) {
-                        return false;
-                    }
-                    const auto &owner = *source.graph;
-                    const auto zone = source.root;
-                    const auto *partition_layout = native::world_partition_layout(owner, zone, zone_failure);
-                    if (!partition_layout) {
-                        return false;
-                    }
-                    const auto &draw = *partition_layout->child("draw");
-                    const auto &atlas_field = *partition_layout->child("descriptors");
-                    std::optional<View> atlas;
-                    if (!owner.resolve(zone, atlas_field.offset, atlas, zone_failure)) {
-                        return false;
-                    }
-                    if (!atlas) {
-                        return true;
-                    }
-                    const auto *atlas_layout = native::world_surface_atlas_layout(atlas_field, atlas->size);
-                    if (!atlas_layout) {
-                        zone_failure = {"unsupported_layout", "FF25 surface lightmap differs from the verified layout"};
-                        return false;
-                    }
-                    ff::ByteSpan descriptors;
-                    if (!owner.bytes(*atlas, descriptors, zone_failure)) {
-                        return false;
-                    }
-                    // MP 0847b0bf–0847b102 / SP 082fa9ff–082faa42 publish each local atlas at first + local index.
-                    const auto &wire = atlas_layout->wire;
-                    const auto owner_partition =
-                        ff::zone::decode<std::uint32_t>(descriptors.subspan(wire.at("partition_index"), 4));
-                    const auto layer_count =
-                        ff::zone::decode<std::uint32_t>(descriptors.subspan(wire.at("layer_count"), 4));
-                    const auto first_world_layer =
-                        ff::zone::decode<std::uint32_t>(descriptors.subspan(wire.at("first_world_layer"), 4));
-                    if (owner_partition != partition ||
-                        layer_count > *atlas_layout->child("descriptor_sets")->fixed_count ||
-                        std::uint64_t(first_world_layer) + layer_count > std::numeric_limits<std::uint32_t>::max()) {
-                        zone_failure = {"invalid_content", "FF25 surface lightmap partition or atlas range is invalid"};
-                        return false;
-                    }
-                    std::optional<ff::ByteSpan> zone_vertices;
-                    std::map<std::uint32_t, std::optional<asset::SceneSurfaceLightmap>> loaded;
-                    for (const auto &receiver : receivers) {
-                        if (stop.stop_requested()) {
-                            zone_failure = diagnostics::cancellation_failure();
+                if (receiver.world_layer < first_world_layer ||
+                    receiver.world_layer - first_world_layer >= layer_count) {
+                    continue;
+                }
+                const auto local_layer = receiver.world_layer - first_world_layer;
+                auto [entry, added] = loaded.try_emplace(local_layer);
+                auto &lightmap = entry->second;
+                if (added &&
+                    !read_surface_lightmap_atlas(
+                        owner, *atlas, descriptors, *atlas_layout, local_layer, lightmap, zone_failure, stop)) {
+                    return false;
+                }
+                if (!lightmap) {
+                    continue;
+                }
+                ff::ByteSpan geometry;
+                if (receiver.source_slot == input_layout.constants.at("partition_source")) {
+                    if (!zone_vertices) {
+                        std::optional<View> vertices;
+                        if (!owner.resolve(
+                                zone, draw.offset + draw.element->child("vertices")->offset, vertices, zone_failure)) {
                             return false;
                         }
-                        if (receiver.world_layer < first_world_layer ||
-                            receiver.world_layer - first_world_layer >= layer_count) {
-                            continue;
-                        }
-                        const auto local_layer = receiver.world_layer - first_world_layer;
-                        auto [entry, added] = loaded.try_emplace(local_layer);
-                        auto &lightmap = entry->second;
-                        if (added &&
-                            !read_surface_lightmap_atlas(
-                                owner, *atlas, descriptors, *atlas_layout, local_layer, lightmap, zone_failure, stop)) {
+                        if (!vertices) {
+                            zone_failure = {"missing_dependency", "FF25 lightmap zone has no vertices"};
                             return false;
                         }
-                        if (!lightmap) {
-                            continue;
-                        }
-                        ff::ByteSpan geometry;
-                        if (receiver.source_slot == input_layout.constants.at("partition_source")) {
-                            if (!zone_vertices) {
-                                std::optional<View> vertices;
-                                if (!owner.resolve(zone,
-                                        draw.offset + draw.element->child("vertices")->offset,
-                                        vertices,
-                                        zone_failure)) {
-                                    return false;
-                                }
-                                if (!vertices) {
-                                    zone_failure = {"missing_dependency", "FF25 lightmap zone has no vertices"};
-                                    return false;
-                                }
-                                ff::ByteSpan local;
-                                if (!owner.bytes(*vertices, local, zone_failure)) {
-                                    return false;
-                                }
-                                zone_vertices = local;
-                            }
-                            geometry = *zone_vertices;
-                        } else {
-                            auto source = shared_vertices.find(receiver.source_slot);
-                            if (source == shared_vertices.end()) {
-                                ff::ByteSpan shared;
-                                if (!native::read_world_shared_vertices(
-                                        graph, table, input_layout, receiver.source_slot, shared, zone_failure)) {
-                                    return false;
-                                }
-                                source = shared_vertices.emplace(receiver.source_slot, shared).first;
-                            }
-                            geometry = source->second;
-                        }
-                        if (receiver.offset > geometry.size() ||
-                            std::uint64_t(receiver.vertices) * 4 > geometry.size() - receiver.offset) {
-                            zone_failure = {"invalid_content", "FF25 surface lightmap UV exceeds its vertex buffer"};
+                        ff::ByteSpan local;
+                        if (!owner.bytes(*vertices, local, zone_failure)) {
                             return false;
                         }
-                        asset::SceneSurfaceLightmap::Receiver result;
-                        result.mesh = receiver.mesh;
-                        result.coordinates.reserve(receiver.vertices);
-                        // MP 和 SP 的原 World VS 从 t48.1 读取同一对 UNORM16。
-                        constexpr float normalize = 1.0f / 65535.0f;
-                        for (std::size_t n = 0; n < receiver.vertices; ++n) {
-                            const auto uv = geometry.subspan(receiver.offset + n * 4, 4);
-                            result.coordinates.push_back({normalize * ff::zone::decode<std::uint16_t>(uv.first(2)),
-                                normalize * ff::zone::decode<std::uint16_t>(uv.last(2))});
+                        zone_vertices = local;
+                    }
+                    geometry = *zone_vertices;
+                } else {
+                    auto source = shared_vertices.find(receiver.source_slot);
+                    if (source == shared_vertices.end()) {
+                        ff::ByteSpan shared;
+                        if (!native::read_world_shared_vertices(
+                                graph, table, input_layout, receiver.source_slot, shared, zone_failure)) {
+                            return false;
                         }
-                        lightmap->receivers.push_back(std::move(result));
+                        source = shared_vertices.emplace(receiver.source_slot, shared).first;
                     }
-                    if (std::ranges::none_of(loaded, [](const auto &entry) {
-                        return entry.second.has_value();
-                    })) {
-                        return true;
-                    }
-                    std::optional<asset::AssetRef> zone_ref;
-                    if (!typed_record_ref(owner, zone, 42, 0x4bc2bdfe, references, zone_ref, zone_failure)) {
+                    geometry = source->second;
+                }
+                if (receiver.offset > geometry.size() ||
+                    std::uint64_t(receiver.vertices) * 4 > geometry.size() - receiver.offset) {
+                    zone_failure = {"invalid_content", "FF25 surface lightmap UV exceeds its vertex buffer"};
+                    return false;
+                }
+                asset::SceneSurfaceLightmap::Receiver result;
+                result.mesh = receiver.mesh;
+                result.coordinates.reserve(receiver.vertices);
+                // MP 和 SP 的原 World VS 从 t48.1 读取同一对 UNORM16。
+                constexpr float normalize = 1.0f / 65535.0f;
+                for (std::size_t n = 0; n < receiver.vertices; ++n) {
+                    const auto uv = geometry.subspan(receiver.offset + n * 4, 4);
+                    result.coordinates.push_back({normalize * ff::zone::decode<std::uint16_t>(uv.first(2)),
+                        normalize * ff::zone::decode<std::uint16_t>(uv.last(2))});
+                }
+                lightmap->receivers.push_back(std::move(result));
+            }
+            if (std::ranges::none_of(loaded, [](const auto &entry) {
+                return entry.second.has_value();
+            })) {
+                return true;
+            }
+            std::optional<asset::AssetRef> zone_ref;
+            if (!typed_record_ref(owner, zone, 42, 0x4bc2bdfe, references, zone_ref, zone_failure)) {
+                return false;
+            }
+            if (!zone_ref) {
+                zone_failure = {"dependency_unresolved", "FF25 surface lightmap could not freeze its zone"};
+                return false;
+            }
+            for (auto &[layer, lightmap] : loaded) {
+                if (lightmap) {
+                    lightmap->partition = partition;
+                    lightmap->zone = *zone_ref;
+                    if (!lightmap->valid(preview.scene.meshes)) {
+                        zone_failure = {"invalid_content", "FF25 surface lightmap atlas or receiver is invalid"};
                         return false;
                     }
-                    if (!zone_ref) {
-                        zone_failure = {"dependency_unresolved", "FF25 surface lightmap could not freeze its zone"};
-                        return false;
-                    }
-                    for (auto &[layer, lightmap] : loaded) {
-                        if (lightmap) {
-                            lightmap->partition = partition;
-                            lightmap->zone = *zone_ref;
-                            if (!lightmap->valid(preview.scene.meshes)) {
-                                zone_failure = {
-                                    "invalid_content", "FF25 surface lightmap atlas or receiver is invalid"};
-                                return false;
-                            }
-                        }
-                    }
-                    if (std::ranges::find(preview.dependencies, *zone_ref) == preview.dependencies.end()) {
-                        preview.dependencies.push_back(*zone_ref);
-                    }
-                    for (auto &[layer, lightmap] : loaded) {
-                        if (lightmap) {
-                            preview.scene.surface_lightmaps.push_back(std::move(*lightmap));
-                        }
-                    }
-                    return true;
-                };
-                diagnostics::Failure zone_failure;
-                if (!read_partition(zone_failure)) {
-                    if (!asset::isolatable_content_error(zone_failure.code) &&
-                        !zone_failure.code.starts_with("dependency_index_")) {
-                        failure = std::move(zone_failure);
-                        return false;
-                    }
-                    preview.scene.diagnostics.push_back({zone_failure.code,
-                        localization::Text(std::format("FF25 surface lightmap partition {}: ", partition)) +
-                            zone_failure.message});
+                }
+            }
+            if (std::ranges::find(preview.dependencies, *zone_ref) == preview.dependencies.end()) {
+                preview.dependencies.push_back(*zone_ref);
+            }
+            for (auto &[layer, lightmap] : loaded) {
+                if (lightmap) {
+                    preview.scene.surface_lightmaps.push_back(std::move(*lightmap));
                 }
             }
             return true;
@@ -6731,31 +6819,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
 
         /** @brief 按原静态模型绘制的分区索引和区内采样选择，读取实际使用的烘焙体。 */
-        bool read_world_baked_lighting(const ff::PackageGraph &graph,
-            ff::zone::View header,
-            const catalog::IReferences &references,
-            native::WorldTransientSources &transients,
-            asset::SourceGeometryPreview &preview,
+        bool collect_baked_placements(const ff::PackageGraph &graph,
+            ff::zone::View world,
+            const native::WorldSourceLayout &world_layout,
+            const asset::SourceGeometryPreview &preview,
+            BakedPlacements &by_partition,
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using ff::zone::View;
-            std::optional<View> world;
-            if (!native::resolve_world_body(graph, header, world, failure)) {
-                return false;
-            }
-            if (!world) {
-                return true;
-            }
-            native::WorldSourceLayout world_layout;
-            if (!native::world_source_layout(graph, *world, world_layout, failure)) {
-                return false;
-            }
             View models;
             const auto &draw = *world_layout.draw->element;
             const auto &baked_selector = *draw.child("baked_selectors");
             const auto &selector_layout = *baked_selector.element;
             const auto &collections = *draw.child("static_collections");
-            if (!graph.subview(*world, world_layout.draw->offset, draw.wire.size, models, failure)) {
+            if (!graph.subview(world, world_layout.draw->offset, draw.wire.size, models, failure)) {
                 return false;
             }
             ff::ByteSpan model_fields;
@@ -6770,7 +6847,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 failure = {"invalid_content", "FF25 model lighting indirection size differs from the world table"};
                 return false;
             }
-            std::map<std::uint32_t, std::vector<asset::SceneBakedPlacement>> by_partition;
             by_partition[0];
             if (selectors) {
                 ff::ByteSpan selector_rows;
@@ -6812,40 +6888,121 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
                 }
             }
-            for (const auto &[partition, placements] : by_partition) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                native::WorldZoneSource source;
-                diagnostics::Failure zone_failure;
-                const bool resolved = transients.resolve(*world, partition, source, zone_failure);
-                diagnostics::Failure field_failure;
-                if (resolved && !read_probe_fields(source, partition, references, preview, field_failure)) {
-                    if (!asset::isolatable_content_error(field_failure.code) &&
-                        !field_failure.code.starts_with("dependency_index_")) {
-                        failure = std::move(field_failure);
-                        return false;
-                    }
-                    preview.scene.diagnostics.push_back({field_failure.code,
-                        localization::Text(std::format("FF25 probe field partition {}: ", partition)) +
-                            field_failure.message});
-                }
-                if (!resolved ||
-                    !read_partition_baked_lighting(
-                        source, partition, placements, references, preview, zone_failure, stop)) {
-                    if (!asset::isolatable_content_error(zone_failure.code) &&
-                        !zone_failure.code.starts_with("dependency_index_")) {
-                        failure = std::move(zone_failure);
-                        return false;
-                    }
-                    preview.scene.diagnostics.push_back({zone_failure.code,
-                        localization::Text(std::format("FF25 baked lighting partition {}: ", partition)) +
-                            zone_failure.message});
-                }
-            }
             return true;
         }
+
+        /** @brief 两组接收者按分区并集依次解码。各自保留原表顺序和可隔离诊断，不跨分区保存图。 */
+        /** @brief 单次 World 读取的有序光照需求。只保存路由与接收索引，不持有外部分区图。 */
+        struct WorldLightingRead {
+            const ff::PackageGraph &graph;
+            const catalog::IReferences &references;
+            native::WorldTransientSources &transients;
+            asset::SourceGeometryPreview &preview;
+            std::stop_token stop;
+            std::optional<ff::zone::View> world;
+            native::WorldSourceLayout world_layout;
+            BakedPlacements baked;
+            SurfaceReceivers surfaces;
+            ff::zone::View table;
+            std::set<std::uint32_t> partitions;
+            std::map<std::uint32_t, ff::ByteSpan> shared_vertices;
+
+            bool report(const diagnostics::Failure &issue, const std::string &context, diagnostics::Failure &failure) {
+                if (!asset::isolatable_content_error(issue.code) && !issue.code.starts_with("dependency_index_")) {
+                    failure = issue;
+                    return false;
+                }
+                preview.scene.diagnostics.push_back({issue.code, localization::Text(context) + issue.message});
+                return true;
+            }
+
+            bool prepare(ff::zone::View header, diagnostics::Failure &failure) {
+                if (!native::resolve_world_body(graph, header, world, failure)) {
+                    return false;
+                }
+                if (!world) {
+                    return true;
+                }
+                if (!native::world_source_layout(graph, *world, world_layout, failure)) {
+                    return false;
+                }
+                diagnostics::Failure baked_failure, surface_failure;
+                if (!collect_baked_placements(graph, *world, world_layout, preview, baked, baked_failure, stop)) {
+                    if (!report(baked_failure, "FF25 baked lighting inputs: ", failure)) {
+                        return false;
+                    }
+                    baked.clear();
+                }
+                if (!collect_lightmap_receivers(
+                        graph, *world, world_layout, preview, table, surfaces, surface_failure, stop)) {
+                    if (!report(surface_failure, "FF25 surface lightmap inputs: ", failure)) {
+                        return false;
+                    }
+                    surfaces.clear();
+                }
+                for (const auto &[id, rows] : baked) {
+                    partitions.insert(id);
+                }
+                for (const auto &[id, rows] : surfaces) {
+                    partitions.insert(id);
+                }
+                return true;
+            }
+            bool through(std::uint32_t last, diagnostics::Failure &failure) {
+                QCODEX_MEASURE_SCOPE(Ff25::PrepareMapBakedLighting);
+                while (!partitions.empty() && *partitions.begin() <= last) {
+                    const auto partition = *partitions.begin();
+                    partitions.erase(partitions.begin());
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    native::WorldZoneSource source;
+                    diagnostics::Failure issue;
+                    if (!transients.resolve(*world, partition, source, issue)) {
+                        if (!report(issue, std::format("FF25 lighting partition {}: ", partition), failure)) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (const auto it = baked.find(partition); it != baked.end()) {
+                        diagnostics::Failure field_failure, volume_failure;
+                        if (!read_probe_fields(source, partition, references, preview, field_failure) &&
+                            !report(
+                                field_failure, std::format("FF25 probe field partition {}: ", partition), failure)) {
+                            return false;
+                        }
+                        if (!read_partition_baked_lighting(
+                                source, partition, it->second, references, preview, volume_failure, stop) &&
+                            !report(volume_failure,
+                                std::format("FF25 baked lighting partition {}: ", partition),
+                                failure)) {
+                            return false;
+                        }
+                    }
+                    if (const auto it = surfaces.find(partition); it != surfaces.end()) {
+                        diagnostics::Failure lightmap_failure;
+                        if (!read_partition_lightmaps(graph,
+                                table,
+                                world_layout,
+                                source,
+                                partition,
+                                it->second,
+                                shared_vertices,
+                                references,
+                                preview,
+                                lightmap_failure,
+                                stop) &&
+                            !report(lightmap_failure,
+                                std::format("FF25 surface lightmap partition {}: ", partition),
+                                failure)) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+        };
 
         /** @brief 解出原始不透明贴花分支的体积、坐标及遮罩衰减输入。 */
         asset::SceneDecalProjection decal_projection(ff::ByteSpan row, std::uint32_t index) {
@@ -6934,8 +7091,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             const catalog::IReferences &references,
             const native::StreamReader &extract,
             const asset::ImageReadOptions &image_options,
-            asset::SourceGeometryPreview &preview,
+            auto &preview,
             WorldDecalCodeMask &code_mask,
+            const asset::SceneProjectionSelection &select_projection,
             std::map<std::string, asset::SceneDecalTexture> &textures,
             diagnostics::Failure &failure,
             std::stop_token stop) {
@@ -7189,6 +7347,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 if (distance_class >= 3) {
                     continue;
                 }
+                auto projection = decal_projection(row, index);
+                if (select_projection && !select_projection(asset::projection_bounds(projection))) {
+                    continue;
+                }
                 auto [entry, inserted] = image_sets.try_emplace({material_index, mask_index});
                 if (inserted) {
                     std::optional<View> wrapper, material, mask;
@@ -7316,7 +7478,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     result.images.push_back(std::move(input));
                 }
                 if (entry->second.index) {
-                    auto projection = decal_projection(row, index);
                     projection.images = *entry->second.index;
                     if (normal_blend == 1 || (normal_blend != 0 && entry->second.additive_normal)) {
                         // MP PS6e91 %2629–2655 与 SP PS010a %2623–2649 在插值前只向源 XY 加投影分量。
@@ -7326,6 +7487,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
             }
             if (result.volumes.empty()) {
+                if (select_projection && image_sets.empty()) {
+                    return true;
+                }
                 if (code_mask_issue) {
                     failure = std::move(*code_mask_issue);
                 } else if (stream_issue) {
@@ -7401,8 +7565,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             native::WorldTransientSources &transients,
             const native::StreamReader &extract,
             std::optional<std::uint32_t> native_max_edge,
-            asset::SourceGeometryPreview &preview,
+            auto &preview,
             WorldDecalCodeMask &code_mask,
+            const asset::SceneProjectionSelection &select_projection,
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using ff::zone::View;
@@ -7470,6 +7635,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         image_options,
                         preview,
                         code_mask,
+                        select_projection,
                         textures,
                         zone_failure,
                         stop)) {
@@ -7489,6 +7655,131 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
         /** @brief 从已选择的碰撞图材质和可选序列冻结一套天空图集。 */
     } // namespace
+    bool read_map_layers(ff::PackageRequest &request,
+        const ff::PackageGraph &graph,
+        ff::zone::View header,
+        std::uint64_t key,
+        const catalog::IReferences &references,
+        native::WorldTransientSources &transients,
+        const native::StreamReader &extract,
+        const native::StreamReader &images,
+        const asset::SceneReadOptions &options,
+        native::WorldTerrainInputs *terrain_inputs,
+        asset::SourceScene &result,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        std::vector<std::shared_ptr<const asset::ISourceLease>> leases;
+        const auto retain = [&](const ff::PackageGraph &companion, const asset::AssetRef &ref) {
+            result.dependencies.push_back(ref);
+            companion.append_equivalent_dependencies(result.dependencies);
+            leases.push_back(companion.source_lease());
+            for (const auto &zone : companion.zones()) {
+                for (const auto &part : zone.source.components) {
+                    const auto it = std::ranges::find(result.components, part.path, &asset::SourceComponent::path);
+                    if (it == result.components.end()) {
+                        result.components.push_back(part);
+                    } else if (it->revision != part.revision || it->size != part.size) {
+                        failure = {"source_changed", "Map layer component changed"};
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        const auto open = [&](std::uint32_t type, native::WorldZoneSource &item, asset::AssetRef &ref) {
+            return open_world_companion(
+                       request, references, result.asset, key, type, item.graph, item.root, ref, failure) &&
+                (!item.graph || retain(*item.graph, ref));
+        };
+        if (terrain_inputs) {
+            auto &[terrain, height, cutout] = *terrain_inputs;
+            asset::AssetRef terrain_ref, height_ref, cutout_ref, page_ref;
+            if (!open(0x77f1b323, terrain, terrain_ref)) {
+                return false;
+            }
+            if (terrain.graph) {
+                auto &data = result.scene.terrain_texture_bindings.emplace();
+                if (!prepare_world_terrain_texture_bindings(
+                        *terrain.graph, terrain.root, terrain_ref, references, options, images, data, failure, stop)) {
+                    return false;
+                }
+                for (const auto &image : data.images) {
+                    if (image) {
+                        result.dependencies.push_back(*image);
+                    }
+                }
+                if (data.enabled) {
+                    const auto *profile = native::terrain_layout(*terrain.graph, terrain.root, failure);
+                    if (!profile || !open(0xfbec5dca, height, height_ref)) {
+                        return false;
+                    }
+                    if (!height.graph) {
+                        failure = {"missing_dependency", "Map terrain has no height source"};
+                        return false;
+                    }
+                    const auto &constants = profile->child("chunks")->element->constants;
+                    if (const auto kind = constants.find("cutout_asset"); kind != constants.end() &&
+                        !open(static_cast<std::uint32_t>(kind->second), cutout, cutout_ref)) {
+                        return false;
+                    }
+                    if (!native::read_world_terrain_high_lod(
+                            *terrain.graph, terrain.root, data.high_lod_topology, failure, stop) ||
+                        !native::read_world_height_source(*height.graph,
+                            height.root,
+                            height_ref,
+                            extract,
+                            data.height_source.emplace(),
+                            failure,
+                            stop) ||
+                        !native::freeze_world_terrain(*terrain.graph,
+                            terrain.root,
+                            *profile,
+                            cutout.graph.get(),
+                            cutout.root,
+                            data,
+                            failure,
+                            stop)) {
+                        return false;
+                    }
+                    native::WorldZoneSource pages;
+                    if (!open(0x188b37fe, pages, page_ref)) {
+                        return false;
+                    }
+                    if (pages.graph &&
+                        !native::read_world_virtual_texture_source(*pages.graph,
+                            pages.root,
+                            page_ref,
+                            extract,
+                            true,
+                            result.scene.virtual_texture.emplace(),
+                            failure,
+                            stop)) {
+                        return false;
+                    }
+                }
+            }
+        } else if (options.static_decals) {
+            WorldDecalCodeMask mask{request, result.asset};
+            if (!read_world_decals(graph,
+                    header,
+                    references,
+                    transients,
+                    images,
+                    options.image_options.native_max_edge,
+                    result,
+                    mask,
+                    {},
+                    failure,
+                    stop) ||
+                (mask.texture && !retain(*mask.graph, mask.texture->source))) {
+                return false;
+            }
+        }
+        if (!leases.empty()) {
+            result.lease = std::make_shared<WorldCompanionLease>(std::move(result.lease), std::move(leases));
+        }
+        return true;
+    }
     bool GeometryPreviewReader::read(const source::SourceContext &installation,
         const asset::AssetRef &ref,
         const asset::GeometryPreviewOptions &requested,
@@ -7752,9 +8043,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 qcodex::localization::message("message.session.native_directory_differs_from_verified_metadata")};
             return false;
         }
+        if (!model) {
+            request.set_map_root(graph->zones()[0]);
+        }
         open_source.update(1);
+        memory::Lease geometry_charge;
         auto result = std::make_shared<asset::SourceGeometryPreview>();
         static_cast<asset::SourceReceipt &>(*result) = graph->zones()[0].source;
+        describe_geometry_origin(*result, installation, graph->zones()[0]);
         result->asset = ref;
         if (model && !surface_set) {
             result->selected_lod = model_options->lod;
@@ -7829,7 +8125,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             result->coverage.units.push_back(
                 {ref, std::move(object), std::move(capability), {}, {}, {}, {}, {}, diagnostic});
         };
-        const auto appearance_coverage = [&](std::span<const asset::MeshData> meshes) {
+        const auto appearance_coverage = [&](asset::MeshView meshes) {
             if (!result->appearance) {
                 return;
             }
@@ -7844,8 +8140,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 for (const auto &vertex : binding.vertex_candidates) {
                     const auto mesh_index = vertex.mesh_index;
-                    if (mesh_index < meshes.size() && meshes[mesh_index].material_slot == binding.slot &&
-                        vertex.selected && vertex.diagnostic && !vertex_diagnostics[mesh_index]) {
+                    if (mesh_index < meshes.size() && meshes.slot(mesh_index) == binding.slot && vertex.selected &&
+                        vertex.diagnostic && !vertex_diagnostics[mesh_index]) {
                         vertex_diagnostics[mesh_index] = &*vertex.diagnostic;
                     }
                 }
@@ -7853,7 +8149,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             for (std::size_t n = 0; n < meshes.size(); ++n) {
                 const auto &mesh = meshes[n];
                 std::optional<asset::DataDiagnostic> issue;
-                const auto slot = slots.find(mesh.material_slot);
+                const auto slot = slots.find(meshes.slot(n));
                 const auto *binding = slot != slots.end() ? slot->second : nullptr;
                 if (!binding) {
                     issue = asset::DataDiagnostic{"required_input_missing",
@@ -7891,7 +8187,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     "material_source",
                     result->selected_lod,
                     mesh.surface_index,
-                    mesh.material_slot,
+                    meshes.slot(n),
                     {},
                     {},
                     std::move(issue)});
@@ -8051,7 +8347,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         auto full = std::make_shared<asset::SourceModel>();
                         static_cast<asset::SourceReceipt &>(*full) = static_cast<const asset::SourceReceipt &>(*result);
                         full->asset = ref;
-                        describe_model_origin(*full, installation, graph->zones()[0]);
+                        describe_geometry_origin(*full, installation, graph->zones()[0]);
                         full->model = std::move(data);
                         full->physics = result->physics;
                         full->physics_diagnostic = result->physics_diagnostic;
@@ -8106,9 +8402,54 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             } else {
                 const auto &options = std::get<asset::SceneReadOptions>(requested);
                 native::ShaderReader shaders(installation, this->cdn, streams, stop);
+                // 伴随资产沿用地图的目录与按键选择规则，解析图由独立请求持有。
+                ff::PackageRequest companion_request(
+                    packages, installation, references, stop, {}, ff::PackageRequest::DependencySelection::map_catalog);
+                native::WorldTerrainInputs terrain_inputs{};
+                auto &[terrain_input, height_input, cutout] = terrain_inputs;
+                auto &[terrain_graph, terrain_body] = terrain_input;
+                auto &[height_graph, height_body] = height_input;
+                asset::AssetRef terrain_source, height_source, cutout_source;
+                diagnostics::Failure terrain_failure, height_failure, cutout_failure;
+                std::optional<asset::AssetRef> distribution_image;
+                const native::FeatureRecord *terrain_profile = nullptr;
+                if (!composite && references && !options.map_overview) {
+                    const auto open_input = [&](std::uint32_t type,
+                                                native::WorldZoneSource &input,
+                                                asset::AssetRef &source,
+                                                diagnostics::Failure &failure) {
+                        if (!open_world_companion(companion_request,
+                                *references,
+                                ref,
+                                *record.name_key,
+                                type,
+                                input.graph,
+                                input.root,
+                                source,
+                                failure)) {
+                            input = {};
+                        }
+                    };
+                    open_input(0x77f1b323, terrain_input, terrain_source, terrain_failure);
+                    if (terrain_graph) {
+                        open_input(0xfbec5dca, height_input, height_source, height_failure);
+                    }
+                    if (height_graph) {
+                        terrain_profile = native::terrain_layout(*terrain_graph, terrain_body, cutout_failure);
+                    }
+                    if (terrain_profile) {
+                        const auto &constants = terrain_profile->child("chunks")->element->constants;
+                        if (const auto kind = constants.find("cutout_asset"); kind != constants.end()) {
+                            open_input(static_cast<std::uint32_t>(kind->second), cutout, cutout_source, cutout_failure);
+                        }
+                    }
+                }
                 if (!composite) {
                     transients.emplace(packages, installation, graph, *record.name_key, stop);
                 }
+                // 记录几何读取之前的来源。环境和烘焙光照使用世界根及各自的分区，不借用材质读取器。
+                const auto finish_geometry =
+                    !composite && options.select_model_lods ? graph->model_read_checkpoint() : nullptr;
                 {
                     native::MaterialReader reader(*graph, stop, programs);
                     reader.request_reference_world_surface();
@@ -8140,8 +8481,22 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             return transients->read(zone, operation_output, operation_failure);
                         },
                                 progress,
-                                options.coarse_static_lods)) {
+                                options.coarse_static_lods,
+                                terrain_inputs,
+                                options.select_model_lods,
+                                options.map_overview,
+                                &geometry_charge,
+                                result.get(),
+                                options.map_base)) {
                             return false;
+                        }
+                        if (transients) {
+                            result->map_reads.surface_partitions = transients->opened();
+                            if (const auto state = std::dynamic_pointer_cast<native::WorldSurfaceState>(result->map_state)) {
+                                state->inputs.lease = graph->freeze_inputs();
+                                graph->append_equivalent_dependencies(state->inputs.dependencies);
+                                transients->bind(state->inputs);
+                            }
                         }
                         result->scene = std::move(read_1);
                         return true;
@@ -8158,6 +8513,28 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             }
                         }
                         unavailable("root", "geometry", {e.code, e.message});
+                    }
+                    if (!composite && references && !result->scene.meshes.empty()) {
+                        diagnostics::Failure color_failure;
+                        if (terrain_graph && options.images &&
+                            !prepare_world_colors(*terrain_graph,
+                                terrain_body,
+                                *references,
+                                image_extract,
+                                reader,
+                                distribution_image,
+                                color_failure,
+                                stop)) {
+                            if (!asset::isolatable_content_error(color_failure.code) &&
+                                !color_failure.code.starts_with("dependency_index_") &&
+                                color_failure.code != "unsupported_image_format" &&
+                                color_failure.code != "invalid_stream") {
+                                operation_failure = std::move(color_failure);
+                                return false;
+                            }
+                            result->scene.diagnostics.push_back({color_failure.code,
+                                localization::Text("FF25 World instance color: ") + color_failure.message});
+                        }
                     }
                     if (!result->scene.meshes.empty()) {
                         if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
@@ -8205,6 +8582,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         }
                     }
                 }
+                if (finish_geometry) {
+                    QCODEX_MEASURE_SCOPE(Ff25::FinishWorldGeometry);
+                    graph->measure_owners();
+                    finish_geometry(*result);
+                }
                 const bool prepare_environment = !composite && references && !result->scene.meshes.empty();
                 if (prepare_environment) {
                     QCODEX_MEASURE_SCOPE(Ff25::PrepareMapEnvironment);
@@ -8241,13 +8623,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         }
                         return true;
                     };
-                    // 伴随资产沿用地图的目录与按键选择规则，解析图由独立请求持有。
-                    ff::PackageRequest companion_request(packages,
-                        installation,
-                        references,
-                        stop,
-                        {},
-                        ff::PackageRequest::DependencySelection::map_catalog);
                     std::shared_ptr<const ff::PackageGraph> sky_graph;
                     ff::zone::View collision{};
                     asset::AssetRef collision_source;
@@ -8459,7 +8834,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         result->scene.diagnostics.push_back({light_failure.code,
                             localization::Text("FF25 authored map lighting: ") + light_failure.message});
                     }
-                    {
+                    if (!options.map_overview) {
                         std::shared_ptr<const ff::PackageGraph> virtual_texture_graph;
                         ff::zone::View body;
                         asset::AssetRef source;
@@ -8482,7 +8857,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 body,
                                 source,
                                 read_pages,
-                                options.all_images,
+                                options.all_images || terrain_graph,
                                 textures,
                                 texture_failure,
                                 stop)) {
@@ -8501,42 +8876,35 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 localization::Text("FF25 World virtual texture source: ") + texture_failure.message});
                         }
                     }
-                    {
-                        std::shared_ptr<const ff::PackageGraph> terrain_graph;
-                        ff::zone::View body;
-                        asset::AssetRef source;
-                        diagnostics::Failure terrain_failure;
+                    if (!options.map_overview) {
+                        if ((terrain_graph && !retain_companion(*terrain_graph, terrain_source)) ||
+                            (height_graph && !retain_companion(*height_graph, height_source)) ||
+                            (cutout.graph && !retain_companion(*cutout.graph, cutout_source))) {
+                            return false;
+                        }
+                        if (distribution_image) {
+                            retain(*distribution_image);
+                        }
                         asset::SceneTerrainTextureBindings terrain;
-                        const auto &options = std::get<asset::SceneReadOptions>(requested);
-                        if (open_world_companion(companion_request,
-                                *references,
-                                ref,
-                                *record.name_key,
-                                0x77f1b323,
-                                terrain_graph,
-                                body,
-                                source,
-                                terrain_failure) &&
-                            terrain_graph && prepare_world_terrain_texture_bindings(*terrain_graph,
-                                body,
-                                source,
+                        if (terrain_graph &&
+                            prepare_world_terrain_texture_bindings(*terrain_graph,
+                                terrain_body,
+                                terrain_source,
                                 *references,
                                 options,
                                 image_extract,
                                 terrain,
                                 terrain_failure,
                                 stop)) {
-                            if (!retain_companion(*terrain_graph, source)) {
-                                return false;
-                            }
                             for (const auto &image : terrain.images) {
                                 if (image) {
                                     retain(*image);
                                 }
                             }
                             diagnostics::Failure topology_failure;
-                            if (terrain.enabled && !native::read_world_terrain_high_lod(
-                                    *terrain_graph, body, terrain.high_lod_topology, topology_failure, stop)) {
+                            if (terrain.enabled &&
+                                !native::read_world_terrain_high_lod(
+                                    *terrain_graph, terrain_body, terrain.high_lod_topology, topology_failure, stop)) {
                                 if (!asset::isolatable_content_error(topology_failure.code)) {
                                     operation_failure = std::move(topology_failure);
                                     return false;
@@ -8545,30 +8913,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                     localization::Text("FF25 World terrain high LOD: ") + topology_failure.message});
                             }
                             if (terrain.enabled) {
-                                std::shared_ptr<const ff::PackageGraph> height_graph;
-                                ff::zone::View height_body;
-                                asset::AssetRef height_source;
-                                diagnostics::Failure height_failure;
                                 asset::SceneTerrainHeightSource height;
-                                if (open_world_companion(companion_request,
-                                        *references,
-                                        ref,
-                                        *record.name_key,
-                                        0xfbec5dca,
-                                        height_graph,
-                                        height_body,
-                                        height_source,
-                                        height_failure) &&
-                                    height_graph && native::read_world_height_source(*height_graph,
+                                if (height_graph &&
+                                    native::read_world_height_source(*height_graph,
                                         height_body,
                                         height_source,
                                         read_local,
                                         height,
                                         height_failure,
                                         stop)) {
-                                    if (!retain_companion(*height_graph, height_source)) {
-                                        return false;
-                                    }
                                     terrain.height_source = std::move(height);
                                 }
                                 if (!height_failure.code.empty()) {
@@ -8582,8 +8935,24 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 }
                             }
                             diagnostics::Failure surface_failure;
-                            if (terrain.high_lod_topology && terrain.height_source &&
-                                !native::freeze_world_terrain(*terrain_graph, body, terrain, surface_failure, stop)) {
+                            const auto freeze_surface = [&]() {
+                                if (!terrain_profile || !cutout_failure.code.empty()) {
+                                    surface_failure = cutout_failure;
+                                    return false;
+                                }
+                                return native::freeze_world_terrain(*terrain_graph,
+                                    terrain_body,
+                                    *terrain_profile,
+                                    cutout.graph.get(),
+                                    cutout.root,
+                                    terrain,
+                                    surface_failure,
+                                    stop);
+                            };
+                            if (terrain.high_lod_topology && terrain.height_source && !freeze_surface()) {
+                                if (!operation_failure.code.empty()) {
+                                    return false;
+                                }
                                 if (!asset::isolatable_content_error(surface_failure.code)) {
                                     operation_failure = std::move(surface_failure);
                                     return false;
@@ -8955,7 +9324,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
                     diagnostics::Failure decal_failure;
                     WorldDecalCodeMask decal_code_mask{companion_request, ref};
-                    if (!read_world_decals(*graph,
+                    if (!options.map_overview && options.static_decals &&
+                        !read_world_decals(*graph,
                             *record.header,
                             *references,
                             *transients,
@@ -8963,6 +9333,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             options.image_options.native_max_edge,
                             *result,
                             decal_code_mask,
+                            options.select_projection,
                             decal_failure,
                             stop)) {
                         if (!asset::isolatable_content_error(decal_failure.code) &&
@@ -8977,74 +9348,66 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         !retain_companion(*decal_code_mask.graph, decal_code_mask.texture->source)) {
                         return false;
                     }
-                    diagnostics::Failure probe_failure;
-                    std::optional<asset::SceneReflectionProbes> probes;
-                    std::array<std::shared_ptr<const ff::PackageGraph>, 3> probe_images;
-                    if (!read_world_reflection_probes(*graph,
-                            *record.header,
-                            *transients,
-                            companion_request,
-                            *references,
-                            ref,
-                            image_extract,
-                            probes,
-                            probe_images,
-                            result->scene.diagnostics,
-                            probe_failure,
-                            stop)) {
-                        if (!asset::isolatable_content_error(probe_failure.code) &&
-                            probe_failure.code != "unsupported_image_format" &&
-                            !probe_failure.code.starts_with("dependency_index_")) {
-                            operation_failure = std::move(probe_failure);
+                    if (!options.map_overview) {
+                        WorldLightingRead lighting{*graph, *references, *transients, *result, stop};
+                        diagnostics::Failure lighting_failure;
+                        if (!lighting.prepare(*record.header, lighting_failure) &&
+                            !lighting.report(lighting_failure, "FF25 world lighting inputs: ", operation_failure)) {
                             return false;
                         }
-                        result->scene.diagnostics.push_back({probe_failure.code,
-                            localization::Text("FF25 reflection probes: ") + probe_failure.message});
-                    } else if (probes) {
-                        if (!retain_companion(*probe_images[0], probes->angular_lut.source) ||
-                            !retain_companion(*probe_images[1], probes->roughness_lut.source) ||
-                            (probes->environment_brdf &&
-                                !retain_companion(*probe_images[2], probes->environment_brdf->source))) {
+                        const auto before_partition = [&](std::uint32_t index, diagnostics::Failure &failure) {
+                            return lighting.through(index, failure);
+                        };
+                        diagnostics::Failure probe_failure;
+                        std::optional<asset::SceneReflectionProbes> probes;
+                        std::array<std::shared_ptr<const ff::PackageGraph>, 3> probe_images;
+                        if (!read_world_reflection_probes(*graph,
+                                before_partition,
+                                *record.header,
+                                *transients,
+                                companion_request,
+                                *references,
+                                ref,
+                                image_extract,
+                                probes,
+                                probe_images,
+                                result->scene.diagnostics,
+                                probe_failure,
+                                stop)) {
+                            if (!asset::isolatable_content_error(probe_failure.code) &&
+                                probe_failure.code != "unsupported_image_format" &&
+                                !probe_failure.code.starts_with("dependency_index_")) {
+                                operation_failure = std::move(probe_failure);
+                                return false;
+                            }
+                            result->scene.diagnostics.push_back({probe_failure.code,
+                                localization::Text("FF25 reflection probes: ") + probe_failure.message});
+                        } else if (probes) {
+                            if (!retain_companion(*probe_images[0], probes->angular_lut.source) ||
+                                !retain_companion(*probe_images[1], probes->roughness_lut.source) ||
+                                (probes->environment_brdf &&
+                                    !retain_companion(*probe_images[2], probes->environment_brdf->source))) {
+                                return false;
+                            }
+                            for (const auto &partition : probes->partitions) {
+                                retain(partition.source);
+                            }
+                            for (const auto &image : probes->octahedra) {
+                                retain(image.source);
+                            }
+                            result->scene.reflection_probes = std::move(probes);
+                        }
+                        if (progress) {
+                            progress({asset::GeometryReadPhase::map_lighting});
+                        }
+                        if (!lighting.through(UINT32_MAX, operation_failure)) {
                             return false;
                         }
-                        for (const auto &partition : probes->partitions) {
-                            retain(partition.source);
-                        }
-                        for (const auto &image : probes->octahedra) {
-                            retain(image.source);
-                        }
-                        result->scene.reflection_probes = std::move(probes);
                     }
-                    // 已交付场景数据与租约。后续烘焙光和光照图只借用 World 与原分区输入。
+                    if (transients && !transients->finish_resolution(operation_failure)) {
+                        return false;
+                    }
                     companion_request.release_read_graphs();
-                }
-                if (prepare_environment) {
-                    QCODEX_MEASURE_SCOPE(Ff25::PrepareMapBakedLighting);
-                    if (progress) {
-                        progress({asset::GeometryReadPhase::map_lighting});
-                    }
-                    diagnostics::Failure baked_failure;
-                    if (!read_world_baked_lighting(
-                            *graph, *record.header, *references, *transients, *result, baked_failure, stop)) {
-                        if (!asset::isolatable_content_error(baked_failure.code) &&
-                            !baked_failure.code.starts_with("dependency_index_")) {
-                            operation_failure = std::move(baked_failure);
-                            return false;
-                        }
-                        result->scene.diagnostics.push_back({baked_failure.code,
-                            localization::Text("FF25 baked lighting inputs: ") + baked_failure.message});
-                    }
-                    diagnostics::Failure lightmap_failure;
-                    if (!read_world_surface_lightmaps(
-                            *graph, *record.header, *references, *transients, *result, lightmap_failure, stop)) {
-                        if (!asset::isolatable_content_error(lightmap_failure.code) &&
-                            !lightmap_failure.code.starts_with("dependency_index_")) {
-                            operation_failure = std::move(lightmap_failure);
-                            return false;
-                        }
-                        result->scene.diagnostics.push_back({lightmap_failure.code,
-                            localization::Text("FF25 surface lightmap inputs: ") + lightmap_failure.message});
-                    }
                 }
                 const auto &cache = shaders.cache_leases();
                 files.insert(files.end(), cache.begin(), cache.end());
@@ -9052,6 +9415,17 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
         if (!model) {
             appearance_coverage(result->scene.meshes);
+        }
+        // 只在最终来源合并复用证明，避免后续每个外部分区打开时重复复验取景的全部资源。
+        if (result->map_reads.reused_surfaces) {
+            const auto &base = *std::get<asset::SceneReadOptions>(requested).map_base;
+            const auto state = std::static_pointer_cast<native::WorldSurfaceState>(base.map_state);
+            const auto &inputs = state->inputs;
+            world_companion_leases.push_back(inputs.lease);
+            result->components.insert(result->components.end(), inputs.components.begin(), inputs.components.end());
+            result->membership.insert(result->membership.end(), inputs.membership.begin(), inputs.membership.end());
+            result->dependencies.insert(
+                result->dependencies.end(), inputs.dependencies.begin(), inputs.dependencies.end());
         }
         // 等值发生项都是本次实际消费的定义；沿现有公共依赖发布链逐完整引用复核。
         graph->append_equivalent_dependencies(result->dependencies);
@@ -9079,6 +9453,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
         if (transients) {
             transients->bind(*result);
+            request.report_queries(result->map_reads.dependency_pages, result->map_reads.dependency_hits);
+            result->map_reads.partitions = transients->opened();
+            result->map_reads.partition_hits = transients->reused();
+        }
+        std::vector<std::shared_ptr<const asset::ISourceLease>> borrowed;
+        native::collect_world_inputs(*result, borrowed);
+        if (!borrowed.empty()) {
+            result->lease = std::make_shared<WorldCompanionLease>(std::move(result->lease), std::move(borrowed));
         }
         if (progress) {
             progress({asset::GeometryReadPhase::verification});
@@ -9100,6 +9482,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             return false;
         }
 
+        if (geometry_charge &&
+            !graph->memory_budget()->manage(result, geometry_charge.bytes(), geometry_charge, operation_failure)) {
+            return false;
+        }
+        native::publish_world_blocks(*result);
         operation_output = std::shared_ptr<const asset::SourceGeometryPreview>(std::move(result));
         return true;
     }

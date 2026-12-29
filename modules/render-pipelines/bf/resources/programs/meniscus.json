@@ -1,0 +1,89 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.meniscus",
+    "version": 1,
+    "name": "BF eye film",
+    "description": "Frostbite additive eye film",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "meniscus.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "skinMeniscus",
+    "fragment_entry": "meniscusForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "response_word",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "film_tint",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "film_gloss",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "film_weight",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "blur_word",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

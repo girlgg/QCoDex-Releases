@@ -1,6 +1,6 @@
 #include <qcodex/cache/contracts.hpp>
 #include <qcodex/localization/message.hpp>
-// The inspection graph records declared membership without inferring skeleton edges.
+// 仅为明确请求的完整角色拼装读取原生骨架，检查图保留原始成员关系。
 #include "roster.hpp"
 #include "../formats/ff24.hpp"
 #include <qcodex/asset_readers/ff24/composition.hpp>
@@ -46,6 +46,55 @@ namespace qcodex::asset_readers::ff24 {
             }
             operation_failure = invalid(qcodex::localization::message("message.graph.unknown_character_part_slot"));
             return false;
+        }
+        /// @brief 保持节点原序，按提供方要求的身体、头部次序计算放置与骨映射。
+        bool place_character(const catalog::Service &catalog,
+            const source::SourceContext &installation,
+            const CharacterSkin &skin,
+            GraphSnapshot &out,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::array<asset::SourceSkeleton, 2> skeletons;
+            std::array<const asset::SkeletonData *, 2> sources;
+            std::array<GraphNode *, 2> nodes;
+            const std::array slots{CharacterSlot::body, CharacterSlot::head};
+            for (std::size_t i = 0; i < slots.size(); ++i) {
+                const auto part = std::ranges::find(skin.components, slots[i], &CharacterComponent::slot);
+                if (part == skin.components.end() || !part->asset) {
+                    failure = part != skin.components.end() && part->diagnostic
+                        ? diagnostics::Failure{part->diagnostic->code, part->diagnostic->message}
+                        : diagnostics::Failure{"missing_dependency", "Missing native body or head reference"};
+                    return false;
+                }
+                if (!catalog.skeleton(installation, *part->asset, skeletons[i], failure, stop)) {
+                    return false;
+                }
+                sources[i] = &skeletons[i].skeleton;
+                nodes[i] = &out.nodes[part - skin.components.begin()];
+            }
+            roster::CharacterMountPlan mounts;
+            if (!roster::character_mounts(sources, mounts, failure, stop)) {
+                return false;
+            }
+            if (!mounts.hierarchy_complete) {
+                failure = mounts.diagnostics.empty()
+                    ? diagnostics::Failure{"character_alignment_failed", "Native character hierarchy is incomplete"}
+                    : diagnostics::Failure{mounts.diagnostics.front().code, mounts.diagnostics.front().message};
+                return false;
+            }
+            for (std::size_t i = 0; i < nodes.size(); ++i) {
+                nodes[i]->placement = mounts.references[i];
+                nodes[i]->bone_map = std::move(mounts.bone_maps[i]);
+                out.sources.push_back(std::move(static_cast<asset::SourceReceipt &>(skeletons[i])));
+            }
+            if (mounts.head_mount) {
+                out.edges.push_back({nodes[1]->id, nodes[0]->id, EdgeKind::bone_remap, mounts.head_mount->anchor});
+            }
+            auto &rig = mounts.skeleton;
+            out.character_skeleton = GraphSkeleton{
+                rig.ordinary_bone_count, rig.root_count, std::move(rig.bones), std::move(rig.attachment_frames)};
+            out.diagnostics.insert(out.diagnostics.end(), mounts.diagnostics.begin(), mounts.diagnostics.end());
+            return true;
         }
         bool node(std::uint32_t id,
             const CharacterComponent &part,
@@ -128,7 +177,17 @@ namespace qcodex::asset_readers::ff24 {
                 if (!this->catalog.read_session(installation, view, operation_failure, stop)) {
                     return false;
                 }
-                if (request.operator_ref || request.skin) {
+                if (request.operator_ref || request.skin || (request.require_assembly && !request.weapon)) {
+                    std::optional<catalog::CatalogEntry> selected_root;
+                    if (request.require_assembly && request.root.size() == 64) {
+                        if (!view.asset(request.root, selected_root.emplace(), operation_failure)) {
+                            return false;
+                        }
+                        if (selected_root->ref.type_id != "native:24:000000dd") {
+                            operation_failure = invalid("FF24 character assembly requires an operator definition");
+                            return false;
+                        }
+                    }
                     composition::Characters source_input_value;
                     if (!roster::characters(cpu_cache,
                             installation,
@@ -138,7 +197,7 @@ namespace qcodex::asset_readers::ff24 {
                             operation_failure,
                             stop,
                             {},
-                            nullptr,
+                            selected_root ? &selected_root->ref : nullptr,
                             request.skin.value_or(""),
                             nullptr,
                             request.character_customization,
@@ -151,7 +210,8 @@ namespace qcodex::asset_readers::ff24 {
                         out.roots.push_back(*source.customization.profile);
                     }
                     const auto character = std::ranges::find_if(source.characters, [&](const auto &value) {
-                        return request.operator_ref && value.identity == *request.operator_ref;
+                        return request.operator_ref ? value.identity == *request.operator_ref
+                                                    : selected_root && value.asset == selected_root->ref;
                     });
                     if (character == source.characters.end()) {
                         operation_failure = invalid(qcodex::localization::message(
@@ -181,6 +241,13 @@ namespace qcodex::asset_readers::ff24 {
                         }
                         auto read_3 = std::move(read_3_input_value);
                         out.nodes.push_back(std::move(read_3));
+                    }
+                    if (request.require_assembly) {
+                        out.skin = skin->identity;
+                        out.operator_ref = character->identity;
+                        if (!place_character(catalog, installation, *skin, out, operation_failure, stop)) {
+                            return false;
+                        }
                     }
                     for (const auto &value : character->skins) {
                         if ((stop).stop_requested()) {

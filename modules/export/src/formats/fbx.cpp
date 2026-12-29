@@ -173,6 +173,9 @@ namespace qcodex::exporting::detail {
             std::string name;
             std::vector<double> positions, bind_translations, bind_rotations, weights;
             std::vector<float> uvs;
+            std::vector<asset::Vec3> normals;
+            std::vector<asset::Vec4> tangents;
+            std::vector<const std::uint32_t *> colors;
             std::vector<int> bones, vertices, clusters;
             bool skinned = false;
         };
@@ -188,128 +191,167 @@ namespace qcodex::exporting::detail {
             std::vector<Bone> bones;
             std::vector<Mesh> meshes;
         };
-        bool prepare_lod(const asset::SourceModel &document,
-            const std::vector<std::optional<std::string>> &images,
+        bool prepare_lod(const ModelExport &prepared,
+            std::size_t first,
+            std::span<const std::vector<std::optional<std::string>>> paths,
             float scale,
             Lod &lod,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            if (!require_exportable_model(document, failure)) {
+            const auto *rig = prepared.rig(first);
+            if (rig && !prepare_bones(*rig, scale, lod.bones, failure, stop)) {
                 return false;
             }
-            const auto &model = document.model;
-            const auto &appearance = *document.appearance;
-            if (images.size() != appearance.images.size()) {
-                failure = invalid(localization::message("message.fbx.fbx_image_path_count_mismatch"));
-                return false;
-            }
-            int index_count;
-            if (!count(model.meshes.size(), index_count, failure) ||
-                !count(appearance.materials.size(), index_count, failure)) {
-                return false;
-            }
-            lod.name = asset::display_name(model.name.value_or(model.logical_key));
-            lod.level = model.selected_lod;
+            const auto &base = prepared.documents[first]->model;
+            lod.name = prepared.assembly ? prepared.assembly->graph->root
+                                         : asset::display_name(base.name.value_or(base.logical_key));
+            lod.level = base.selected_lod;
+            lod.skinned = false;
             if (!text(lod.name, failure)) {
                 return false;
             }
-            for (const auto &source : appearance.materials) {
-                Material material{asset::display_name(source.name.value_or(source.logical_key)), {}};
-                if (source.base_color) {
-                    if (*source.base_color >= images.size()) {
-                        failure = invalid(localization::message("message.fbx.fbx_base_color_image_index_out_of_range"));
-                        return false;
-                    }
-                    material.image = images[*source.base_color];
-                }
-                if (!text(material.name, failure) || (material.image && !text(*material.image, failure))) {
+            for (std::size_t n = first; n < first + prepared.parts(); ++n) {
+                const auto &document = *prepared.documents[n];
+                const auto &model = document.model;
+                const auto &appearance = *document.appearance;
+                const auto &images = paths[n];
+                const auto offset = lod.materials.size();
+                if (images.size() != appearance.images.size()) {
+                    failure = invalid(localization::message("message.fbx.fbx_image_path_count_mismatch"));
                     return false;
                 }
-                lod.materials.push_back(std::move(material));
-            }
-            lod.skinned = std::ranges::any_of(model.meshes, [](const auto &mesh) {
-                return mesh.skin.has_value();
-            });
-            if (model.skeleton && !prepare_bones(*model.skeleton, scale, lod.bones, failure, stop)) {
-                return false;
-            }
-            static_assert(sizeof(asset::Vec3) == sizeof(float) * 3 && sizeof(asset::Vec4) == sizeof(float) * 4);
-            static_assert(sizeof(std::array<std::uint32_t, 3>) == sizeof(std::uint32_t) * 3);
-            for (const auto &source : model.meshes) {
-                if (cancelled(stop, failure)) {
+                int index_count;
+                if (!count(model.meshes.size(), index_count, failure) ||
+                    !count(appearance.materials.size(), index_count, failure)) {
                     return false;
                 }
-                Mesh mesh;
-                mesh.name = std::format("surface_{}_slot_{}", source.surface_index, source.material_slot);
-                if (!count(source.positions.size(), mesh.view.vertex_count, failure) ||
-                    !count(source.triangles.size(), mesh.view.triangle_count, failure)) {
-                    return false;
-                }
-                mesh.view.material_local = -1;
-                const auto material = appearance.model_slots.at(source.material_slot).material;
-                if (material && !count(*material, mesh.view.material_local, failure)) {
-                    return false;
-                }
-                for (const auto &vertex : source.positions) {
-                    for (const auto value : vertex) {
-                        mesh.positions.push_back(double(value) * scale);
-                    }
-                }
-                mesh.view.normals_xyz = source.normals ? source.normals->front().data() : nullptr;
-                mesh.view.tangents_xyzw = source.tangents ? source.tangents->front().data() : nullptr;
-                mesh.view.triangle_indices = source.triangles.front().data();
-                // The format adapter owns the established V flip; the bridge copies UVs.
-                if (source.uvs) {
-                    for (const auto &uv : *source.uvs) {
-                        mesh.uvs.push_back(uv[0]);
-                        mesh.uvs.push_back(1.f - uv[1]);
-                    }
-                }
-                if (source.skin) {
-                    mesh.skinned = true;
-                    const auto &skin = *source.skin;
-                    std::set<std::uint16_t> used;
-                    for (std::size_t v = 0; v < skin.weights.size(); ++v) {
-                        for (int i = 0; i < 8; ++i) {
-                            if (skin.weights[v][i] > 0) {
-                                used.insert(skin.joints[v][i]);
-                            }
-                        }
-                    }
-                    for (const auto bone : used) {
-                        mesh.bones.push_back(bone);
-                        const auto &world = model.skeleton->bones.at(bone).reference_world;
-                        for (auto value : world.translation) {
-                            mesh.bind_translations.push_back(double(value) * scale);
-                        }
-                        double norm = 0;
-                        for (auto value : world.rotation) {
-                            norm += double(value) * value;
-                        }
-                        norm = std::sqrt(norm);
-                        for (auto value : world.rotation) {
-                            mesh.bind_rotations.push_back(value / norm);
-                        }
-                    }
-                    for (std::size_t v = 0; v < skin.weights.size(); ++v) {
-                        if (v % 4096 == 0 && cancelled(stop, failure)) {
+                for (const auto &source : appearance.materials) {
+                    Material material{asset::display_name(source.name.value_or(source.logical_key)), {}};
+                    if (source.base_color) {
+                        if (*source.base_color >= images.size()) {
+                            failure =
+                                invalid(localization::message("message.fbx.fbx_base_color_image_index_out_of_range"));
                             return false;
                         }
-                        for (int i = 0; i < 8; ++i) {
-                            if (skin.weights[v][i] > 0) {
-                                mesh.vertices.push_back(static_cast<int>(v));
-                                mesh.clusters.push_back(
-                                    static_cast<int>(std::distance(used.begin(), used.find(skin.joints[v][i]))));
-                                mesh.weights.push_back(skin.weights[v][i]);
-                            }
-                        }
+                        material.image = images[*source.base_color];
                     }
-                    int count_value;
-                    if (!count(mesh.weights.size(), count_value, failure)) {
+                    if (!text(material.name, failure) || (material.image && !text(*material.image, failure))) {
                         return false;
                     }
+                    lod.materials.push_back(std::move(material));
                 }
-                lod.meshes.push_back(std::move(mesh));
+                static_assert(sizeof(asset::Vec3) == sizeof(float) * 3 && sizeof(asset::Vec4) == sizeof(float) * 4);
+                static_assert(sizeof(std::array<std::uint32_t, 3>) == sizeof(std::uint32_t) * 3);
+                for (const auto *part : prepared.instances(n)) {
+                    for (std::size_t mesh_index = 0; mesh_index < model.meshes.size(); ++mesh_index) {
+                        const auto &source = model.meshes[mesh_index];
+                        if (cancelled(stop, failure)) {
+                            return false;
+                        }
+                        Mesh mesh;
+                        mesh.name = part
+                            ? std::format("node_{}_mesh_{}", part->id, mesh_index)
+                            : std::format("surface_{}_slot_{}", source.surface_index, source.material_slot);
+                        if (!count(source.positions.size(), mesh.view.vertex_count, failure) ||
+                            !count(source.faces().size(), mesh.view.triangle_count, failure)) {
+                            return false;
+                        }
+                        mesh.view.material_local = -1;
+                        const auto material = appearance.model_slots.at(source.material_slot).material;
+                        if (material && !count(offset + *material, mesh.view.material_local, failure)) {
+                            return false;
+                        }
+                        for (auto vertex : source.positions) {
+                            if (part) {
+                                place_vector(vertex, *part->placement, true);
+                            }
+                            for (const auto value : vertex) {
+                                mesh.positions.push_back(double(value) * scale);
+                            }
+                        }
+                        mesh.view.normals_xyz = source.normals ? source.normals->front().data() : nullptr;
+                        mesh.view.tangents_xyzw = source.tangents ? source.tangents->front().data() : nullptr;
+                        if (part && source.normals) {
+                            mesh.normals = *source.normals;
+                            for (auto &normal : mesh.normals) {
+                                place_vector(normal, *part->placement, false);
+                            }
+                            mesh.view.normals_xyz = mesh.normals.front().data();
+                        }
+                        if (part && source.tangents) {
+                            mesh.tangents = *source.tangents;
+                            for (auto &tangent : mesh.tangents) {
+                                place_vector(tangent, *part->placement, false);
+                            }
+                            mesh.view.tangents_xyzw = mesh.tangents.front().data();
+                        }
+                        mesh.view.triangle_indices = source.faces().front().data();
+                        // The format adapter owns the established V flip; the bridge copies UVs.
+                        if (!count(source.texture_coordinates().size(), mesh.view.uv_count, failure) ||
+                            !count(source.vertex_colors().size(), mesh.view.color_count, failure)) {
+                            return false;
+                        }
+                        for (const auto &colors : source.vertex_colors()) {
+                            mesh.colors.push_back(colors.data());
+                        }
+                        for (const auto &layer : source.texture_coordinates()) {
+                            if (layer.empty()) {
+                                --mesh.view.uv_count;
+                                continue;
+                            }
+                            for (const auto &uv : layer) {
+                                mesh.uvs.push_back(uv[0]);
+                                mesh.uvs.push_back(1.f - uv[1]);
+                            }
+                        }
+                        if (export_supported_skin(source)) {
+                            lod.skinned = true;
+                            mesh.skinned = true;
+                            const auto &skin = *source.skin;
+                            std::set<std::uint16_t> used;
+                            for (std::size_t v = 0; v < skin.weights.size(); ++v) {
+                                for (int i = 0; i < 8; ++i) {
+                                    if (skin.weights[v][i] > 0) {
+                                        used.insert(mapped_joint(part, skin.joints[v][i]));
+                                    }
+                                }
+                            }
+                            for (const auto bone : used) {
+                                mesh.bones.push_back(bone);
+                                const auto &world = rig->bones.at(bone).reference_world;
+                                for (auto value : world.translation) {
+                                    mesh.bind_translations.push_back(double(value) * scale);
+                                }
+                                double norm = 0;
+                                for (auto value : world.rotation) {
+                                    norm += double(value) * value;
+                                }
+                                norm = std::sqrt(norm);
+                                for (auto value : world.rotation) {
+                                    mesh.bind_rotations.push_back(value / norm);
+                                }
+                            }
+                            for (std::size_t v = 0; v < skin.weights.size(); ++v) {
+                                if (v % 4096 == 0 && cancelled(stop, failure)) {
+                                    return false;
+                                }
+                                for (int i = 0; i < 8; ++i) {
+                                    if (skin.weights[v][i] > 0) {
+                                        mesh.vertices.push_back(static_cast<int>(v));
+                                        mesh.clusters.push_back(static_cast<int>(std::distance(
+                                            used.begin(), used.find(mapped_joint(part, skin.joints[v][i])))));
+                                        mesh.weights.push_back(skin.weights[v][i]);
+                                    }
+                                }
+                            }
+                            int count_value;
+                            if (!count(mesh.weights.size(), count_value, failure)) {
+                                return false;
+                            }
+                        }
+                        lod.meshes.push_back(std::move(mesh));
+                    }
+                }
             }
             return true;
         }
@@ -338,7 +380,7 @@ namespace qcodex::exporting::detail {
         }
     } // namespace
     bool write_fbx(const std::filesystem::path &path,
-        std::span<const asset::SourceModel> documents,
+        const ModelExport &prepared,
         float scale,
         std::span<const std::vector<std::optional<std::string>>> images,
         diagnostics::Failure &failure,
@@ -347,15 +389,16 @@ namespace qcodex::exporting::detail {
         if (cancelled(stop, failure)) {
             return false;
         }
+        const auto &documents = prepared.documents;
         if (documents.empty() || documents.size() != images.size()) {
             failure = invalid(localization::message("message.fbx.fbx_image_path_count_mismatch"));
             return false;
         }
         // Business JSON, geometry and skin arrays are prepared before acquiring SDK
         // serialization.
-        std::vector<Lod> lods(documents.size());
-        for (std::size_t i = 0; i < documents.size(); ++i) {
-            if (!prepare_lod(documents[i], images[i], scale, lods[i], failure, stop)) {
+        std::vector<Lod> lods(documents.size() / prepared.parts());
+        for (std::size_t i = 0; i < lods.size(); ++i) {
+            if (!prepare_lod(prepared, i * prepared.parts(), images, scale, lods[i], failure, stop)) {
                 return false;
             }
         }
@@ -404,6 +447,7 @@ namespace qcodex::exporting::detail {
                 view.name = mesh.name.c_str();
                 view.positions_xyz = mesh.positions.data();
                 view.uvs = mesh.uvs.empty() ? nullptr : mesh.uvs.data();
+                view.colors = mesh.colors.data();
                 if (!check(scene.get(), qcodex_fbx_mesh(scene.get(), &view), failure)) {
                     return false;
                 }
@@ -439,7 +483,7 @@ namespace qcodex::exporting::detail {
         if (!prepare_bones(skeleton, scale, bones, failure, stop)) {
             return false;
         }
-        const double fps = prepared.source.data.animation.framerate;
+        const double fps = prepared.source->data.animation.framerate;
         if (!std::isfinite(fps) || fps <= 0 || prepared.frames.empty()) {
             failure = invalid("FBX animation requires frames and a positive finite frame rate");
             return false;
@@ -493,7 +537,7 @@ namespace qcodex::exporting::detail {
                     "message.fbx.the_animation_has_no_bound_pose_changing_bone_channels_fbx_animation_export_is")};
             return false;
         }
-        const auto name = asset::display_name(prepared.source.data.name.value_or(prepared.source.data.logical_key));
+        const auto name = asset::display_name(prepared.source->data.name.value_or(prepared.source->data.logical_key));
         std::string filename;
         if (!text(name, failure) || !io::encode_path(path, filename, failure) || !text(filename, failure)) {
             return false;
@@ -525,10 +569,10 @@ namespace qcodex::exporting::detail {
         const ProgressSink &progress) {
         ModelImages images;
         std::filesystem::path file, path;
-        return prepare_model_images(prepared, config, transaction, images, failure, stop) &&
+        return prepare_model_attachments(prepared, config, transaction, images, failure, stop) &&
             transaction.primary("fbx", file, failure) && transaction.reserve(file, path, failure) &&
-            write_fbx(path, prepared.documents, config.scale, images, failure, stop, progress) &&
-            record_model_lods(prepared, transaction, file, failure) && prepared.verify(failure);
+            write_fbx(path, prepared, config.scale, images, failure, stop, progress) &&
+            record_model_lods(prepared, config.scale, transaction, file, failure) && prepared.verify(failure);
     }
     bool encode_fbx_animation(AnimationExport &prepared,
         const AnimationConfiguration &config,
@@ -548,35 +592,18 @@ namespace qcodex::exporting::detail {
     void register_fbx(std::vector<ExportFactory> &factories) {
         factories.push_back(source_factory<ModelConfiguration, ModelExport>(
             {"builtin.model.fbx", localization::message("message.service.fbx_model"), "qcodex.model", "fbx"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
-                const ModelConfiguration &options,
-                ModelExport &output,
-                diagnostics::Failure &failure,
-                std::stop_token stop) {
-            return prepare_model(data, request, options, output, failure, stop);
-        },
+            prepare_supported_model,
+            encode_fbx_model));
+        factories.push_back(source_factory<ModelConfiguration, CompositionExport>(
+            {"builtin.composition.fbx", "Composition FBX", "qcodex.composition", "fbx"},
+            prepare_supported_composition,
             encode_fbx_model));
         factories.push_back(source_factory<BoundAnimationOptions, AnimationExport>(
             {"builtin.animation.fbx",
                 localization::message("message.service.fbx_animation"),
                 "qcodex.animation",
                 "fbx"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
-                const BoundAnimationOptions &options,
-                AnimationExport &output,
-                diagnostics::Failure &failure,
-                std::stop_token stop) {
-            return prepare_animation(data, request, options, output, failure, stop);
-        },
-            [](AnimationExport &prepared,
-                const BoundAnimationOptions &options,
-                Transaction &transaction,
-                diagnostics::Failure &failure,
-                std::stop_token stop,
-                const ProgressSink &progress) {
-            return encode_fbx_animation(prepared, options, transaction, failure, stop, progress);
-        }));
+            prepare_animation,
+            encode_fbx_animation));
     }
 } // namespace qcodex::exporting::detail

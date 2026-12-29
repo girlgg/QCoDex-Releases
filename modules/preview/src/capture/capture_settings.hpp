@@ -9,7 +9,8 @@
 #include <qcodex/preview/rendering.hpp>
 #include <filesystem>
 namespace qcodex::preview {
-    render::SceneLighting default_capture_lighting(const pipeline::SceneGeometry &);
+    /// @brief 捕获和离线渲染复用视口的场景光照规则，允许显式诊断灯组。
+    render::SceneLighting capture_lighting(const pipeline::SceneGeometry &, const CaptureSettings &, std::uint32_t row);
     /** @brief 解析显式观察方向及来源坐标缺省值，并校验实际方向组合。 */
     bool capture_camera_directions(const CaptureSettings &,
         asset::SourceUpAxis,

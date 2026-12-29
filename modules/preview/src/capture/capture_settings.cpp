@@ -1,3 +1,4 @@
+#include <qcodex/preview/lighting.hpp>
 #include <set>
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/serialization/values.hpp>
@@ -51,7 +52,7 @@ namespace qcodex::preview::capture_configuration {
     /// @brief 捕获设置的已知信封；缺省值与可空字段分别建模，不解释原生私有材质语义。
     struct Document {
         std::vector<asset::SceneObject> scene_objects;
-        std::string schema, pipeline = "qcodex", technique = "forward";
+        std::string schema, pipeline = "auto", renderer = "auto", technique = "forward";
         std::optional<std::string> denoiser;
         std::optional<bool> denoise_enabled;
         Parameters parameters;
@@ -60,6 +61,8 @@ namespace qcodex::preview::capture_configuration {
         std::optional<std::array<float, 3>> eye_direction, camera_up;
         std::optional<std::array<float, 3>> model_center;
         std::optional<float> model_radius;
+        std::optional<std::uint32_t> model_lod;
+        bool highest_visible_mips = false;
         float near_clip_meters = .01f;
         float vertical_fov_degrees = 45.f;
         std::optional<float> source_units_per_meter;
@@ -75,12 +78,15 @@ namespace qcodex::preview::capture_configuration {
         bool map_sky = true;
         bool map_color_grade = true;
         bool map_veil = true;
-        bool auto_exposure = true;
+        std::optional<bool> auto_exposure;
+        std::optional<std::string> lighting_preset;
         bool map_local_exposure = true;
         bool map_atmospheric_fog = true;
         std::optional<std::uint32_t> map_atmospheric_fog_state;
         bool map_water_coverage = true;
         bool map_water_reflection = true;
+        /// @brief 允许粒子先累加屏幕偏移。关闭时由各批直接取样冻结的场景颜色。
+        bool effect_distortion_vectors = true;
         bool map_water_hg_phase = true;
         bool map_water_waves = true;
         bool map_water_height_normals = true;
@@ -108,6 +114,12 @@ namespace qcodex::preview::capture_configuration {
         bool map_water_moment_sun_tile_filter = true;
         std::uint32_t map_water_moment_sun_history_frames = 0;
         std::uint32_t temporal_frames = 0;
+        double bf_history_step_seconds = 0;
+        float bf_temporal_motion_divisor = 0;
+        /// @brief BF 运动模糊快门倍率，零关闭。
+        float bf_motion_shutter = 0;
+        /// @brief BF 原生空间近景起止、远景起止距离和全分辨率弥散圈尺度（像素）。
+        std::optional<std::array<float, 5>> bf_circular_dof;
         bool map_water_moving_normals = true;
         float map_water_wave_time = 0;
         bool map_cloud_shape = true;
@@ -119,6 +131,12 @@ namespace qcodex::preview::capture_configuration {
         bool map_sky_irradiance = true;
         std::optional<pipeline::SkyIrradianceFallbackTransition> map_sky_irradiance_fallback_transition;
         bool map_sky_irradiance_blocks = true;
+        std::uint32_t effect_detail = 3, effect_quality = 3;
+        bool map_effects = true;
+        double effect_time_seconds = 0;
+        /// @brief 独立粒子的停止发射秒数与单独显示的根组件序号。
+        std::optional<double> effect_stop_seconds;
+        std::optional<std::uint32_t> effect_component;
         bool map_baked_volumes = true;
         bool map_surface_lightmap = true;
         bool map_static_decals = true;
@@ -255,6 +273,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::schema,
         "pipeline",
         &T::pipeline,
+        "renderer",
+        &T::renderer,
         "technique",
         &T::technique,
         "denoise_enabled",
@@ -279,6 +299,10 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::camera_up,
         "model_center",
         &T::model_center,
+        "model_lod",
+        &T::model_lod,
+        "highest_visible_mips",
+        &T::highest_visible_mips,
         "model_radius",
         &T::model_radius,
         "near_clip_meters",
@@ -305,6 +329,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_veil,
         "auto_exposure",
         &T::auto_exposure,
+        "lighting_preset",
+        &T::lighting_preset,
         "map_local_exposure",
         &T::map_local_exposure,
         "map_atmospheric_fog",
@@ -315,6 +341,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_water_coverage,
         "map_water_reflection",
         &T::map_water_reflection,
+        "effect_distortion_vectors",
+        &T::effect_distortion_vectors,
         "map_water_hg_phase",
         &T::map_water_hg_phase,
         "map_water_waves",
@@ -357,6 +385,14 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_water_moment_sun_history_frames,
         "temporal_frames",
         &T::temporal_frames,
+        "bf_history_step_seconds",
+        &T::bf_history_step_seconds,
+        "bf_temporal_motion_divisor",
+        &T::bf_temporal_motion_divisor,
+        "bf_motion_shutter",
+        &T::bf_motion_shutter,
+        "bf_circular_dof",
+        &T::bf_circular_dof,
         "map_water_moving_normals",
         &T::map_water_moving_normals,
         "map_water_wave_time",
@@ -379,6 +415,18 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         qcodex::preview::capture_configuration::NonNull<&T::map_sky_irradiance_fallback_transition>::value,
         "map_sky_irradiance_blocks",
         &T::map_sky_irradiance_blocks,
+        "map_effects",
+        &T::map_effects,
+        "effect_detail",
+        &T::effect_detail,
+        "effect_quality",
+        &T::effect_quality,
+        "effect_time_seconds",
+        &T::effect_time_seconds,
+        "effect_stop_seconds",
+        &T::effect_stop_seconds,
+        "effect_component",
+        &T::effect_component,
         "map_baked_volumes",
         &T::map_baked_volumes,
         "map_surface_lightmap",
@@ -626,12 +674,15 @@ namespace qcodex::preview {
         if (!parameters(doc.parameters, out.parameters, failure)) {
             return false;
         }
-        const auto selected = pipeline::parse_kind(doc.pipeline);
+        out.automatic_pipeline = doc.pipeline == "auto";
+        const auto selected =
+            out.automatic_pipeline ? std::optional{pipeline::Kind::qcodex} : pipeline::parse_kind(doc.pipeline);
         if (!selected) {
-            failure = invalid("Unknown pipeline, expected qcodex or ff");
+            failure = invalid("Unknown pipeline, expected auto, qcodex, ff or bf");
             return false;
         }
         out.pipeline_kind = *selected;
+        out.renderer = doc.renderer;
         if (doc.technique == "forward") {
             out.technique = render::Technique::forward;
         } else if (doc.technique == "path_tracing") {
@@ -649,6 +700,12 @@ namespace qcodex::preview {
         out.up = doc.camera_up;
         out.center = doc.model_center;
         out.radius = doc.model_radius;
+        out.model_lod = doc.model_lod;
+        out.highest_visible_mips = doc.highest_visible_mips;
+        if (out.model_lod && *out.model_lod > 6) {
+            failure = invalid("model_lod must be in [0,6]");
+            return false;
+        }
         if ((out.center && !finite(*out.center)) || (out.eye && !finite(*out.eye)) || (out.up && !finite(*out.up))) {
             failure = invalid(localization::message("message.capture-settings.capture_vector_is_not_finite"));
             return false;
@@ -663,11 +720,17 @@ namespace qcodex::preview {
         out.map_color_grade = doc.map_color_grade;
         out.map_veil = doc.map_veil;
         out.auto_exposure = doc.auto_exposure;
+        if (doc.lighting_preset && (!std::ranges::contains(lighting_presets, *doc.lighting_preset) || doc.lights)) {
+            failure = invalid("Choose a built-in lighting_preset or explicit lights");
+            return false;
+        }
+        out.lighting_preset = doc.lighting_preset;
         out.map_local_exposure = doc.map_local_exposure;
         out.map_atmospheric_fog = doc.map_atmospheric_fog;
         out.map_atmospheric_fog_state = doc.map_atmospheric_fog_state;
         out.map_water_coverage = doc.map_water_coverage;
         out.map_water_reflection = doc.map_water_reflection;
+        out.effect_distortion_vectors = doc.effect_distortion_vectors;
         out.map_water_hg_phase = doc.map_water_hg_phase;
         if (!std::isfinite(doc.map_water_wave_time)) {
             failure = invalid("Map water wave time must be finite");
@@ -684,6 +747,7 @@ namespace qcodex::preview {
         out.shadow_sample_phase = doc.shadow_sample_phase;
         out.shadow_dither = doc.shadow_dither;
         out.spot_shadow_lights = doc.spot_shadow_lights;
+        out.explicit_screen_occlusion = doc.screen_occlusion.has_value();
         out.screen_occlusion = doc.screen_occlusion.value_or(out.pipeline_kind == pipeline::Kind::ff);
         out.sun_cascades = doc.sun_cascades;
         out.sun_contact_shadows = doc.sun_contact_shadows;
@@ -693,6 +757,10 @@ namespace qcodex::preview {
         out.map_water_moment_sun_tile_filter = doc.map_water_moment_sun_tile_filter;
         out.map_water_moment_sun_history_frames = doc.map_water_moment_sun_history_frames;
         out.temporal_frames = doc.temporal_frames;
+        out.bf_history_step_seconds = doc.bf_history_step_seconds;
+        out.bf_temporal_motion_divisor = doc.bf_temporal_motion_divisor;
+        out.bf_motion_shutter = doc.bf_motion_shutter;
+        out.bf_circular_dof = doc.bf_circular_dof;
         out.map_water_moving_normals = doc.map_water_moving_normals;
         out.map_water_wave_time = doc.map_water_wave_time;
         out.map_cloud_shape = doc.map_cloud_shape;
@@ -704,6 +772,12 @@ namespace qcodex::preview {
         out.map_sky_irradiance = doc.map_sky_irradiance;
         out.map_sky_irradiance_fallback_transition = doc.map_sky_irradiance_fallback_transition;
         out.map_sky_irradiance_blocks = doc.map_sky_irradiance_blocks;
+        out.map_effects = doc.map_effects;
+        out.effect_detail = doc.effect_detail;
+        out.effect_quality = doc.effect_quality;
+        out.effect_time_seconds = doc.effect_time_seconds;
+        out.effect_stop_seconds = doc.effect_stop_seconds;
+        out.effect_component = doc.effect_component;
         out.map_baked_volumes = doc.map_baked_volumes;
         out.map_surface_lightmap = doc.map_surface_lightmap;
         out.map_static_decals = doc.map_static_decals;
@@ -865,8 +939,15 @@ namespace qcodex::preview {
             const auto count = raw.resources.size() + std::size_t(raw.sample_depth);
             const bool scene_owned = !raw.sample_depth && !raw.owner_source_asset && !raw.resources.empty() &&
                 std::ranges::all_of(raw.resources, pipeline::is_scene_capture_output);
-            if (out.view || (raw.owner.empty() && !scene_owned) || raw.owner.size() > 256 || !count || count > 16 ||
-                !raw.max_bytes || raw.max_bytes > 512ull * 1024 * 1024 ||
+            const bool bf_attachments =
+                scene_owned && raw.owner.empty() && std::ranges::all_of(raw.resources, [](const auto &name) {
+                return !pipeline::bf_output_suffix(name).empty();
+            });
+            const bool inspection = bf_attachments &&
+                (doc.material_view == "base_color" || doc.material_view == "world_normal" ||
+                    doc.material_view == "roughness" || doc.material_view == "specular");
+            if ((out.view && !inspection) || (raw.owner.empty() && !scene_owned) || raw.owner.size() > 256 || !count ||
+                count > 16 || !raw.max_bytes || raw.max_bytes > 512ull * 1024 * 1024 ||
                 (raw.owner_source_asset && (raw.owner_source_asset->empty() || raw.owner_source_asset->size() > 256))) {
                 failure = invalid("Invalid raw output capture selection or budget");
                 return false;
@@ -902,12 +983,46 @@ namespace qcodex::preview {
         output = std::move(out);
         return true;
     }
+    bool valid_bf_circular_dof(const std::array<float, 5> &range) {
+        return std::ranges::all_of(range,
+                   [](float value) {
+            return std::isfinite(value);
+        }) &&
+            range[1] < range[0] && range[0] <= range[2] && range[2] < range[3] && range[4] > 0 &&
+            std::isfinite(range[1] - range[0]) && std::isfinite(range[3] - range[2]) && range[4] / 64.f <= 65504.f;
+    }
+
     bool validate_capture_settings(const CaptureSettings &options, diagnostics::Failure &operation_failure) {
+        if (options.effect_stop_seconds &&
+            (!std::isfinite(*options.effect_stop_seconds) || *options.effect_stop_seconds < 0 ||
+                *options.effect_stop_seconds > 1e9)) {
+            operation_failure = invalid("Effect stop time requires 0..1e9 seconds");
+            return false;
+        }
+        if (options.effect_detail > 3 || options.effect_quality > 3 || !std::isfinite(options.effect_time_seconds) ||
+            options.effect_time_seconds < 0 || options.effect_time_seconds > 1e9) {
+            operation_failure =
+                invalid("Effect detail and quality require 0..3 and effect time requires 0..1e9 seconds");
+            return false;
+        }
         if (!options.scene.objects.empty()) {
-            if (options.only_material || options.raw_outputs || options.dismemberment || !options.overrides.empty() ||
+            if (options.raw_outputs) {
+                const auto &raw = *options.raw_outputs;
+                if ((!options.automatic_pipeline && options.pipeline_kind != pipeline::Kind::bf) ||
+                    !raw.owner.empty() || raw.owner_source_asset || raw.sample_depth || raw.resources.empty() ||
+                    !std::ranges::all_of(raw.resources, [](const auto &name) {
+                    return !pipeline::bf_output_suffix(name).empty();
+                })) {
+                    operation_failure = invalid("Scene assembly supports only BF scene attachments for raw capture");
+                    return false;
+                }
+            }
+            if (options.only_material || options.dismemberment ||
+                (!options.overrides.empty() && !options.automatic_pipeline &&
+                    options.pipeline_kind != pipeline::Kind::bf) ||
                 options.technique != render::Technique::forward) {
-                operation_failure =
-                    invalid("Scene assembly requires forward drawing without material edits, isolation or raw outputs");
+                operation_failure = invalid(
+                    "Scene assembly requires forward drawing without isolation or dismemberment. Edits require BF.");
                 return false;
             }
             std::set<std::uint64_t> ids;
@@ -936,6 +1051,10 @@ namespace qcodex::preview {
             (!options.width && (options.edge < 64 || options.edge > 2048 || options.edge % 64))) {
             operation_failure =
                 invalid("Capture dimensions must be 1-16384; edge must be 64-2048 and a multiple of 64");
+            return false;
+        }
+        if (options.renderer.empty() || (options.pipeline_kind != pipeline::Kind::ff && options.renderer != "auto")) {
+            operation_failure = invalid("Renderer requires a compatible pipeline");
             return false;
         }
         if (options.pipeline_kind == pipeline::Kind::ff &&
@@ -998,10 +1117,42 @@ namespace qcodex::preview {
         }
         const auto moment_edge = options.map_water_moment_sun_edge;
         if (options.temporal_frames &&
-            (options.temporal_frames > 32 || options.pipeline_kind != pipeline::Kind::ff || options.view != 0 ||
-                options.map_water_moment_sun_history_frames)) {
+            (options.temporal_frames > 32 ||
+                (!options.automatic_pipeline && options.pipeline_kind != pipeline::Kind::ff &&
+                    options.pipeline_kind != pipeline::Kind::bf) ||
+                options.view != 0 || options.map_water_moment_sun_history_frames)) {
             operation_failure =
-                invalid("temporal_frames requires FF Lit, 1 to 32 frames and no separate water history");
+                invalid("temporal_frames requires BF or FF Lit, 1 to 32 frames and no separate water history");
+            return false;
+        }
+        if (options.bf_motion_shutter &&
+            (!options.bf_temporal_motion_divisor || !(options.bf_motion_shutter > 0) ||
+                !std::isfinite(options.bf_motion_shutter))) {
+            operation_failure =
+                invalid("bf_motion_shutter requires BF temporal resolve and a finite positive multiplier");
+            return false;
+        }
+        if (options.bf_circular_dof &&
+            (!options.bf_temporal_motion_divisor || !valid_bf_circular_dof(*options.bf_circular_dof))) {
+            operation_failure = invalid(
+                "bf_circular_dof requires BF temporal resolve, ordered focus ranges and a positive radius scale");
+            return false;
+        }
+        if (options.bf_temporal_motion_divisor &&
+            (options.view != 0 || options.material_display != pipeline::MaterialDisplay::native ||
+                options.technique != render::Technique::forward || (options.flags & render::display_facing) ||
+                !(options.bf_temporal_motion_divisor > 0) || !std::isfinite(options.bf_temporal_motion_divisor) ||
+                !std::isfinite((1.f / 60.f) / options.bf_temporal_motion_divisor))) {
+            operation_failure =
+                invalid("bf_temporal_motion_divisor requires native BF Lit and a finite positive divisor");
+            return false;
+        }
+        if (!std::isfinite(options.bf_history_step_seconds) || options.bf_history_step_seconds < 0 ||
+            (options.bf_history_step_seconds > 0 &&
+                (options.temporal_frames < 2 ||
+                    options.bf_history_step_seconds * (options.temporal_frames - 1) > options.effect_time_seconds))) {
+            operation_failure =
+                invalid("bf_history_step_seconds requires at least two frames and a nonnegative start time");
             return false;
         }
         if (options.map_water_moment_sun_history_frames > 4) {
@@ -1038,7 +1189,9 @@ namespace qcodex::preview {
             "scene_objects",
             options.scene.objects,
             "pipeline",
-            pipeline::name(options.pipeline_kind),
+            options.automatic_pipeline ? std::string_view("auto") : pipeline::name(options.pipeline_kind),
+            "renderer",
+            options.renderer,
             "technique",
             render::technique_name(options.technique),
             "denoise_enabled",
@@ -1059,6 +1212,10 @@ namespace qcodex::preview {
             options.dismemberment,
             "eye_direction",
             options.eye,
+            "model_lod",
+            options.model_lod,
+            "highest_visible_mips",
+            options.highest_visible_mips,
             "camera_up",
             options.up,
             "display_flags",
@@ -1077,6 +1234,8 @@ namespace qcodex::preview {
             options.map_veil,
             "auto_exposure",
             options.auto_exposure,
+            "lighting_preset",
+            options.lighting_preset,
             "map_local_exposure",
             options.map_local_exposure,
             "map_atmospheric_fog",
@@ -1087,6 +1246,8 @@ namespace qcodex::preview {
             options.map_water_coverage,
             "map_water_reflection",
             options.map_water_reflection,
+            "effect_distortion_vectors",
+            options.effect_distortion_vectors,
             "map_water_hg_phase",
             options.map_water_hg_phase,
             "map_water_waves",
@@ -1129,6 +1290,14 @@ namespace qcodex::preview {
             options.map_water_moment_sun_history_frames,
             "temporal_frames",
             options.temporal_frames,
+            "bf_history_step_seconds",
+            options.bf_history_step_seconds,
+            "bf_temporal_motion_divisor",
+            options.bf_temporal_motion_divisor,
+            "bf_motion_shutter",
+            options.bf_motion_shutter,
+            "bf_circular_dof",
+            options.bf_circular_dof,
             "map_water_moving_normals",
             options.map_water_moving_normals,
             "map_water_wave_time",
@@ -1151,6 +1320,18 @@ namespace qcodex::preview {
             options.map_sky_irradiance_fallback_transition,
             "map_sky_irradiance_blocks",
             options.map_sky_irradiance_blocks,
+            "map_effects",
+            options.map_effects,
+            "effect_detail",
+            options.effect_detail,
+            "effect_quality",
+            options.effect_quality,
+            "effect_time_seconds",
+            options.effect_time_seconds,
+            "effect_stop_seconds",
+            options.effect_stop_seconds,
+            "effect_component",
+            options.effect_component,
             "map_baked_volumes",
             options.map_baked_volumes,
             "map_surface_lightmap",

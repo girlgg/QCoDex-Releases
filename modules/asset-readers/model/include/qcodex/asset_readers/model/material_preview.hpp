@@ -20,6 +20,20 @@ namespace qcodex::asset_readers::model {
             std::optional<std::uint32_t> contour;
         };
         std::optional<ViewAtlas> atlas;
+        /// @brief 普通实例的空间分布。mapping.xy 为来源单位到 UV 的比例，zw 为偏移。
+        struct ColorDistribution {
+            float value = -1;
+            asset::Vec4 mapping{};
+            std::optional<std::uint32_t> image;
+        };
+        /// @brief 首层颜色表与原生噪声、方向、中心及增益参数。
+        struct InstanceColor {
+            ColorDistribution distribution;
+            std::uint32_t palette = 0;
+            asset::Vec4 controls{};
+            asset::Vec3 center{}, gain{};
+        };
+        std::optional<InstanceColor> instance_color;
         /// @brief 只更新模板的几何使用提供方核验的状态，无需颜色图。
         std::optional<material::StateOverride> stencil_only;
         /// @brief 双图透射的第二张图，第一张沿用 color。
@@ -120,6 +134,8 @@ namespace qcodex::asset_readers::model {
         bool constant_base = false;
         /// @brief 以视线采样上半球图集时的线性辐射倍率，不使用表面受光。
         std::optional<float> sky_radiance;
+        /// @brief 表面可消费的直接实例乘数。位 0 为基础色，位 1 为已有发光。
+        std::uint32_t instance_response = 0;
         /// @brief 首层静态自发光图和线性 RGB 倍率。
         std::optional<std::uint32_t> emission;
         asset::Vec3 emission_gain{1.f, 1.f, 1.f};
@@ -190,7 +206,7 @@ namespace qcodex::asset_readers::model {
         const asset::AppearanceData &,
         std::uint32_t index,
         const material::InstanceDesc &authored,
-        std::span<const asset::MeshData>,
+        asset::MeshView,
         const material::IProgramInputsResolver &,
         asset::MaterialPreview &,
         diagnostics::Failure &,

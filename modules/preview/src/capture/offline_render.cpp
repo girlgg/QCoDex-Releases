@@ -1,3 +1,4 @@
+#include <qcodex/preview/image_loading.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/preview/offline_render.hpp>
 #include <qcodex/preview/headless_submission.hpp>
@@ -11,6 +12,7 @@
 #include <qcodex/render/environment_input.hpp>
 #include <qcodex/vulkan/command_batch.hpp>
 #include "capture_geometry.hpp"
+#include <limits>
 #include <numeric>
 #include <numbers>
 #include <cmath>
@@ -39,6 +41,11 @@ namespace qcodex::preview {
         }
         if (geometry.composition_source) {
             if (!geometry.composition_source->verify(operation_failure)) {
+                return false;
+            }
+        }
+        for (const auto &[index, lease] : image_leases) {
+            if (!lease->verify(operation_failure)) {
                 return false;
             }
         }
@@ -129,6 +136,9 @@ namespace qcodex::preview {
         std::shared_ptr<preview::PreparedScene> renderer;
         render::Matrix vp, inverse;
         render::Point3 eye;
+        /// @brief 未固定观察中心时，以参考相机为基准平移跟随线性蒙皮范围，保持镜头距离不变。
+        render::Point3 reference_center{}, reference_eye{};
+        render::Matrix reference_vp{};
         std::shared_ptr<const render::ScenePose> pose;
         bool capturing = false;
         std::unique_ptr<HeadlessSubmission> pending;
@@ -141,6 +151,8 @@ namespace qcodex::preview {
         std::string recorded_display;
         std::uint32_t recorded_samples = 0;
         bool active = false;
+        /// @brief 仅在上一帧读回并复核来源后允许下一编号复用 BF 时域历史。
+        bool temporal_ready = false;
         render::FrameMeasurements measurements;
         pipeline::SceneView prepared_view;
     };
@@ -154,7 +166,8 @@ namespace qcodex::preview {
         bool validation,
         std::unique_ptr<OfflineRenderer> &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) try {
+        std::stop_token stop,
+        const catalog::Service *catalog) try {
         const measurement::Association association([&] {
             auto value = measurement::correlation();
             if (input.snapshot) {
@@ -199,6 +212,16 @@ namespace qcodex::preview {
         self.maximum_bytes = maximum_bytes;
         auto bounds = *geometry.geometry->bounds;
         Vector3 low(bounds[0]), high(bounds[1]);
+        if (options.only_material && (!options.center || !options.radius)) {
+            std::optional<std::array<Vector3, 2>> selected_bounds;
+            if (!isolated_bounds(*geometry.scene, selected_bounds, operation_failure, stop)) {
+                return false;
+            }
+            if (selected_bounds) {
+                low = (*selected_bounds)[0];
+                high = (*selected_bounds)[1];
+            }
+        }
         auto center = (low + high) * .5f;
         auto radius = (high - low).length() * .5f;
         const bool local = geometry.map_focus && !options.only_material && !options.center && !options.radius &&
@@ -227,7 +250,7 @@ namespace qcodex::preview {
             return false;
         }
         if (local) {
-            eye_direction = up[1] != 0 ? std::array{0.f, 0.f, 1.f} : std::array{0.f, 1.f, 0.f};
+            eye_direction = geometry.map_focus->eye_direction;
         }
         self.eye = (center +
             Vector3(eye_direction).normalized() *
@@ -239,9 +262,9 @@ namespace qcodex::preview {
         if (!capture_clipping(options, *geometry.scene, *geometry.geometry, self.eye, clipping, operation_failure)) {
             return false;
         }
-        self.vp = render::multiply(
-            render::preview_projection(
-                float(extent.width) / float(extent.height), clipping, options.lens.vertical_fov_degrees),
+        self.vp = render::multiply(render::preview_projection(float(extent.width) / float(extent.height),
+                                       map_clipping(input.snapshot.get(), clipping),
+                                       options.lens.vertical_fov_degrees),
             render::look_at(self.eye, center.values, up));
         const auto inverted = render::inverse(self.vp);
         if (!inverted) {
@@ -249,10 +272,50 @@ namespace qcodex::preview {
             return false;
         }
         self.inverse = *inverted;
+        self.reference_center = center.values;
+        self.reference_eye = self.eye;
+        self.reference_vp = self.vp;
         if (input.camera) {
             self.vp = input.camera->view_projection;
             self.inverse = input.camera->inverse;
             self.eye = input.camera->eye;
+        }
+        if (options.model_lod) {
+            input.manual_lod = options.model_lod;
+        }
+        if (!options.map_installation && input.snapshot && streams_map_geometry(*input.snapshot)) {
+            operation_failure = {
+                "invalid_capture_settings", "Streaming map capture requires its original installation (--source)"};
+            return false;
+        }
+        if (options.map_installation) {
+            if (!catalog || !input.snapshot) {
+                operation_failure = {"invalid_render_input", "Map residency requires a catalog and document"};
+                return false;
+            }
+            render::VisibilityView selection;
+            MapResidency residency;
+            MapCapture capture{options,
+                nullptr,
+                nullptr,
+                input.lighting ? &*input.lighting : nullptr,
+                options.map_environment_state ? options.map_environment_state : input.map_environment_state};
+            if (!render::visibility_view(
+                    self.vp, geometry.scene->display_model, self.eye, selection, operation_failure, input.manual_lod) ||
+                !prepare_map_residency(*input.snapshot,
+                    *catalog,
+                    *options.map_installation,
+                    input.geometry,
+                    selection,
+                    extent.height,
+                    options.highest_visible_mips,
+                    residency,
+                    operation_failure,
+                    stop,
+                    false,
+                    &capture)) {
+                return false;
+            }
         }
         const auto environment_state =
             options.map_environment_state ? options.map_environment_state : input.map_environment_state;
@@ -278,36 +341,24 @@ namespace qcodex::preview {
                 "map_atmospheric_fog_state_unavailable", "Requested original atmospheric fog state is not bound"};
             return false;
         }
-        self.lighting = default_capture_lighting(*geometry.scene);
-        self.lighting.map_spot_lighting = options.map_spot_lighting && !options.lights;
-        self.lighting.map_baked_lighting = options.map_baked_lighting;
-        self.lighting.map_reflection_probes = options.map_reflection_probes;
-        self.lighting.map_sky_irradiance = options.map_sky_irradiance;
-        self.lighting.map_sky_irradiance_blocks = options.map_sky_irradiance_blocks;
-        self.lighting.map_baked_volumes = options.map_baked_volumes;
-        self.lighting.map_surface_lightmap = options.map_surface_lightmap;
-        self.lighting.exposure = options.exposure;
-        self.lighting.material_view = options.view;
-        if (options.lights) {
-            self.lighting.lights = {};
-            self.lighting.sun_light = options.sun_light;
-            self.lighting.count = static_cast<std::uint32_t>(options.lights->size());
-            std::copy(options.lights->begin(), options.lights->end(), self.lighting.lights.begin());
-        } else if (options.map_directional_lighting) {
-            const auto row = self.map_environment_replay ? self.map_environment_replay->row
-                                                         : geometry.scene->map_environment_row(self.eye);
-            geometry.scene->apply_map_directional_light(row, self.lighting);
-        }
-        render::EnvironmentInput environment;
-        if (!prepare_capture_environment(options, budget, self.lighting, environment, operation_failure, stop)) {
-            return false;
-        }
-        self.environment = std::move(environment);
-        if (input.lighting) {
+        const auto row = self.map_environment_replay ? self.map_environment_replay->row
+                                                     : geometry.scene->map_environment_row(self.eye);
+        self.lighting = capture_lighting(*geometry.scene, options, row);
+        if (input.lighting && !geometry.scene->owns_lighting()) {
             self.lighting = *input.lighting;
+            self.environment = input.environment;
+        } else {
+            if (!prepare_capture_environment(
+                    options, budget, self.lighting, self.environment, operation_failure, stop)) {
+                return false;
+            }
+            if (input.lighting) {
+                self.lighting.exposure = input.lighting->exposure;
+            }
         }
+        orient_lighting(self.lighting, eye_direction);
         self.lighting.map_surface_lightmap_scale = geometry.scene->surface_lightmap_scale(state_a);
-        if (input.environment.environment) {
+        if (!geometry.scene->owns_lighting() && input.environment.environment) {
             self.environment = input.environment;
         }
         vulkan::Options native;
@@ -319,6 +370,18 @@ namespace qcodex::preview {
         self.context = std::make_shared<vulkan::Context>(native);
         self.programs = std::make_shared<render::DeviceCache>(self.context);
         pipeline::SceneView frame;
+        frame.renderer = options.renderer;
+        if (options.bf_temporal_motion_divisor) {
+            if (!geometry.scene->pipeline || geometry.scene->pipeline->kind() != pipeline::Kind::bf ||
+                input.surface_mode != render::SurfaceMode::lit) {
+                operation_failure = {"invalid_render_input", "BF temporal rendering requires a lit BF scene"};
+                return false;
+            }
+            frame.bf_temporal_motion_divisor = options.bf_temporal_motion_divisor;
+            frame.bf_circular_dof = options.bf_circular_dof;
+            frame.bf_motion_shutter = options.bf_motion_shutter;
+            frame.continuous_frames = true;
+        }
         frame.preparation_priority = jobs::Priority::background;
         frame.technique = options.technique;
         frame.material_display = options.material_display;
@@ -350,12 +413,14 @@ namespace qcodex::preview {
         frame.map_sky = options.map_sky;
         frame.map_color_grade = options.map_color_grade;
         frame.map_veil = options.map_veil;
-        frame.auto_exposure = options.auto_exposure;
+        frame.auto_exposure =
+            options.auto_exposure.value_or(geometry.scene->owns_lighting() || self.lighting.asset_meter);
         frame.map_local_exposure = options.map_local_exposure;
         frame.map_atmospheric_fog = options.map_atmospheric_fog;
         frame.map_atmospheric_fog_state = fog_state;
         frame.map_water_coverage = options.map_water_coverage;
         frame.map_water_reflection = options.map_water_reflection;
+        frame.effect_distortion_vectors = options.effect_distortion_vectors;
         frame.map_water_hg_phase = options.map_water_hg_phase;
         frame.map_water_waves = options.map_water_waves;
         frame.map_water_height_normals = options.map_water_height_normals;
@@ -399,7 +464,7 @@ namespace qcodex::preview {
         frame.values.light_count[1] = 1;
         frame.values.view_projection = self.vp;
         frame.values.inverse_view_projection = self.inverse;
-        frame.values.camera_exposure = {self.eye[0], self.eye[1], self.eye[2], options.exposure};
+        frame.values.camera_exposure = {self.eye[0], self.eye[1], self.eye[2], self.lighting.exposure};
         frame.lights.assign(self.lighting.lights.begin(), self.lighting.lights.begin() + self.lighting.count);
         self.prepared_view = std::move(frame);
         self.correlation = measurement::correlation();
@@ -458,6 +523,7 @@ namespace qcodex::preview {
         std::shared_ptr<shader::CompilerCache> compilation,
         jobs::Executor &executor,
         bool validation,
+        const catalog::Service &catalog,
         std::stop_token stop) {
         std::unique_ptr<OfflineRenderer> result;
         diagnostics::Failure failure;
@@ -469,7 +535,8 @@ namespace qcodex::preview {
                 validation,
                 result,
                 failure,
-                stop)) {
+                stop,
+                &catalog)) {
             co_return failure;
         }
         auto &self = *result->impl;
@@ -513,11 +580,37 @@ namespace qcodex::preview {
             if (!self.input.evaluate(time, pose, operation_failure)) {
                 return false;
             }
+            const auto &scene = *self.input.geometry.scene;
+            if (pose && !self.input.camera && !self.options.center && !scene.joint_bounds.empty()) {
+                const auto fit = scene.pose_fit(pose->joints);
+                if (!fit) {
+                    operation_failure = {"invalid_render_input", "Animation has no finite posed extent"};
+                    return false;
+                }
+                const auto target = render::transform_point(scene.display_model, fit->center);
+                auto shift = render::identity_matrix;
+                for (size_t axis = 0; axis < 3; ++axis) {
+                    const auto delta = target[axis] - self.reference_center[axis];
+                    self.eye[axis] = self.reference_eye[axis] + delta;
+                    shift[12 + axis] = -delta;
+                }
+                self.vp = render::multiply(self.reference_vp, shift);
+                const auto inverse = render::inverse(self.vp);
+                if (!inverse) {
+                    operation_failure = {"invalid_render_input", "Animation camera matrix is not invertible"};
+                    return false;
+                }
+                self.inverse = *inverse;
+            }
             self.pose = std::move(pose);
         }
         self.measurements.pose_ns = elapsed(evaluating);
-        self.renderer->reset_history(
-            static_cast<std::uint32_t>(number) ^ static_cast<std::uint32_t>(static_cast<std::uint64_t>(number) >> 32));
+        if (!self.temporal_ready || self.number == std::numeric_limits<std::int64_t>::max() ||
+            number != self.number + 1 || time < self.time) {
+            self.renderer->reset_history(static_cast<std::uint32_t>(number) ^
+                static_cast<std::uint32_t>(static_cast<std::uint64_t>(number) >> 32));
+        }
+        self.temporal_ready = false;
         self.number = number;
         self.time = time;
         self.recorded_display.clear();
@@ -594,6 +687,7 @@ namespace qcodex::preview {
                     return false;
                 }
 
+                self.temporal_ready = self.options.bf_temporal_motion_divisor > 0;
                 operation_output = std::optional<render::RenderedFrame>(std::move(frame));
                 return true;
             }
@@ -613,6 +707,9 @@ namespace qcodex::preview {
         auto batch = std::make_unique<HeadlessSubmission>(self.context, self.renderer);
         const auto commands = batch->commands();
         const bool uploading = !self.renderer->execution().ready();
+        if (!uploading) {
+            self.input.geometry.map_commitment.reset();
+        }
         std::unique_ptr<vulkan::TimestampIntervals> timestamps;
         if (self.context->info().timestamp_valid_bits) {
             timestamps = std::make_unique<vulkan::TimestampIntervals>(self.context, 2);
@@ -653,7 +750,13 @@ namespace qcodex::preview {
                         .map_sky_atlas_override = self.map_environment_replay
                             ? std::optional{self.map_environment_replay->shader_atlas()}
                             : std::nullopt,
-                        .material_time_seconds = self.time},
+                        .material_time_seconds = self.time,
+                        .effect_time_seconds = self.time,
+                        .effect_stop_seconds = self.options.effect_stop_seconds,
+                        .effect_component = self.options.effect_component,
+                        .effect_detail = self.options.effect_detail,
+                        .effect_quality = self.options.effect_quality,
+                        .map_effects = self.options.map_effects},
                     statistics,
                     operation_failure)) {
                 return false;

@@ -26,7 +26,7 @@ target_sources(qcodex_asset_readers_ff24 PRIVATE src/native/model_export.cpp)
 
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/composition/roster.cpp src/composition/roster_names.cpp src/composition/characters.cpp src/composition/weapons.cpp src/composition/service.cpp src/composition/character_preview.cpp src/composition/weapon_preview.cpp)
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/composition/graph.cpp)
-target_link_libraries(qcodex_asset_readers_ff24 PUBLIC QCoDex::CompositionContracts PRIVATE QCoDex::Catalog QCoDex::Assets)
+target_link_libraries(qcodex_asset_readers_ff24 PUBLIC QCoDex::CompositionContracts PRIVATE QCoDex::Composition QCoDex::Catalog QCoDex::Assets)
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/catalog/models.cpp src/catalog/model_physics.cpp src/native/model_geometry.cpp src/native/model_skeleton.cpp src/native/model_reference_skin.cpp)
 target_link_libraries(qcodex_asset_readers_ff24 PRIVATE QCoDex::Animation)
 target_include_directories(qcodex_asset_readers_ff24 PUBLIC include)

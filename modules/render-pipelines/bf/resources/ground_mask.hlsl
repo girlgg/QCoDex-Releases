@@ -1,0 +1,1 @@
+#define BF_GROUND_MASK 1

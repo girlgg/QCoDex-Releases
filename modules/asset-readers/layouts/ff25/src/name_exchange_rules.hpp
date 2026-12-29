@@ -14,6 +14,13 @@ namespace qcodex::asset_readers::ff25::name_exchange {
      */
     class OrdinaryAssetNameHash {
     public:
+        /// @brief 从非空且末尾无分隔符的已注册名称续算后缀。最高位不影响低 63 位结果。
+        static OrdinaryAssetNameHash from_stem(std::uint64_t key) {
+            OrdinaryAssetNameHash result;
+            result.hash = key;
+            result.has_input = true;
+            return result;
+        }
         void append(std::uint8_t byte) {
             const bool separator = byte == '/' || byte == '\\';
             if (separator && previous_separator) {

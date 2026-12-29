@@ -1,4 +1,5 @@
 #include <qcodex/io/error.hpp>
+#include <qcodex/measurement/scope.hpp>
 #include "world_transients.hpp"
 #include "world_source.hpp"
 #include "model_record.hpp"
@@ -24,12 +25,8 @@ namespace qcodex::asset_readers::ff25::native {
             std::vector<std::shared_ptr<const asset::ISourceLease>> leases;
             std::vector<std::pair<std::filesystem::path, bool>> files;
             bool verify(diagnostics::Failure &operation_failure) const override {
-                for (const auto &lease : leases) {
-                    if (lease) {
-                        if (!lease->verify(operation_failure)) {
-                            return false;
-                        }
-                    }
+                if (!ff::verify_partition_inputs(leases, operation_failure)) {
+                    return false;
                 }
                 for (const auto &[path, regular] : files) {
                     std::filesystem::file_status status;
@@ -284,8 +281,14 @@ namespace qcodex::asset_readers::ff25::native {
         std::shared_ptr<const ff::PackageGraph> parent;
         std::uint64_t world;
         std::stop_token stop;
-        std::optional<std::vector<TransientFile>> files;
+        std::shared_ptr<const std::vector<TransientFile>> files;
+        // 同一请求中相邻的消费者可以借用最后一个已核验分区，换区前释放强引用。
+        std::uint32_t opens = 0, hits = 0;
+        std::optional<std::uint32_t> active_partition;
+        std::optional<WorldZoneSource> active_source;
         std::vector<asset::SourceReceipt> receipts;
+        // 仅供环境和烘焙光照同步读取。几何读取可独立发布，不跨其调用共享核验。
+        std::vector<std::shared_ptr<const asset::ISourceLease>> visibility;
         std::shared_ptr<WorldInputLease> lease = std::make_shared<WorldInputLease>();
     };
     WorldTransientSources::WorldTransientSources(const ff::PackageLoader &packages,
@@ -298,12 +301,41 @@ namespace qcodex::asset_readers::ff25::native {
     bool WorldTransientSources::read(std::uint32_t index,
         std::optional<WorldZoneSource> &operation_output,
         diagnostics::Failure &operation_failure) {
+        return read_partition(index, operation_output, operation_failure, false);
+    }
+    bool WorldTransientSources::finish_resolution(diagnostics::Failure &failure) {
+        auto visibility = std::move(impl->visibility);
+        impl->visibility.clear();
+        if (visibility.empty()) {
+            return true;
+        }
+        QCODEX_MEASURE_SCOPE(Ff25::FinishPartitionVisibility);
+        QCODEX_MEASURE_QUEUE(Ff25::PartitionVisibilityGroups, visibility.size());
+        return ff::verify_partition_inputs(visibility, failure);
+    }
+    bool WorldTransientSources::read_partition(std::uint32_t index,
+        std::optional<WorldZoneSource> &operation_output,
+        diagnostics::Failure &operation_failure,
+        bool resolving) {
         auto &s = *impl;
         if ((s.stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
         }
 
+        if (s.active_partition == index && s.active_source) {
+            const auto &graph = *s.active_source->graph;
+            if (resolving ? !graph.verify_partition(s.visibility, operation_failure)
+                          : !graph.verify(operation_failure)) {
+                return false;
+            }
+            ++s.hits;
+            QCODEX_MEASURE_COUNT(Ff25::WorldPartitionReused, 1);
+            operation_output = s.active_source;
+            return true;
+        }
+        s.active_source.reset();
+        s.active_partition.reset();
         if (!s.files) {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> metadata;
             if (!s.parent->assets_by_name(76, s.world, metadata, operation_failure)) {
@@ -314,22 +346,37 @@ namespace qcodex::asset_readers::ff25::native {
                     diagnostics::Failure{"input_missing", "World has no verified streaming file manifest"};
                 return false;
             }
-            if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
-                std::vector<TransientFile> read_1;
-                if (!read_transient_files(*s.parent, *metadata, read_1, attempt_1_failure, s.stop)) {
+            // 只有当前有序准备的主包拥有该表时才可按其修订复用。文件存在性、区域和
+            // owner_world 仍在下方逐次核验，不保留分区图或把旧的缺失结果带入新请求。
+            const auto &source = s.parent->index_source();
+            const auto cache = s.parent->zones().front().session->owns(*metadata) ? source.cache.lock() : nullptr;
+            const auto key = std::format("ff25.world-files/1:{:016x}:{}", s.world, source.revision);
+            if (cache) {
+                s.files = cache->get<std::vector<TransientFile>>(key, source.scope);
+            }
+            if (!s.files) {
+                auto files = std::make_shared<std::vector<TransientFile>>();
+                if (!read_transient_files(*s.parent, *metadata, *files, operation_failure, s.stop)) {
+                    if (operation_failure.code == "invalid_streaminginfo") {
+                        operation_failure = {"dependency_unresolved",
+                            localization::Text("Invalid world file manifest: ") + operation_failure.message};
+                    }
                     return false;
                 }
-                s.files = std::move(read_1);
-                return true;
-            }()) {
-                const auto &e = attempt_1_failure;
-                if (e.code != "invalid_streaminginfo") {
-                    operation_failure = diagnostics::Failure(e);
-                    return false;
+                if (cache && !files->empty() && !s.stop.stop_requested()) {
+                    if (!s.parent->verify(operation_failure)) {
+                        return false;
+                    }
+                    auto bytes = sizeof(*files) + files->capacity() * sizeof(TransientFile) + key.size();
+                    for (const auto &file : *files) {
+                        bytes += file.name.capacity();
+                    }
+                    diagnostics::Failure unavailable;
+                    if (cache->manage(files, bytes, unavailable)) {
+                        cache->retain(key, files, bytes, source.epoch, source.scope);
+                    }
                 }
-                operation_failure = diagnostics::Failure{
-                    "dependency_unresolved", localization::Text("Invalid world file manifest: ") + e.message};
-                return false;
+                s.files = std::move(files);
             }
         }
         if (index >= s.files->size()) {
@@ -373,7 +420,11 @@ namespace qcodex::asset_readers::ff25::native {
         auto graph = s.parent;
         if (!same) {
             std::shared_ptr<const qcodex::asset_readers::ff25::native::fastfile::PackageGraph> dependency;
-            if (!s.packages.open_dependent(s.installation,
+            QCODEX_MEASURE_SCOPE(Ff25::OpenWorldPartition);
+            QCODEX_MEASURE_QUEUE(Ff25::WorldPartitionIndex, index);
+            ++s.opens;
+            QCODEX_MEASURE_COUNT(Ff25::WorldPartitionOpened, 1);
+            if (!s.packages.prepare_partition(s.installation,
                     path,
                     *s.parent,
                     {.mode = ff::zone::Scope::Mode::complete, .isolate_failures = true},
@@ -386,72 +437,90 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto &primary = graph->zones()[0];
         std::optional<ff::zone::View> root;
-        for (const auto &record : primary.session->records()) {
-            if (record.kind == 42 && record.name_key && (*record.name_key & ff::zone::name_mask) == file.key) {
-                if (record.diagnostic) {
-                    operation_failure = diagnostics::Failure{record.diagnostic->code, record.diagnostic->message};
-                    return false;
+        // 读头只借用当前图，不写入活动分区。先处理输入失效，再返回头部诊断。
+        const auto read_header = [&]() {
+            for (const auto &record : primary.session->records()) {
+                if (record.kind == 42 && record.name_key && (*record.name_key & ff::zone::name_mask) == file.key) {
+                    if (record.diagnostic) {
+                        operation_failure = diagnostics::Failure{record.diagnostic->code, record.diagnostic->message};
+                        return false;
+                    }
+                    if (!record.header) {
+                        operation_failure =
+                            diagnostics::Failure{"input_missing", "Declared transient asset has no verified header"};
+                        return false;
+                    }
+                    if (root) {
+                        operation_failure = diagnostics::Failure{
+                            "dependency_unresolved", "Transient file has ambiguous duplicate world-zone roots"};
+                        return false;
+                    }
+                    root = record.header;
                 }
-                if (!record.header) {
-                    operation_failure =
-                        diagnostics::Failure{"input_missing", "Declared transient asset has no verified header"};
-                    return false;
-                }
-                if (root) {
-                    operation_failure = diagnostics::Failure{
-                        "dependency_unresolved", "Transient file has ambiguous duplicate world-zone roots"};
-                    return false;
-                }
-                root = record.header;
             }
-        }
-        if (!root) {
-            operation_failure = diagnostics::Failure{"input_missing",
-                std::format(
-                    "Declared world transient {} file {} has no asset with key 0x{:016x}", index, file.name, file.key)};
-            return false;
-        }
-        qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
-        if (!graph->bytes(*root, bytes, operation_failure)) {
-            return false;
-        }
-        const auto *layout = world_partition_layout(*graph, *root, operation_failure);
-        if (!layout) {
-            return false;
-        }
-        // SP392 的绘制表从 +0x18 起，分区序号在 +0x14；+0x10 保留为独立原始字段。
-        const auto &wire = layout->wire;
-        const auto slot = wire.at("partition_index");
-
-        std::uint32_t declared_zone_index;
-        if (!ff::u32(bytes, slot, declared_zone_index, operation_failure)) {
-            return false;
-        }
-        std::uint64_t asset_key;
-        if (!ff::u64(bytes, wire.at("registered_asset_key"), asset_key, operation_failure)) {
-            return false;
-        }
-        bool declaration_matches = declared_zone_index == index && (asset_key & ff::zone::name_mask) == file.key;
-        if (wire.fields.contains("owner_world")) {
-            std::uint64_t owner_world;
-            if (!ff::u64(bytes, wire.at("owner_world"), owner_world, operation_failure)) {
+            if (!root) {
+                operation_failure = diagnostics::Failure{"input_missing",
+                    std::format("Declared world transient {} file {} has no asset with key 0x{:016x}",
+                        index,
+                        file.name,
+                        file.key)};
                 return false;
             }
-            declaration_matches = declaration_matches && (owner_world & ff::zone::name_mask) == s.world;
-        }
-        if (!declaration_matches) {
-            operation_failure = diagnostics::Failure{"invalid_content",
-                std::format(
-                    "Declared world transient {} file {} key 0x{:016x}: header zone {} differs from file-table index or owner world 0x{:016x}",
-                    index,
-                    file.name,
-                    file.key,
-                    declared_zone_index,
-                    s.world)};
+            qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
+            if (!graph->bytes(*root, bytes, operation_failure)) {
+                return false;
+            }
+            const auto *layout = world_partition_layout(*graph, *root, operation_failure);
+            if (!layout) {
+                return false;
+            }
+            // SP392 的绘制表从 +0x18 起，分区序号在 +0x14；+0x10 保留为独立原始字段。
+            const auto &wire = layout->wire;
+            const auto slot = wire.at("partition_index");
+
+            std::uint32_t declared_zone_index;
+            if (!ff::u32(bytes, slot, declared_zone_index, operation_failure)) {
+                return false;
+            }
+            std::uint64_t asset_key;
+            if (!ff::u64(bytes, wire.at("registered_asset_key"), asset_key, operation_failure)) {
+                return false;
+            }
+            bool declaration_matches = declared_zone_index == index && (asset_key & ff::zone::name_mask) == file.key;
+            if (wire.fields.contains("owner_world")) {
+                std::uint64_t owner_world;
+                if (!ff::u64(bytes, wire.at("owner_world"), owner_world, operation_failure)) {
+                    return false;
+                }
+                declaration_matches = declaration_matches && (owner_world & ff::zone::name_mask) == s.world;
+            }
+            if (!declaration_matches) {
+                operation_failure = diagnostics::Failure{"invalid_content",
+                    std::format(
+                        "Declared world transient {} file {} key 0x{:016x}: header zone {} differs from file-table index or owner world 0x{:016x}",
+                        index,
+                        file.name,
+                        file.key,
+                        declared_zone_index,
+                        s.world)};
+                return false;
+            }
+
+            return true;
+        };
+        const bool valid = read_header();
+        if (!valid) {
+            diagnostics::Failure source_failure;
+            if (!same && !graph->verify(source_failure)) {
+                operation_failure = std::move(source_failure);
+            }
             return false;
         }
-
-        if (!primary.source.lease->verify(operation_failure) || !graph->verify(operation_failure)) {
+        QCODEX_MEASURE_SCOPE(Ff25::AcceptWorldPartition);
+        if (!primary.source.lease->verify(operation_failure)) {
+            return false;
+        }
+        if (resolving ? !graph->verify_partition(s.visibility, operation_failure) : !graph->verify(operation_failure)) {
             return false;
         }
         if (s.stop.stop_requested()) {
@@ -462,7 +531,9 @@ namespace qcodex::asset_readers::ff25::native {
         s.receipts.push_back(primary.source);
         // 保留该文件头所消费的完整父图与具名引用约束，不只保留本文件的物理收据。
         s.lease->leases.push_back(graph->source_lease());
-        operation_output = WorldZoneSource{std::move(graph), *root};
+        s.active_partition = index;
+        s.active_source = WorldZoneSource{std::move(graph), *root};
+        operation_output = s.active_source;
         return true;
     }
     bool WorldTransientSources::resolve(ff::zone::View world,
@@ -487,7 +558,7 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
         std::optional<WorldZoneSource> external;
-        if (!read(partition, external, failure)) {
+        if (!read_partition(partition, external, failure, true)) {
             return false;
         }
         if (!external) {
@@ -496,6 +567,12 @@ namespace qcodex::asset_readers::ff25::native {
         }
         output = std::move(*external);
         return true;
+    }
+    std::uint32_t WorldTransientSources::opened() const {
+        return impl->opens;
+    }
+    std::uint32_t WorldTransientSources::reused() const {
+        return impl->hits;
     }
     void WorldTransientSources::bind(asset::SourceReceipt &result) const {
         auto combined = std::make_shared<WorldInputLease>(*impl->lease);

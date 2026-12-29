@@ -384,7 +384,7 @@ namespace qcodex::preview {
                     failure = {"required_input_missing", "Material appearance is unavailable"};
                     return false;
                 }
-                const auto meshes = [&]() -> std::span<const asset::MeshData> {
+                const auto meshes = [&]() -> asset::MeshView {
                     if constexpr (std::is_same_v<T, const asset::SourceModel>) {
                         return input->model.meshes;
                     } else if constexpr (!std::is_same_v<T, const asset::SourceMaterial>) {

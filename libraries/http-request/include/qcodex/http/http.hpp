@@ -218,6 +218,10 @@ namespace qcodex::http {
          * @brief 设置文件下载最终路径；传输使用旁路临时文件，成功后发布。
          */
         void SetResponseFile(std::filesystem::path);
+        /// @brief 完整接收后、发布前核验文件。相同目标及内容身份可共享同一下载。
+        using FileValidator =
+            std::function<bool(const std::filesystem::path &, diagnostics::Failure &, std::stop_token)>;
+        void SetFileValidation(std::string identity, FileValidator validator);
 
         /**
          * @brief 开关文件模式的状态校验与断点续传。

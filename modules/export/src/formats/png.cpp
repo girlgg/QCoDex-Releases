@@ -291,13 +291,12 @@ namespace qcodex::exporting::detail {
         }});
         factories.push_back(source_factory<PngExportOptions, ImageExport>(
             {"builtin.image.png", localization::message("message.service.png_image"), "qcodex.image", "png"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
+            [](const PrepareRequest &input,
                 const PngExportOptions &options,
                 ImageExport &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) {
-            return prepare_image(data, request, options, true, operation_output, operation_failure, stop);
+            return prepare_image(input, options, true, operation_output, operation_failure, stop);
         },
             [](ImageExport &prepared,
                 const PngExportOptions &options,

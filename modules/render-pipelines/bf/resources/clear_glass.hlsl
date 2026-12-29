@@ -1,0 +1,1 @@
+#define BF_CLEAR_GLASS 1

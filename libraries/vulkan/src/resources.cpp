@@ -2,6 +2,7 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/vulkan/resources.hpp>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <algorithm>
 #include <bit>
@@ -148,8 +149,20 @@ namespace qcodex::vulkan {
             allocate.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
         }
         VmaAllocationInfo allocation{};
-        check(vmaCreateBuffer(self.allocator, &create, &allocate, &self.buffer, &self.allocation, &allocation),
-            "Allocate native buffer with VMA");
+        const auto allocated =
+            vmaCreateBuffer(self.allocator, &create, &allocate, &self.buffer, &self.allocation, &allocation);
+        if (allocated != VK_SUCCESS) {
+            const auto usage_bytes = self.context->memory_usage();
+            throw Error(std::format("Allocate {} bytes with VMA (usage {} memory {} device {}/{} host {}/{})",
+                            size,
+                            usage,
+                            memory,
+                            usage_bytes.device,
+                            usage_bytes.maximum_device,
+                            usage_bytes.host,
+                            usage_bytes.maximum_host),
+                allocated);
+        }
         if (external_shared) {
             if (allocation.offset != 0) {
                 throw std::logic_error("External buffer is not dedicated at offset zero");

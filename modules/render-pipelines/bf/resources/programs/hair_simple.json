@@ -1,0 +1,101 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.hair_simple",
+    "version": 1,
+    "name": "BF opaque hair cards",
+    "description": "Skinned hair cards with native material constants",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "hair_simple.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "bfCardVertex",
+    "fragment_entry": "hairSimpleGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 4
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "lod_word",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "base_tint",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "tip_tint",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "gloss",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "primary_level",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "metal",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

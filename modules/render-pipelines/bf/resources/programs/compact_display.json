@@ -1,0 +1,140 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.compact_display",
+    "version": 1,
+    "name": "BF compact animated display",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "compact_display.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "displayVertex",
+    "fragment_entry": "compactDisplayGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 12
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "fixture_source",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "atlas_rate",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "masked_rate",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "static_surface",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "program_variants": [
+      {
+        "key": "static_display",
+        "when_u32": {
+          "static_surface": 1
+        },
+        "vertex_entry": "staticDisplay"
+      }
+    ],
+    "texture": [
+      {
+        "name": "t1",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

@@ -9,6 +9,18 @@ namespace qcodex::jobs {
     class Executor;
 }
 namespace qcodex::application {
+    /// @brief 预览实例的实际组合程序和图像输入对应关系。图像共用时保留全部用途。
+    struct MaterialInspection {
+        std::shared_ptr<const materials::MaterialProgram> program;
+        std::map<std::uint32_t, std::vector<std::string>> image_inputs;
+    };
+    /// @brief 从已选择的候选组合有效声明，不编译 GPU 程序或解析私有载荷。
+    bool inspect_material(const materials::Compiler &,
+        const material::InstanceDesc &,
+        MaterialInspection &,
+        diagnostics::Failure &,
+        std::stop_token = {});
+
     /**
      * @brief 材质扫描的范围、输入清单、预览选择与输出位置。
      */

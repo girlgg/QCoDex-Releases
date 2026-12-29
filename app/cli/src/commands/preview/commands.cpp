@@ -67,7 +67,11 @@ namespace qcodex::cli {
                     stop,
                     [&](const application::AuditProgress &value) {
                 errors << "preview-audit assets=" << value.assets << " attempts=" << value.attempts
-                       << " asset=" << value.asset << " lod=" << value.lod << " status=" << value.status << '\n';
+                       << " asset=" << value.asset;
+                if (!options.particles) {
+                    errors << " lod=" << value.lod;
+                }
+                errors << " status=" << value.status << '\n';
             })) {
                 return report_failure(errors, result_input_failure);
             }

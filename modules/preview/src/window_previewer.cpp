@@ -92,8 +92,12 @@ namespace qcodex::preview {
         }
         const auto &ref = origin->asset;
         std::shared_ptr<const asset::SourceRecord> source;
-        if (!catalog_service.record_shared(
-                installation, ref, source, operation_failure, stop, request.original_asset)) {
+        if (!catalog_service.record_shared(installation,
+                ref,
+                source,
+                operation_failure,
+                stop,
+                request.original_asset ? asset::RecordProjection::original : asset::RecordProjection::data)) {
             return false;
         }
         if (data_view) {

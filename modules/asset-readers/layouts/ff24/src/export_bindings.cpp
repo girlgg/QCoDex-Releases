@@ -38,7 +38,12 @@ namespace qcodex::asset_readers::ff24 {
                 qcodex::localization::message("ui.AssemblyPane.model"),
                 {"native:24:00000009"},
                 "builtin.model.cast",
-                {"builtin.model.cast", "builtin.model.fbx", "builtin.model.gltf", "builtin.model.original"},
+                {"builtin.model.cast",
+                    "builtin.model.fbx",
+                    "builtin.model.gltf",
+                    "builtin.model.blender",
+                    "builtin.model.unreal",
+                    "builtin.model.original"},
                 "qcodex.model",
                 1},
             {identity,
@@ -51,13 +56,49 @@ namespace qcodex::asset_readers::ff24 {
                 1}};
         for (std::size_t kind = 0; kind < catalog_detail::types.size(); ++kind) {
             if (kind != 7 && kind != 9 && kind != 11 && kind != 21 && kind != 193) {
+                if (kind == 50) {
+                    result.push_back({identity,
+                        "ff24.scene",
+                        "Map",
+                        {"native:24:00000032"},
+                        "builtin.scene.package",
+                        {"builtin.scene.package", "builtin.scene.original"},
+                        "qcodex.scene",
+                        1});
+                    continue;
+                }
+                if (kind == 68 || kind == 76 || kind == 69 || kind == 70) {
+                    const auto type_id = std::format("native:24:{:08x}", kind);
+                    std::vector<std::string> formats{"builtin.file.decoded", "builtin.file.json"};
+                    if (kind == 76 || kind == 69) {
+                        formats.emplace_back("builtin.file.listing");
+                    }
+                    formats.emplace_back("builtin.native.original");
+                    result.push_back({identity,
+                        std::format("ff24.native.{:08x}", kind),
+                        localization::Text{std::string(catalog_detail::types[kind].name)},
+                        {type_id},
+                        "builtin.file.decoded",
+                        std::move(formats),
+                        "qcodex.native",
+                        1});
+                    continue;
+                }
                 result.push_back({identity,
                     std::format("ff24.native.{:08x}", kind),
-                    qcodex::localization::message(
-                        "message.export-bindings.native_extraction", {std::string(catalog_detail::types[kind].name)}),
+                    kind == 115      ? localization::Text{"ScriptBundle"}
+                        : kind == 71 ? localization::Text{"StringTable"}
+                                     : qcodex::localization::message("message.export-bindings.native_extraction",
+                                           {std::string(catalog_detail::types[kind].name)}),
                     {std::format("native:24:{:08x}", kind)},
-                    "builtin.native.original",
-                    {"builtin.native.original"},
+                    kind == 115      ? "builtin.scriptbundle.json"
+                        : kind == 71 ? "builtin.stringtable.csv"
+                                     : "builtin.native.original",
+                    kind == 115      ? std::vector<std::string>{"builtin.scriptbundle.json", "builtin.native.original"}
+                        : kind == 71 ? std::vector<std::string>{"builtin.stringtable.csv",
+                                           "builtin.stringtable.json",
+                                           "builtin.native.original"}
+                                     : std::vector<std::string>{"builtin.native.original"},
                     "qcodex.native",
                     1});
             }

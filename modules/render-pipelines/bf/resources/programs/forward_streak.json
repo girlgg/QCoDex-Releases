@@ -1,0 +1,52 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.forward_streak",
+    "version": 1,
+    "name": "BF forward streak",
+    "description": "Frostbite premultiplied forward output",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": true,
+    "source": "forward_effect.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "streakVertex",
+    "fragment_entry": "streakForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

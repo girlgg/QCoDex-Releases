@@ -165,6 +165,8 @@ namespace qcodex::shader {
         Reflection reflection;
         std::string source_sha256;
         std::string key;
+        /// @brief 最终 SPIR-V 的内容身份，用于同一设备上的不可变模块复用。
+        std::string module_hash;
         std::string compiler;
     };
     using SharedArtifact = std::shared_ptr<const Artifact>;

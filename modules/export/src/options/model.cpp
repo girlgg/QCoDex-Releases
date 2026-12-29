@@ -58,7 +58,7 @@ namespace qcodex::exporting {
                                          31),
                 "lod_mode",
                 "one"));
-            if (format != "cast") {
+            if (format != "cast" && format != "blend" && format != "qcue") {
                 fields.push_back(field("allow_reference_pose",
                     localization::message("message.configuration.allow_reference_pose"),
                     localization::message("message.configuration.geometry"),
@@ -76,11 +76,11 @@ namespace qcodex::exporting {
             diagnostics::Failure &operation_failure) {
             auto current = source;
             // 版本 1 的历史 CAST 配置可能包含已移除的选项。核验原值后丢弃，保存时只写当前字段。
-            if (format == "cast" && current.is_object()) {
+            if ((format == "cast" || format == "blend" || format == "qcue") && current.is_object()) {
                 auto &object = current.get_object();
                 const auto mode = object.find("deformation_mode");
                 const auto reference_pose = object.find("allow_reference_pose");
-                if (mode != object.end()) {
+                if (format == "cast" && mode != object.end()) {
                     if (reference_pose != object.end()) {
                         operation_failure = {"invalid_export",
                             localization::message("message.configuration.conflicting_deformation_options")};
@@ -122,7 +122,8 @@ namespace qcodex::exporting {
             result.texture_format =
                 values["texture_format"].get_string() == "png" ? TextureFormat::png : TextureFormat::dds;
             result.allow_missing_textures = values["allow_missing_textures"].get<bool>();
-            result.allow_reference_pose = format != "cast" && values["allow_reference_pose"].get<bool>();
+            result.allow_reference_pose =
+                format != "cast" && format != "blend" && format != "qcue" && values["allow_reference_pose"].get<bool>();
             ImageConfiguration image;
             const auto q = values["quality"].get<std::string>();
             image.quality = q == "local_highest" ? ImageQuality::local_highest

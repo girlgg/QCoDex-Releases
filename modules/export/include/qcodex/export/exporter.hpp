@@ -9,6 +9,7 @@ namespace qcodex::catalog {
 }
 namespace qcodex::exporting {
     struct GenericInput;
+    struct ExportInputs;
     /**
      * @brief 冻结资产引用、来源和名称，保留只读重读能力的导出输入。
      * @note catalog 为借用，须覆盖导出寿命；仅在本次参数确定后读取正文与依赖，不使用预览快照。
@@ -40,6 +41,14 @@ namespace qcodex::exporting {
         ProgressSink progress;
         std::uint64_t index = 0, total = 1;
     };
+    /// @brief 同步准备期间借用冻结输入、单项目标和同一输入的读源状态。编码只持有选中的只读正文。
+    struct PrepareRequest {
+        const SourceData &source;
+        const ExecuteRequest &target;
+        ExportInputs &inputs;
+        /// @brief 仅组合输入具有此图，编码阶段按需持有只读快照。
+        std::shared_ptr<const composition::GraphSnapshot> assembly;
+    };
     /**
      * @brief 已完成导出的目标路径、警告和格式专属详情。
      */
@@ -50,6 +59,7 @@ namespace qcodex::exporting {
         std::any details;
         /// @brief 因已有文件策略跳过，output 指向实际既有目标。
         bool skipped = false;
+        std::optional<ProjectReceipt> project;
     };
     /**
      * @brief 已核验的格式输入，独占本项准备数据，编码时再次核验来源并完成事务发布。
@@ -93,12 +103,9 @@ namespace qcodex::exporting {
             const Options &, SettingsValue &operation_output, diagnostics::Failure &operation_failure) const = 0;
         virtual bool validate(const Options &, const asset::AssetRef &, diagnostics::Failure &operation_failure) const;
         /// @brief 同步准备原始来源；成功才发布独占输入，不接收 Jobs 上下文。
-        virtual bool prepare(const SourceData &,
-            const ExecuteRequest &,
-            std::unique_ptr<PreparedExport> &,
-            diagnostics::Failure &,
-            std::stop_token = {});
-        virtual bool execute(const SourceData &,
+        virtual bool prepare(
+            const PrepareRequest &, std::unique_ptr<PreparedExport> &, diagnostics::Failure &, std::stop_token = {});
+        bool execute(const SourceData &,
             const ExecuteRequest &,
             Exported &operation_output,
             diagnostics::Failure &operation_failure,

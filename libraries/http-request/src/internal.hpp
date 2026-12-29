@@ -19,6 +19,8 @@ namespace qcodex::http::detail {
         Timeouts timeouts;
         std::uint64_t limit = 512ull * 1024 * 1024;
         std::filesystem::path file;
+        std::string identity;
+        HttpRequest::FileValidator validate;
         bool resume = false, parallel = false;
         CallbackThread callback_thread = CallbackThread::background;
     };
@@ -48,6 +50,8 @@ namespace qcodex::http::detail {
      * @brief 跨请求共享的会话、并发准入与令牌桶；配置和计数由 mutex 保护。
      */
     struct Shared {
+        struct Download;
+        std::vector<std::shared_ptr<Download>> downloads;
         std::filesystem::path budget_root;
         std::shared_ptr<Handle> session;
         Configuration configuration;

@@ -3,7 +3,7 @@
 #include "cdn.hpp"
 
 namespace qcodex::asset_readers::ff25::native::cdn_cache {
-    /** @brief 显式内存回收只移除未被读取持有的索引和回执，析构在缓存锁外执行。 */
+    /** @brief 显式内存回收只移除未被读取持有的索引，析构在缓存锁外执行。 */
     void trim_idle();
     /// @brief 完整 CDN 对象身份；字段按既有规范化 JSON 的键顺序声明，摘要不经过浮点值。
     struct Identity {
@@ -17,7 +17,6 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         std::uint64_t key = 0;
         std::size_t wire_size = 0, decoded_size = 0;
         std::uint8_t flags = 0;
-        Identity identity;
         std::string url;
     };
     /** @brief 同一次可用 mip 读取的有序缓存包目录及已打开索引。 */
@@ -48,12 +47,9 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         diagnostics::Failure &operation_failure,
         std::stop_token,
         const ReadSession *session = nullptr);
-    /**
-     * @brief 合并当前已完成下载，封成新的只读原生包；不修改已有包或其来源租约。
-     * @note 同目录使用有限合包窗口及跨进程写锁；全部文件关闭并核验后最后发布索引。
-     * 单个调用取消不打断其他消费者；完整包提交后的取消不会删除已提交内容。
-     * @return 本对象已有相同完整回执或本次新包提交成功时为 true。
-     */
+    /// @brief 仅在可写的应用缓存中导入旧包，原版安装和离线着色器读取禁止调用。
+    bool migrate(const std::filesystem::path &, const Streams &, diagnostics::Failure &, std::stop_token);
+    /// @brief 将已解码验证的下载按容量追加到原生槽位，提交后不响应迟到的取消。
     bool publish(const std::filesystem::path &,
         const Descriptor &,
         std::span<const std::uint8_t> wire,

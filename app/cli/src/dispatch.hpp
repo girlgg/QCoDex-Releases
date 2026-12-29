@@ -3,6 +3,7 @@
 #include <qcodex/cli/application.hpp>
 namespace qcodex::cli {
     int run_catalog(Services &services,
+        const application::MaterialServices &materials,
         const CommandLine &request,
         std::ostream &output,
         std::ostream &errors,

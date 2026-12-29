@@ -1,6 +1,7 @@
 #pragma once
 #include <qcodex/asset/source.hpp>
 #include <qcodex/render/spatial.hpp>
+#include <qcodex/render/camera.hpp>
 #include <functional>
 #include <set>
 
@@ -8,6 +9,21 @@ namespace qcodex::pipeline {
     struct SceneGeometry;
 }
 namespace qcodex::preview {
+    struct Snapshot;
+    /// @brief 此地图文档需要按视图从原始安装读取模型。
+    bool streams_map_geometry(const Snapshot &);
+    /// @brief 流式地图的首开范围只用于取景。按有限反向深度投影保留尚未驻留的远处放置。
+    render::CameraClipping map_clipping(const Snapshot *, render::CameraClipping);
+    /// @brief 地图首次上传的基础档与当前相机需求。基础档不随升降档改变。
+    struct MapMipView {
+        std::shared_ptr<const asset::AppearanceData> base;
+        render::VisibilityView camera;
+        std::uint32_t height = 0;
+        bool download = false;
+        /// @brief 仅随一次重试传入的原批基础块，不挂入持久文档。
+        std::shared_ptr<const asset::SourceGeometryPreview::MapState> transfer;
+        bool operator==(const MapMipView &) const = default;
+    };
     /// @brief 画面需求已确定的图像档位；允许下载只用于已有自动高清设置下的升档。
     struct MaterialMipTarget {
         std::uint32_t index = 0, mip = 0;
@@ -18,7 +34,8 @@ namespace qcodex::preview {
         const asset::AppearanceData &base,
         const render::VisibilityView &,
         std::uint32_t pixel_height,
-        std::stop_token);
+        std::stop_token,
+        bool highest_visible = false);
     /** @brief 一个声明图像的原始读取结果；index 保持原始材质槽身份。 */
     struct MaterialImageResult {
         std::uint32_t index = 0;
@@ -39,6 +56,22 @@ namespace qcodex::preview {
     /** @brief 按声明的诊断和 mip 选择本轮候选；不读取来源，不推测贴图语义。 */
     std::vector<std::uint32_t> material_image_candidates(
         const asset::AppearanceData &, const std::set<std::uint32_t> &, std::size_t window);
+    /// @brief 单次原始图像读取及所有共用该图像的视口槽。index 属于原部件。
+    struct UpgradeImage {
+        std::uint32_t index;
+        std::vector<std::uint32_t> slots;
+    };
+    /// @brief 同一原始部件的有界读取窗口。视口确认发布后才提交下一窗。
+    struct UpgradeBatch {
+        asset::AssetRef owner;
+        std::shared_ptr<const asset::SourceReceipt> source;
+        std::shared_ptr<const asset::AppearanceData> appearance;
+        std::vector<UpgradeImage> images;
+    };
+    struct RenderInput;
+    /// @brief 按已绑定的图像及其真实来源生成去重计划，保留部件局部索引。
+    std::vector<UpgradeBatch> material_upgrades(const RenderInput &);
+
     /** @brief 一轮原始 mip 0 补载；读取窗口属于业务，网络连接限制由 HTTP 负责。 */
     struct MaterialImageRequest {
         source::SourceContext installation;

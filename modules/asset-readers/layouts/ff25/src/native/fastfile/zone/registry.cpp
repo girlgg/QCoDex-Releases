@@ -20,6 +20,45 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return value;
         }
     }
+    bool GapFilter::build(std::span<const std::shared_ptr<const StateKeyGap>> gaps, std::stop_token cancel) {
+        std::size_t bytes = 0;
+        for (const auto &gap : gaps) {
+            bytes += gap->serialized.size();
+        }
+        // 每个原始字节至多八位，超大组限制工作集。独立于单记录负筛的位选择。
+        bits.resize(std::min(std::size_t{65536}, std::bit_floor(std::max(std::size_t{4}, bytes / 8))));
+        const auto mask = bits.size() * 64 - 1;
+        const auto insert = [&](std::uint64_t value) {
+            const auto hash = fingerprint(value & token_mask);
+            for (const auto shift : {7, 28, 43}) {
+                const auto bit = (hash >> shift) & mask;
+                bits[bit / 64] |= std::uint64_t{1} << (bit % 64);
+            }
+        };
+        insert(unnamed_identity);
+        for (const auto &gap : gaps) {
+            insert(gap->root_key);
+            const auto &data = gap->serialized;
+            for (std::size_t offset = 0; offset + 8 <= data.size(); ++offset) {
+                if (!(offset & 0xfff) && cancel.stop_requested()) {
+                    return false;
+                }
+                insert(word(data.data() + offset));
+            }
+        }
+        return true;
+    }
+    bool GapFilter::excludes(std::uint64_t token) const {
+        const auto hash = fingerprint(token & token_mask);
+        const auto mask = bits.size() * 64 - 1;
+        for (const auto shift : {7, 28, 43}) {
+            const auto bit = (hash >> shift) & mask;
+            if (!(bits[bit / 64] & (std::uint64_t{1} << (bit % 64)))) {
+                return true;
+            }
+        }
+        return false;
+    }
     StateKeyGap::~StateKeyGap() {
         QCODEX_MEASURE_COUNT(Ff25::Native::EvidenceQueries, queries.load());
         QCODEX_MEASURE_COUNT(Ff25::Native::EvidenceScans, scans.load());
@@ -361,7 +400,38 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return true;
             }
         }
-        if (!require_state("asset_registry", key, operation_failure, field)) {
+        // 模型和表面按类型与低 63 位注册。只有本地和前置包都未命中时才证明缺失。
+        const auto identity = key & name_mask;
+        constexpr auto named = 0x3fffffffffffffffull;
+        if (data.state_gap && (target_kind == 7 || target_kind == 8) && identity && identity != name_mask &&
+            identity != named) {
+            const localization::Text *reason = nullptr;
+            const char *scope = "unbounded";
+            if (data.registry_unbounded_gap) {
+                reason = &*data.registry_unbounded_gap;
+            } else {
+                scope = "identity";
+                if (!gap_affected(StateKeySpace::registry, identity, 0, reason, operation_failure, target_kind)) {
+                    return false;
+                }
+                // 名称引用可经派生键触发默认注册。未读结构含名称哨兵时不能仅凭数值键缺席放行。
+                if (!reason) {
+                    scope = "name";
+                    if (!gap_affected(StateKeySpace::registry, named, 0, reason, operation_failure)) {
+                        return false;
+                    }
+                }
+            }
+            if (reason) {
+                operation_failure = failure(0,
+                    field.value_or(0),
+                    "dependency_unresolved",
+                    qcodex::localization::message("message.context.unverified_state_dependency",
+                        {"asset_registry", std::format("{:016x}", key), *reason}) +
+                        std::format(" [target_kind={}, gap={}]", target_kind, scope));
+                return false;
+            }
+        } else if (!require_state("asset_registry", key, operation_failure, field)) {
             return false;
         }
 

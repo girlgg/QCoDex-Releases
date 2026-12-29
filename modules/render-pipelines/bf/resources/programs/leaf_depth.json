@@ -1,0 +1,84 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.leaf_depth",
+    "version": 1,
+    "name": "BF leaf depth",
+    "description": "Frostbite independent coverage stream and texture",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "leaf_mask.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "leafDepth",
+    "fragment_entry": "leafCoverage",
+    "param": [
+      {
+        "name": "coverage_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "plant_layout",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ],
+    "two_sided": true,
+    "program_variants": [
+      {"key": "plant_wind_leaf", "when_u32": {"plant_layout": 11}, "vertex_entry": "windLeafDepth"},
+      {"key": "plant_matrix_wind", "when_u32": {"plant_layout": 10}, "vertex_entry": "matrixWindLeafDepth"},
+      {"key": "plant_matrix", "when_u32": {"plant_layout": 9}, "vertex_entry": "matrixLeafDepth"},
+      {"key": "grass_clear", "when_u32": {"plant_layout": 8}, "vertex_entry": "leafDepth"},
+      {"key": "plant_sway_mask", "when_u32": {"plant_layout": 7}, "vertex_entry": "swayMaskDepth"},
+      {"key": "plant_fixed", "when_u32": {"plant_layout": 6}, "vertex_entry": "fixedLeafDepth"},
+      {"key": "plant_static","when_u32":{"plant_layout":4},"vertex_entry":"staticLeafDepth"},
+      {
+        "key": "plant_parts",
+        "when_u32": {
+          "plant_layout": 1
+        },
+        "vertex_entry": "partLeafDepth"
+      },
+      {
+        "key": "plant_rigid",
+        "when_u32": {
+          "plant_layout": 2
+        },
+        "vertex_entry": "rigidLeafDepth"
+      }
+    ]
+  }
+}

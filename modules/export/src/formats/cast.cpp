@@ -7,6 +7,7 @@
 #include <qcodex/localization/message.hpp>
 // CAST v1 source model export.
 #include "cast.hpp"
+#include "../model.hpp"
 #include "../geometry.hpp"
 #include "../transaction.hpp"
 #include "../animation.hpp"
@@ -87,10 +88,17 @@ namespace qcodex::exporting::detail {
             bool vectors(std::string name,
                 std::span<const std::array<float, N>> values,
                 diagnostics::Failure &operation_failure,
-                float scale = 1) {
+                float scale = 1,
+                const asset::BoneTransform *placement = nullptr,
+                bool position = false) {
                 Bytes bytes;
                 bytes.reserve(values.size() * N * 4);
-                for (const auto &row : values) {
+                for (auto row : values) {
+                    if constexpr (N >= 3) {
+                        if (placement) {
+                            place_vector(row, *placement, position);
+                        }
+                    }
                     for (auto value : row) {
                         value *= scale;
                         if (!std::isfinite(value)) {
@@ -104,7 +112,9 @@ namespace qcodex::exporting::detail {
                 return prop(
                     std::move(name), {static_cast<char>('0' + N), 'v'}, values.size(), bytes, operation_failure);
             }
-            bool source(const std::vector<asset::SourceProperty> &fields, diagnostics::Failure &operation_failure) {
+            bool source(const std::vector<asset::SourceProperty> &fields,
+                diagnostics::Failure &operation_failure,
+                const std::string &prefix = {}) {
                 if (!asset::SourceProperty::validate_all(fields, operation_failure)) {
                     return false;
                 }
@@ -113,24 +123,24 @@ namespace qcodex::exporting::detail {
                     if (!std::visit([&](const auto &value) {
                         using T = std::decay_t<decltype(value)>;
                         if constexpr (std::is_same_v<T, std::string>) {
-                            if (!text(property.name, value, operation_failure)) {
+                            if (!text(prefix + property.name, value, operation_failure)) {
                                 return false;
                             }
 
                         } else {
                             using E = typename T::value_type;
                             if constexpr (std::is_same_v<E, asset::Vec2>) {
-                                if (!vectors<2>(property.name, value, operation_failure)) {
+                                if (!vectors<2>(prefix + property.name, value, operation_failure)) {
                                     return false;
                                 }
 
                             } else if constexpr (std::is_same_v<E, asset::Vec3>) {
-                                if (!vectors<3>(property.name, value, operation_failure)) {
+                                if (!vectors<3>(prefix + property.name, value, operation_failure)) {
                                     return false;
                                 }
 
                             } else if constexpr (std::is_same_v<E, asset::Vec4>) {
-                                if (!vectors<4>(property.name, value, operation_failure)) {
+                                if (!vectors<4>(prefix + property.name, value, operation_failure)) {
                                     return false;
                                 }
 
@@ -146,7 +156,7 @@ namespace qcodex::exporting::detail {
                                 for (auto item : value) {
                                     number(bytes, item);
                                 }
-                                if (!prop(property.name, {kind, 0}, value.size(), bytes, operation_failure)) {
+                                if (!prop(prefix + property.name, {kind, 0}, value.size(), bytes, operation_failure)) {
                                     return false;
                                 }
                             }
@@ -193,11 +203,13 @@ namespace qcodex::exporting::detail {
         };
     } // namespace
     bool write_cast(const std::filesystem::path &path,
-        std::span<const asset::SourceModel> documents,
+        const ModelExport &prepared,
         std::span<const CastTexturePaths> all_textures,
         float scale,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
+        const auto &documents = prepared.documents;
+        const auto &assembly = prepared.assembly;
         if (documents.empty() || documents.size() != all_textures.size()) {
             operation_failure =
                 invalid(localization::message("message.cast.cast_material_texture_path_count_mismatch"));
@@ -214,51 +226,80 @@ namespace qcodex::exporting::detail {
         }
 
         root.children.push_back(std::move(meta));
-        for (std::size_t level = 0; level < documents.size(); ++level) {
-            const auto &document = documents[level];
-            const auto &textures = all_textures[level];
-            if (!require_exportable_model(document, operation_failure, ModelSkinning::linear)) {
-                return false;
-            }
+        for (std::size_t document_index = 0; document_index < documents.size(); ++document_index) {
+            const auto part_index = document_index % prepared.parts();
+            const auto &document = *documents[document_index];
+            const auto &textures = all_textures[document_index];
 
             const auto &data = document.model;
-            const auto &source = *document.native_export;
             const auto &appearance = *document.appearance;
-            if (textures.size() != source.materials.size()) {
+            if (textures.size() != appearance.materials.size()) {
                 operation_failure =
                     invalid(localization::message("message.cast.cast_material_texture_path_count_mismatch"));
                 return false;
             }
-            auto model = node("modl");
-            if (!model.text("n",
-                    asset::display_name(data.name.value_or(data.logical_key)) +
-                        (documents.size() > 1 ? "_lod" + std::to_string(data.selected_lod) : ""),
-                    operation_failure)) {
-                return false;
+            if (!part_index) {
+                root.children.push_back(node("modl"));
             }
-
-            if (!model.integer("lod", static_cast<std::int32_t>(data.selected_lod), operation_failure)) {
-                return false;
-            }
-
-            if (!model.source(source.properties, operation_failure)) {
-                return false;
-            }
-
-            if (data.skeleton) {
-                auto skeleton = node("skel");
-                if (!skeleton.source(source.skeleton_properties, operation_failure)) {
+            auto &model = root.children.back();
+            const auto prefix = assembly ? std::format("part_{}_", part_index) : std::string{};
+            if (!part_index) {
+                auto name =
+                    assembly ? assembly->graph->root : asset::display_name(data.name.value_or(data.logical_key));
+                if (documents.size() > prepared.parts()) {
+                    name += "_lod" + std::to_string(data.selected_lod);
+                }
+                if (!model.text("n", name, operation_failure) ||
+                    !model.integer("lod", static_cast<std::int32_t>(data.selected_lod), operation_failure)) {
                     return false;
                 }
-
-                for (std::size_t i = 0; i < data.skeleton->bones.size(); ++i) {
+            }
+            if (!model.source(data.source_properties, operation_failure, prefix)) {
+                return false;
+            }
+            if (assembly) {
+                if ((!part_index && !model.floating("assembly_scale", scale, operation_failure)) ||
+                    !model.text(prefix + "asset_id", document.asset.asset_id, operation_failure) ||
+                    !model.floating(prefix + "units_per_meter", data.source_units_per_meter, operation_failure)) {
+                    return false;
+                }
+                if (data.skeleton) {
+                    if (!model.source(data.skeleton->source_properties, operation_failure, prefix + "skeleton_")) {
+                        return false;
+                    }
+                    for (std::size_t i = 0; i < data.skeleton->bones.size(); ++i) {
+                        const auto &bone = data.skeleton->bones[i];
+                        const auto key = prefix + std::format("bone_{}_", i);
+                        if (!model.text(key + "identifier", bone.identifier, operation_failure) ||
+                            !model.integer(key + "parent",
+                                bone.parent ? static_cast<std::int32_t>(*bone.parent) : -1,
+                                operation_failure) ||
+                            !model.vectors<3>(key + "lp", std::span(&bone.local.translation, 1), operation_failure) ||
+                            !model.vectors<4>(key + "lr", std::span(&bone.local.rotation, 1), operation_failure) ||
+                            !model.vectors<3>(
+                                key + "wp", std::span(&bone.reference_world.translation, 1), operation_failure) ||
+                            !model.vectors<4>(
+                                key + "wr", std::span(&bone.reference_world.rotation, 1), operation_failure) ||
+                            !model.source(bone.source_properties, operation_failure, key + "source_")) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            const auto *rig = part_index ? nullptr : prepared.rig(document_index);
+            if (rig) {
+                auto skeleton = node("skel");
+                if (!skeleton.source(rig->source_properties, operation_failure)) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < rig->bones.size(); ++i) {
                     if ((stop).stop_requested()) {
                         operation_failure = diagnostics::cancellation_failure();
                         return false;
                     }
 
-                    const auto &b = data.skeleton->bones[i];
-                    const auto local = reference_local(*data.skeleton, i);
+                    const auto &b = rig->bones[i];
+                    const auto local = reference_local(*rig, i);
                     auto bone = node("bone");
                     if (!bone.text("n", b.name.value_or(b.identifier), operation_failure)) {
                         return false;
@@ -290,7 +331,8 @@ namespace qcodex::exporting::detail {
                         return false;
                     }
 
-                    if (!bone.source(source.bone_properties[i], operation_failure)) {
+                    if ((assembly && !bone.text("identifier", b.identifier, operation_failure)) ||
+                        !bone.source(b.source_properties, operation_failure)) {
                         return false;
                     }
 
@@ -299,13 +341,13 @@ namespace qcodex::exporting::detail {
                 model.children.push_back(std::move(skeleton));
             }
             std::vector<std::uint64_t> materials;
-            for (std::size_t i = 0; i < source.materials.size(); ++i) {
+            for (std::size_t i = 0; i < appearance.materials.size(); ++i) {
                 if ((stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
                 }
 
-                const auto &material = source.materials[i];
+                const auto &material = appearance.materials[i];
                 if (textures[i].size() != material.texture_slots.size()) {
                     operation_failure = invalid(
                         qcodex::localization::message("message.cast.cast_native_material_slot_path_count_mismatch"));
@@ -313,9 +355,8 @@ namespace qcodex::exporting::detail {
                 }
                 auto mat = node("matl");
                 materials.push_back(mat.id);
-                if (!mat.text("n",
-                        asset::display_name(appearance.materials[i].name.value_or(material.name)),
-                        operation_failure)) {
+                if (!mat.text(
+                        "n", asset::display_name(material.name.value_or(material.logical_key)), operation_failure)) {
                     return false;
                 }
 
@@ -345,9 +386,7 @@ namespace qcodex::exporting::detail {
                         files.emplace(file_path, file_id);
                     }
                     const auto &slot = material.texture_slots[s];
-                    const auto name = slot.cast_slot && !occupied.contains(*slot.cast_slot)
-                        ? *slot.cast_slot
-                        : "extra" + std::to_string(slot.index);
+                    const auto name = "extra" + std::to_string(slot.index);
                     if (!occupied.insert(name).second) {
                         operation_failure =
                             invalid(qcodex::localization::message("message.cast.duplicate_cast_native_material_slot"));
@@ -359,139 +398,162 @@ namespace qcodex::exporting::detail {
                 }
                 model.children.push_back(std::move(mat));
             }
-            for (std::size_t i = 0; i < data.meshes.size(); ++i) {
-                if ((stop).stop_requested()) {
-                    operation_failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-
-                const auto &mesh_data = data.meshes[i];
-                const auto &native = source.meshes[i];
-                auto mesh = node("mesh");
-                if (!mesh.vectors<3>("vp", mesh_data.positions, operation_failure, scale)) {
-                    return false;
-                }
-
-                if (mesh_data.normals) {
-                    if (!mesh.vectors<3>("vn", *mesh_data.normals, operation_failure)) {
-                        return false;
-                    }
-                }
-                if (mesh_data.tangents) {
-                    std::vector<asset::Vec3> xyz;
-                    xyz.reserve(mesh_data.tangents->size());
-                    for (const auto &t : *mesh_data.tangents) {
-                        xyz.push_back({t[0], t[1], t[2]});
-                    }
-                    if (!mesh.vectors<3>("vt", xyz, operation_failure)) {
-                        return false;
-                    }
-                }
-                std::int32_t layers = 0;
-                if (mesh_data.uvs) {
-                    if (!mesh.vectors<2>("u0", *mesh_data.uvs, operation_failure)) {
+            // 模型来源及材质只写一次。每次放置独立生成几何，原始通道保持只读。
+            for (const auto *part : prepared.instances(document_index)) {
+                const auto *placement = part ? &*part->placement : nullptr;
+                for (std::size_t i = 0; i < data.meshes.size(); ++i) {
+                    if ((stop).stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
                         return false;
                     }
 
-                    ++layers;
-                }
-                for (const auto &uv : native.uv_layers) {
-                    if (!mesh.vectors<2>("u" + std::to_string(layers++), uv, operation_failure)) {
+                    const auto &mesh_data = data.meshes[i];
+                    auto mesh = node("mesh");
+                    if (part &&
+                        (!mesh.text("n", std::format("node_{}_mesh_{}", part->id, i), operation_failure) ||
+                            !mesh.integer("node_id", static_cast<std::int32_t>(part->id), operation_failure) ||
+                            !mesh.integer("part_index", static_cast<std::int32_t>(part_index), operation_failure))) {
                         return false;
                     }
-                }
-                if (layers) {
-                    if (!mesh.integer("ul", layers, operation_failure)) {
+                    if (!mesh.vectors<3>("vp", mesh_data.positions, operation_failure, scale, placement, true)) {
                         return false;
                     }
-                }
-                for (std::size_t n = 0; n < native.color_layers.size(); ++n) {
-                    Bytes colors;
-                    for (auto c : native.color_layers[n]) {
-                        number(colors, c);
-                    }
-                    if (!mesh.prop("c" + std::to_string(n),
-                            {'i', 0},
-                            native.color_layers[n].size(),
-                            colors,
-                            operation_failure)) {
-                        return false;
-                    }
-                }
-                if (!native.color_layers.empty()) {
-                    if (!mesh.integer("cl", static_cast<std::int32_t>(native.color_layers.size()), operation_failure)) {
-                        return false;
-                    }
-                }
-                Bytes indices;
-                for (const auto &triangle : mesh_data.triangles) {
-                    for (auto index : triangle) {
-                        number(indices, index);
-                    }
-                }
-                if (!mesh.prop("f", {'i', 0}, mesh_data.triangles.size() * 3, indices, operation_failure)) {
-                    return false;
-                }
 
-                if (const auto material = appearance.model_slots.at(mesh_data.material_slot).material) {
-                    if (!mesh.reference("m", materials.at(*material), operation_failure)) {
+                    if (mesh_data.normals) {
+                        if (!mesh.vectors<3>("vn", *mesh_data.normals, operation_failure, 1, placement)) {
+                            return false;
+                        }
+                    }
+                    if (mesh_data.tangents) {
+                        std::vector<asset::Vec3> xyz;
+                        xyz.reserve(mesh_data.tangents->size());
+                        for (const auto &t : *mesh_data.tangents) {
+                            xyz.push_back({t[0], t[1], t[2]});
+                        }
+                        if (!mesh.vectors<3>("vt", xyz, operation_failure, 1, placement)) {
+                            return false;
+                        }
+                    }
+                    std::int32_t layers = 0;
+                    for (const auto &uv : mesh_data.texture_coordinates()) {
+                        if (uv.empty()) {
+                            continue;
+                        }
+                        if (!mesh.vectors<2>("u" + std::to_string(layers++), uv, operation_failure)) {
+                            return false;
+                        }
+                    }
+                    if (layers) {
+                        if (!mesh.integer("ul", layers, operation_failure)) {
+                            return false;
+                        }
+                    }
+                    for (std::size_t n = 0; n < mesh_data.vertex_colors().size(); ++n) {
+                        Bytes colors;
+                        for (auto c : mesh_data.vertex_colors()[n]) {
+                            number(colors, c);
+                        }
+                        if (!mesh.prop("c" + std::to_string(n),
+                                {'i', 0},
+                                mesh_data.vertex_colors()[n].size(),
+                                colors,
+                                operation_failure)) {
+                            return false;
+                        }
+                    }
+                    if (!mesh_data.vertex_colors().empty()) {
+                        if (!mesh.integer(
+                                "cl", static_cast<std::int32_t>(mesh_data.vertex_colors().size()), operation_failure)) {
+                            return false;
+                        }
+                    }
+                    Bytes indices;
+                    for (const auto &triangle : mesh_data.faces()) {
+                        for (auto index : triangle) {
+                            number(indices, index);
+                        }
+                    }
+                    if (!mesh.prop("f", {'i', 0}, mesh_data.faces().size() * 3, indices, operation_failure)) {
                         return false;
                     }
-                }
-                if (mesh_data.skin) {
-                    // 官方 Blender CAST 插件将 sm=linear 映射到普通 Armature 蒙皮。
-                    // 原生混合参数仍保留在来源元数据；导出报告按曲面记录近似。
-                    if (!mesh.text("sm", "linear", operation_failure)) {
-                        return false;
+
+                    if (const auto material = appearance.model_slots.at(mesh_data.material_slot).material) {
+                        if (!mesh.reference("m", materials.at(*material), operation_failure)) {
+                            return false;
+                        }
                     }
-                    const auto &skin = *mesh_data.skin;
-                    std::size_t maximum = 1;
-                    for (const auto &weights : skin.weights) {
-                        maximum =
-                            (std::max)(maximum, static_cast<std::size_t>(std::ranges::count_if(weights, [](float w) {
-                            return w > 0;
-                        })));
-                    }
-                    Bytes joints, weights;
-                    for (std::size_t v = 0; v < skin.weights.size(); ++v) {
-                        if (v % 4096 == 0) {
-                            if ((stop).stop_requested()) {
-                                operation_failure = diagnostics::cancellation_failure();
-                                return false;
+                    if (mesh_data.skin) {
+                        // 官方 Blender CAST 插件将 sm=linear 映射到普通 Armature 蒙皮。
+                        // 原生混合参数仍保留在来源元数据；导出报告按曲面记录近似。
+                        if (!mesh.text("sm", "linear", operation_failure)) {
+                            return false;
+                        }
+                        const auto &skin = *mesh_data.skin;
+                        Bytes source_joints;
+                        std::size_t maximum = 1;
+                        for (const auto &weights : skin.weights) {
+                            maximum = (std::max)(maximum,
+                                static_cast<std::size_t>(std::ranges::count_if(weights, [](float w) {
+                                return w > 0;
+                            })));
+                        }
+                        Bytes joints, weights;
+                        for (std::size_t v = 0; v < skin.weights.size(); ++v) {
+                            if (v % 4096 == 0) {
+                                if ((stop).stop_requested()) {
+                                    operation_failure = diagnostics::cancellation_failure();
+                                    return false;
+                                }
+                            }
+                            std::size_t count = 0;
+                            for (std::size_t n = 0; n < 8; ++n) {
+                                if (skin.weights[v][n] > 0) {
+                                    auto joint = skin.joints[v][n];
+                                    if (part) {
+                                        number(source_joints, joint);
+                                    }
+                                    number(joints, mapped_joint(part, joint));
+                                    number(weights, skin.weights[v][n]);
+                                    ++count;
+                                }
+                            }
+                            while (count++ < maximum) {
+                                if (part) {
+                                    number(source_joints, std::uint16_t(0));
+                                }
+                                number(joints, std::uint16_t(0));
+                                number(weights, 0.f);
                             }
                         }
-                        std::size_t count = 0;
-                        for (std::size_t n = 0; n < 8; ++n) {
-                            if (skin.weights[v][n] > 0) {
-                                number(joints, skin.joints[v][n]);
-                                number(weights, skin.weights[v][n]);
-                                ++count;
-                            }
+                        if (!mesh.integer("mi", static_cast<std::int32_t>(maximum), operation_failure)) {
+                            return false;
                         }
-                        while (count++ < maximum) {
-                            number(joints, std::uint16_t(0));
-                            number(weights, 0.f);
+
+                        if (part &&
+                            !mesh.prop("source_joints",
+                                {'h', 0},
+                                skin.weights.size() * maximum,
+                                source_joints,
+                                operation_failure)) {
+                            return false;
+                        }
+                        if (!mesh.prop("wb", {'h', 0}, skin.weights.size() * maximum, joints, operation_failure)) {
+                            return false;
+                        }
+
+                        if (!mesh.prop("wv", {'f', 0}, skin.weights.size() * maximum, weights, operation_failure)) {
+                            return false;
                         }
                     }
-                    if (!mesh.integer("mi", static_cast<std::int32_t>(maximum), operation_failure)) {
+                    if ((mesh_data.tangents &&
+                            !mesh.vectors<4>("tangents", *mesh_data.tangents, operation_failure, 1, placement)) ||
+                        !mesh.source(mesh_data.source_properties, operation_failure)) {
                         return false;
                     }
 
-                    if (!mesh.prop("wb", {'h', 0}, skin.weights.size() * maximum, joints, operation_failure)) {
-                        return false;
-                    }
-
-                    if (!mesh.prop("wv", {'f', 0}, skin.weights.size() * maximum, weights, operation_failure)) {
-                        return false;
-                    }
+                    model.children.push_back(std::move(mesh));
                 }
-                if (!mesh.source(native.properties, operation_failure)) {
-                    return false;
-                }
-
-                model.children.push_back(std::move(mesh));
             }
-            root.children.push_back(std::move(model));
         }
         Bytes bytes;
         if (!root.bytes(bytes, operation_failure, stop)) {
@@ -531,7 +593,7 @@ namespace qcodex::exporting::detail {
         float scale,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        const auto &document = prepared.source.data.animation;
+        const auto &document = prepared.source->data.animation;
         std::uint64_t next = 1;
         const auto node = [&](std::string tag) {
             return Node{std::move(tag), next++, {}, {}, {}};
@@ -557,7 +619,7 @@ namespace qcodex::exporting::detail {
 
         root.children.push_back(std::move(meta));
         if (!anim.text("n",
-                asset::display_name(prepared.source.data.name.value_or(prepared.source.data.logical_key)),
+                asset::display_name(prepared.source->data.name.value_or(prepared.source->data.logical_key)),
                 operation_failure)) {
             return false;
         }
@@ -903,7 +965,6 @@ namespace qcodex::exporting::detail {
 
 #include "../source_exporter.hpp"
 #include "../animation.hpp"
-#include "../model.hpp"
 namespace qcodex::exporting::detail {
     namespace {
         bool material_text(const asset::SourceModel &source,
@@ -913,14 +974,14 @@ namespace qcodex::exporting::detail {
             std::set<std::string> &written,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) {
-            const auto &material = source.native_export->materials[n];
+            const auto &material = source.appearance->materials[n];
             std::string label;
-            if (!safe_name(source.appearance->materials[n].name.value_or(material.name), label, operation_failure)) {
+            if (!safe_name(material.name.value_or(material.logical_key), label, operation_failure)) {
                 return false;
             }
             std::string images = "semantic,image_name\n";
             const auto row = [&](std::uint32_t semantic, std::uint32_t slot, diagnostics::Failure &operation_failure) {
-                const auto found = std::ranges::find(material.texture_slots, slot, &asset::MaterialSourceSlot::index);
+                const auto found = std::ranges::find(material.texture_slots, slot, &asset::MaterialTextureSlot::index);
                 if (found == material.texture_slots.end() || !found->image) {
                     return true;
                 }
@@ -948,14 +1009,14 @@ namespace qcodex::exporting::detail {
                 images += encoded;
                 return true;
             };
-            if (material.bindings.empty()) {
+            if (material.native_fields->bindings.empty()) {
                 for (const auto &slot : material.texture_slots) {
                     if (!row(slot.index, slot.index, operation_failure)) {
                         return false;
                     }
                 }
             } else {
-                for (const auto &binding : material.bindings) {
+                for (const auto &binding : material.native_fields->bindings) {
                     if (!row(binding.semantic, binding.slot, operation_failure)) {
                         return false;
                     }
@@ -1016,31 +1077,18 @@ namespace qcodex::exporting::detail {
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         std::map<std::string, std::string> written;
+        report_linear_skinning(prepared);
         std::set<std::string> material_written;
         std::vector<CastTexturePaths> images;
-        for (const auto &source : prepared.documents) {
+        for (const auto &document : prepared.documents) {
+            const auto &source = *document;
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
                 return false;
             }
 
-            if (!require_exportable_model(source, operation_failure, ModelSkinning::linear)) {
-                return false;
-            }
-            for (const auto &mesh : source.model.meshes) {
-                const auto restriction = mesh.skin ? skin_export_restriction(*mesh.skin) : std::nullopt;
-                if (restriction || mesh.subdivision) {
-                    const auto reason = mesh.subdivision
-                        ? localization::Text{"Native dual-quaternion skinning and post-skin surface subdivision"}
-                        : restriction->message;
-                    prepared.warnings.push_back(
-                        localization::message("message.model.cast_linear_skinning_approximation",
-                            {source.model.selected_lod, mesh.surface_index, mesh.positions.size(), reason}));
-                }
-            }
-
             CastTexturePaths materials;
-            for (std::size_t n = 0; n < source.native_export->materials.size(); ++n) {
+            for (std::size_t n = 0; n < source.appearance->materials.size(); ++n) {
                 std::vector<std::optional<std::string>> paths;
                 if (!encode_images(source,
                         source.asset,
@@ -1062,7 +1110,7 @@ namespace qcodex::exporting::detail {
                 }
 
                 std::vector<std::optional<std::string>> slots;
-                for (const auto &slot : source.native_export->materials[n].texture_slots) {
+                for (const auto &slot : source.appearance->materials[n].texture_slots) {
                     slots.push_back(slot.image ? paths.at(*slot.image) : std::nullopt);
                 }
                 materials.push_back(std::move(slots));
@@ -1077,15 +1125,12 @@ namespace qcodex::exporting::detail {
         if (!transaction.reserve(file, path, operation_failure)) {
             return false;
         }
-        if (!write_cast(path, prepared.documents, images, config.scale, operation_failure, stop)) {
+        if (!write_cast(path, prepared, images, config.scale, operation_failure, stop)) {
             return false;
         }
 
-        if (!record_model_lods(prepared, transaction, file, operation_failure)) {
-            return false;
-        }
-
-        return prepared.verify(operation_failure);
+        return record_model_lods(prepared, config.scale, transaction, file, operation_failure) &&
+            prepared.verify(operation_failure);
     }
     bool encode_cast_animation(AnimationExport &prepared,
         const AnimationConfiguration &config,
@@ -1109,41 +1154,18 @@ namespace qcodex::exporting::detail {
     void register_cast(std::vector<ExportFactory> &factories) {
         factories.push_back(source_factory<ModelConfiguration, ModelExport>(
             {"builtin.model.cast", localization::message("message.service.cast_model"), "qcodex.model", "cast"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
-                const ModelConfiguration &options,
-                ModelExport &operation_output,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return prepare_model(
-                data, request, options, operation_output, operation_failure, stop, ModelSkinning::linear);
-        },
-            [](ModelExport &prepared,
-                const ModelConfiguration &options,
-                Transaction &transaction,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return encode_cast_model(prepared, options, transaction, operation_failure, stop);
-        }));
+            prepare_model,
+            encode_cast_model));
+        factories.push_back(source_factory<ModelConfiguration, CompositionExport>(
+            {"builtin.composition.cast", "Composition CAST", "qcodex.composition", "cast"},
+            prepare_composition,
+            encode_cast_model));
         factories.push_back(source_factory<AnimationConfiguration, AnimationExport>(
             {"builtin.animation.cast",
                 localization::message("message.service.cast_animation"),
                 "qcodex.animation",
                 "cast"},
-            [](const SourceData &data,
-                const ExecuteRequest &request,
-                const AnimationConfiguration &options,
-                AnimationExport &operation_output,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return prepare_animation(data, request, options, operation_output, operation_failure, stop);
-        },
-            [](AnimationExport &prepared,
-                const AnimationConfiguration &options,
-                Transaction &transaction,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) {
-            return encode_cast_animation(prepared, options, transaction, operation_failure, stop);
-        }));
+            prepare_animation,
+            encode_cast_animation));
     }
 } // namespace qcodex::exporting::detail

@@ -23,11 +23,14 @@ add_library(qcodex_asset_readers_ff25 STATIC src/provider.cpp
     src/native/xanim.cpp src/native/xanim_channels.cpp src/native/xanim_events.cpp
     src/native/audio.cpp
     src/native/scriptable_scene.cpp
+    src/native/world_effects.cpp
+    src/native/particle_system.cpp
     src/native/world.cpp
     src/native/world_deformation.cpp
     src/native/world_clutter.cpp
     src/native/world_height.cpp
     src/native/world_terrain.cpp
+    src/native/world_export.cpp
     src/native/world_geometry.cpp
     src/native/world_transients.cpp
     src/native/world_source.cpp
@@ -70,8 +73,8 @@ target_include_directories(qcodex_asset_readers_ff25 PUBLIC include)
 target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::CacheContracts QCoDex::SourceContracts)
 target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::ExportContracts)
 target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::AssetContracts)
-target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::CompositionContracts PRIVATE QCoDex::Catalog QCoDex::Animation QCoDex::Assets)
-target_link_libraries(qcodex_asset_readers_ff25 PRIVATE QCoDex::Audio)
+target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::CompositionContracts PRIVATE QCoDex::Composition QCoDex::Catalog QCoDex::Animation QCoDex::Assets)
+target_link_libraries(qcodex_asset_readers_ff25 PRIVATE QCoDex::Database QCoDex::Audio)
 target_link_libraries(qcodex_asset_readers_ff25 PRIVATE QCoDex::Crypto QCoDex::DiagnosticContracts QCoDex::Io QCoDex::HttpRequest QCoDex::Toml QCoDex::Image QCoDex::MaterialPrograms QCoDex::MaterialGeometry)
 target_link_libraries(qcodex_asset_readers_ff25 PRIVATE qcodex_iw_fastfile QCoDex::Compression QCoDex::XxHash)
 target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::MaterialContracts)

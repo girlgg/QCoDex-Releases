@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.arm_eight_depth",
+    "version": 1,
+    "name": "BF unscoped extended arm depth",
+    "description": "Frostbite first-person depth without material alpha",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "arm_mask_depth.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "skinEightDepth",
+    "fragment_entry": "armCoverage",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ]
+  }
+}

@@ -1,4 +1,5 @@
-#include <qcodex/preview/rendering.hpp>
+#include "part_skin.hpp"
+#include <qcodex/render/camera.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/localization/message.hpp>
 #include <algorithm>
@@ -90,7 +91,7 @@ namespace qcodex::preview {
                 if ((n & 4095) == 0 && stop.stop_requested()) {
                     return {};
                 }
-                const auto triangle = std::span(mesh.indices).subspan(n, 3);
+                const std::array triangle{mesh.indices[n], mesh.indices[n + 1], mesh.indices[n + 2]};
                 const auto edge = common_visibility_bone(vertices[triangle[0]], vertices[triangle[1]], ancestors);
                 const auto bone = common_visibility_bone(edge, vertices[triangle[2]], ancestors);
                 groups[bone].append_range(triangle);
@@ -103,7 +104,7 @@ namespace qcodex::preview {
                 return result;
             }
             const bool has_wire = !mesh.wire_indices.empty();
-            mesh.indices.clear();
+            mesh.indices = render::GeometryIndices{};
             mesh.wire_indices.clear();
             for (auto &[bone, indices] : groups) {
                 auto part = mesh;
@@ -294,11 +295,28 @@ namespace qcodex::preview {
         const auto &first = *std::ranges::find(request.objects, true, &asset::SceneObject::visible);
         const auto &anchor = source(first);
         const bool world = anchor.scene->map_scene || anchor.scene_source || anchor.preview_source;
+        for (const auto &object : request.objects) {
+            if (object.visible && object.temporal_class &&
+                (object.temporal_class > 7 || anchor.scene->pipeline->kind() != pipeline::Kind::bf ||
+                    source(object).scene->map_scene)) {
+                failure = {"invalid_scene_temporal_class",
+                    "Temporal class requires a BF model and a value in [0,7] at object " + std::to_string(object.id)};
+                return false;
+            }
+            if (object.visible && object.foreground &&
+                (!anchor.scene->map_scene || anchor.scene->pipeline->kind() != pipeline::Kind::bf ||
+                    &object == &first)) {
+                failure = {"invalid_scene_foreground",
+                    "Foreground requires a placed model in a BF world at object " + std::to_string(object.id)};
+                return false;
+            }
+        }
         // 普通模型沿用主输入的显示归一化，避免重排对象改变灯空间的纹素对齐。
         auto scene = std::make_shared<pipeline::SceneGeometry>(world ? *anchor.scene : *primary.scene);
         if (!world) {
             scene->meshes.clear();
         }
+        scene->joint_bounds.clear();
         scene->reference_joints = primary.scene->reference_joints;
         scene->skeleton = primary.scene->skeleton;
         auto materials = std::make_shared<materials::PreparedMaterials>();
@@ -324,6 +342,7 @@ namespace qcodex::preview {
             for (auto &mesh : scene->meshes) {
                 mesh.object_id = first.id;
                 mesh.object_highlighted = first.highlighted;
+                mesh.object_temporal_class = first.temporal_class;
             }
         }
         materials->appearance = appearance;
@@ -342,8 +361,14 @@ namespace qcodex::preview {
             }
             const auto &part = source(object);
             const auto &input = *part.scene;
-            if (part.scene_source || part.preview_source || input.map_scene || scene->source_units_per_meter <= 0 ||
-                scene->source_up_axis == asset::SourceUpAxis::unspecified ||
+            // BF 角色和装备由多个网格组装成 SourceScene。只有不携带独立环境的组装件可随世界放置。
+            const bool placed_assembly = input.pipeline->kind() == pipeline::Kind::bf && part.scene_source &&
+                !input.shading_environment && !input.sky_atlas && !input.map_directional_light &&
+                input.map_spot_lights.empty() && !input.map_area_lighting && !input.map_reflection_lighting &&
+                !input.map_sky_irradiance && !input.water_coverage && !input.ocean_patch &&
+                input.ocean_sources.empty() && !input.model_effect && !input.color_correction && !input.bloom;
+            if ((part.scene_source && !placed_assembly) || part.preview_source || input.map_scene ||
+                scene->source_units_per_meter <= 0 || scene->source_up_axis == asset::SourceUpAxis::unspecified ||
                 scene->source_up_axis != input.source_up_axis ||
                 scene->source_units_per_meter != input.source_units_per_meter ||
                 (scene->pipeline->kind() == pipeline::Kind::ff && scene->model_format != input.model_format)) {
@@ -352,8 +377,9 @@ namespace qcodex::preview {
                         std::to_string(object.id)};
                 return false;
             }
-            if (scene->effective_changelist != input.effective_changelist ||
-                scene->installation_candidate != input.installation_candidate) {
+            if (!scene->map_scene &&
+                (scene->effective_changelist != input.effective_changelist ||
+                    scene->installation_candidate != input.installation_candidate)) {
                 scene->effective_changelist.reset();
                 scene->installation_candidate.clear();
             }
@@ -385,6 +411,8 @@ namespace qcodex::preview {
                 auto mesh = prepared;
                 mesh.object_id = object.id;
                 mesh.object_highlighted = object.highlighted;
+                mesh.object_foreground = object.foreground;
+                mesh.object_temporal_class = object.temporal_class;
                 mesh.placed_model = true;
                 // 未参与绘制的世界槽仍占用来源编号。
                 mesh.mesh = static_cast<std::uint32_t>(materials->meshes.size());
@@ -392,6 +420,7 @@ namespace qcodex::preview {
                 if (&part != &primary) {
                     // 外加模型以参考姿态放置，不借用主对象的关节调色板。
                     mesh.frame_deformation.reset();
+                    mesh.source_control_root.reset();
                     mesh.visibility_bone.reset();
                     mesh.vertices.source(std::make_shared<TransformedVertices>(
                         prepared.vertices, asset::BoneTransform{}, true, std::nullopt, std::vector<std::uint32_t>{}));
@@ -518,6 +547,7 @@ namespace qcodex::preview {
                 }
             }
         }
+        PartSkin skin;
         for (const auto &rig : source.objects) {
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
@@ -535,6 +565,29 @@ namespace qcodex::preview {
                 const auto &part = parts[rig.source][part_index];
                 if (component.placement_error) {
                     continue;
+                }
+                const auto bind_offset = skin.bind.size();
+                if (!skin.append(document, component, &rig, reference.size(), operation_failure)) {
+                    return false;
+                }
+                const bool own_bind = bind_offset != skin.bind.size();
+                // 共享姿态可能把整个部件移出作者包围盒。裁剪与取景沿用实际蒙皮的位置。
+                std::optional<animation::SkinningPalette> bounds_palette;
+                if (own_bind) {
+                    const auto binds = std::span(skin.bind).subspan(bind_offset);
+                    std::vector<asset::BoneTransform> poses;
+                    poses.reserve(binds.size());
+                    for (const auto owner : std::span(skin.owners).subspan(bind_offset)) {
+                        poses.push_back(reference[owner]);
+                    }
+                    if (!std::ranges::equal(binds,
+                            poses,
+                            [](const auto &a, const auto &b) {
+                        return a.translation == b.translation && a.rotation == b.rotation;
+                    }) &&
+                        !animation::SkinningPalette::open(binds, poses, bounds_palette.emplace(), operation_failure)) {
+                        return false;
+                    }
                 }
                 if (!part.scene && component.meshes().empty()) {
                     continue;
@@ -665,8 +718,43 @@ namespace qcodex::preview {
                             vertex_visibility.push_back(shared);
                         }
                     }
+                    if (!mesh.source_buffer.empty()) {
+                        // 软件流仍保留作者坐标。组合参考变换按与 TransformedVertices 相同的旋转和位移构造。
+                        render::Matrix reference_transform = render::identity_matrix;
+                        for (std::size_t col = 0; col < 3; ++col) {
+                            asset::Vec3 axis{};
+                            axis[col] = 1;
+                            const auto rotated = animation::rotate(transform.rotation, axis);
+                            std::ranges::copy(rotated, reference_transform.begin() + 4 * col);
+                        }
+                        std::ranges::copy(transform.translation, reference_transform.begin() + 12);
+                        mesh.source_to_reference = render::multiply(reference_transform, prepared.source_to_reference);
+                        if (rigid) {
+                            mesh.source_control_root = rigid_root;
+                        }
+                    }
+                    if (own_bind && !rigid) {
+                        std::iota(
+                            bones.begin(), bones.end(), static_cast<std::uint32_t>(reference.size() + bind_offset));
+                    }
                     mesh.vertices.source(std::make_shared<TransformedVertices>(
                         prepared.vertices, transform, rigid, rigid_root, std::move(bones)));
+                    std::vector<asset::Vec3> placed;
+                    if (bounds_palette && !rigid) {
+                        std::vector<asset::Vec3> positions;
+                        positions.reserve(mesh.vertices.size());
+                        for (std::size_t n = 0; n < mesh.vertices.size(); ++n) {
+                            positions.push_back(mesh.vertices[n].position);
+                        }
+                        if (!bounds_palette->deform_positions(positions,
+                                *original.skin,
+                                placed,
+                                operation_failure,
+                                animation::SkinningMethod::source,
+                                stop)) {
+                            return false;
+                        }
+                    }
                     for (std::size_t n = 0; n < mesh.vertices.size(); ++n) {
                         if ((n & 4095) == 0) {
                             if ((stop).stop_requested()) {
@@ -674,12 +762,12 @@ namespace qcodex::preview {
                                 return false;
                             }
                         }
-                        const auto vertex = mesh.vertices[n];
+                        const auto position = placed.empty() ? mesh.vertices[n].position : placed[n];
                         for (std::size_t a = 0; a < 3; ++a) {
-                            local.min[a] = std::min(local.min[a], vertex.position[a]);
-                            local.max[a] = std::max(local.max[a], vertex.position[a]);
-                            bounds.min[a] = std::min(bounds.min[a], vertex.position[a]);
-                            bounds.max[a] = std::max(bounds.max[a], vertex.position[a]);
+                            local.min[a] = std::min(local.min[a], position[a]);
+                            local.max[a] = std::max(local.max[a], position[a]);
+                            bounds.min[a] = std::min(bounds.min[a], position[a]);
+                            bounds.max[a] = std::max(bounds.max[a], position[a]);
                         }
                         any = true;
                     }
@@ -723,6 +811,9 @@ namespace qcodex::preview {
                     }
                 }
             }
+        }
+        if (!skin.extend(reference, scene->reference_joints, operation_failure)) {
+            return false;
         }
         if (!any && scene->skeleton.bounds) {
             bounds = *scene->skeleton.bounds;

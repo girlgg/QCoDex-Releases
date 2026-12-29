@@ -7,6 +7,8 @@
 #include <qcodex/assets/source_service.hpp>
 #include <qcodex/names/exchange.hpp>
 #include <memory>
+#include <map>
+#include <set>
 #include <atomic>
 #include <functional>
 namespace qcodex::names {
@@ -14,6 +16,7 @@ namespace qcodex::names {
 }
 namespace qcodex::database {
     class Database;
+    class ReferenceRepository;
     struct DefinitionInputs;
 }
 namespace qcodex::sources {
@@ -57,8 +60,6 @@ namespace qcodex::catalog {
         std::uint64_t unavailable = 0;
         /// @brief 来源组调用失败数；不与逐目标 failed 相加。
         std::uint64_t source_failures = 0;
-        /// @brief 同次加载的逐目标结果；快照共享不可变值，不复制完整 AssetRef 或原生资源。
-        std::shared_ptr<const DisplayNameOutcomes> outcomes;
         bool changed = false, cancelled = false;
         localization::Text error;
         std::string diagnostic;
@@ -70,11 +71,22 @@ namespace qcodex::catalog {
      */
     class ReadSession final : public catalog::IReferences {
     public:
+        /// @brief 当前只读会话绑定的安装根，路径由目录版本确定。
+        const std::filesystem::path &installation_root() const;
         /** @brief 冻结目录内容、词库及编码配置的定义读取修订；不随名称或引用图写入改变。 */
         bool definition_revision(std::string &, database::DefinitionInputs &, diagnostics::Failure &) const;
         /** @brief 原生关系修订只依赖目录及读取配置，词库切换不使原始关系失效。 */
         bool native_definition_revision(std::string &, database::DefinitionInputs &, diagnostics::Failure &) const;
+        /// @brief 返回与当前固定目录查询一致的词库快照身份。
+        bool dictionary_state(names::SnapshotState &, diagnostics::Failure &) const;
         bool reference_revision(std::string &, diagnostics::Failure &) const override;
+        bool reference_window(const std::filesystem::path &directory,
+            std::string_view type,
+            std::string_view domain,
+            std::span<const ReferenceKey> keys,
+            std::uint32_t limit,
+            std::vector<std::vector<asset::AssetRef>> &rows,
+            diagnostics::Failure &failure) const override;
         ReadSession();
         ~ReadSession() override;
         ReadSession(ReadSession &&) noexcept;
@@ -85,13 +97,30 @@ namespace qcodex::catalog {
             catalog::CatalogSources &, diagnostics::Failure &, const catalog::CatalogSourceQuery &request = {}) const;
         /** @brief 独立读取来源状态列表；不随资产分页重复返回。 */
         bool source_status(std::vector<CatalogSource> &, diagnostics::Failure &) const;
+        bool match_direct_names(const std::filesystem::path &directory,
+            std::string_view type,
+            std::uint64_t (*hash_name)(std::string_view),
+            std::uint64_t key,
+            std::vector<std::string> &ids,
+            diagnostics::Failure &failure) const override;
+        /// @brief 在本次目录和词库快照内批量解析显示标签，只更新传入的资产 ID 对应的名称。
+        bool asset_labels(std::map<std::string, std::string> &, diagnostics::Failure &) const;
+        bool reference(std::string_view id, asset::AssetRef &, diagnostics::Failure &) const override;
+        bool verify_references(std::span<const asset::AssetRef>, diagnostics::Failure &) const override;
         bool asset(std::string_view id, catalog::CatalogEntry &, diagnostics::Failure &) const override;
 
     private:
         friend class Service;
         bool definition_revision(
             std::string &, database::DefinitionInputs &, diagnostics::Failure &, bool with_dictionary) const;
-        bool locate(std::string_view, CatalogEntry &, std::uint64_t &file, diagnostics::Failure &) const;
+        bool reference_batch(std::span<const asset::AssetRef>,
+            std::map<std::string, std::pair<asset::AssetRef, std::uint64_t>> &,
+            diagnostics::Failure &) const;
+        bool locate(std::string_view,
+            CatalogEntry &,
+            std::uint64_t &file,
+            diagnostics::Failure &,
+            bool references_only = false) const;
         struct Impl;
         explicit ReadSession(std::unique_ptr<Impl>);
         std::unique_ptr<Impl> impl;
@@ -107,6 +136,8 @@ namespace qcodex::catalog {
         catalog::CatalogProgressSink publications;
         /// @brief 显式预处理完整组装及地图关系；基础刷新只补齐名称。
         bool refresh_definitions = false;
+        /// @brief 只允许使用当前操作新发现的安装清单。
+        bool fresh_discovery = false;
     };
     /**
      * @brief 普通名称索引请求，包含重试失败项策略与进度回调。
@@ -156,6 +187,8 @@ namespace qcodex::catalog {
      */
     class Service final {
     public:
+        /// @brief 借用与本目录共用连接池的引用仓库。
+        const database::ReferenceRepository &relations() const;
         Service(database::Database &,
             std::filesystem::path staging,
             const sources::ResourceService &,
@@ -177,11 +210,13 @@ namespace qcodex::catalog {
         /** @brief 分出待读取目标并报告复用结果；复用的读取失败仍计入 reused.failed。
          * @note 数据库就绪标记只代表成功；可复用失败保留完整诊断，随进程内名称视图失效。
          */
-        /** @brief 只查询持久名称成功标记及其读取版本，返回真实待补齐来源，不物化资产或名称目标。
+        /** @brief 一次核对名称修订与组装覆盖，返回待补齐来源及缺失投影的根身份。
          * @note 来源及依赖变更已由目录刷新失效；指定空范围返回空集合。
          */
         bool pending_display_name_sources(const source::SourceContext &,
             std::span<const std::string> types,
+            std::span<const std::string> browser_types,
+            std::set<std::string> &missing_roots,
             const SourceSelection &,
             std::vector<std::filesystem::path> &,
             diagnostics::Failure &,
@@ -358,7 +393,8 @@ namespace qcodex::catalog {
             std::shared_ptr<const asset::SourceRecord> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token cancel = {},
-            bool include_body = false) const;
+            asset::RecordProjection projection = asset::RecordProjection::data,
+            asset::RecordBatch *batch = nullptr) const;
         bool text(const source::SourceContext &,
             const asset::AssetRef &,
             asset::SourceText &operation_output,
@@ -495,6 +531,15 @@ namespace qcodex::catalog {
         bool verify_source_receipt(
             const source::SourceContext &, const asset::SourceReceipt &, diagnostics::Failure &, std::stop_token) const;
 
+        /// @brief 冻结来源的文件句柄和依赖快照，不持有数据库事务。
+        struct SourceRead;
+        /// @brief 首次使用或来源变化时打开输入，同组后续发生项仍核验完整引用、目录依赖和文件状态。
+        bool check_frozen_source(const source::SourceContext &,
+            const asset::AssetRef &,
+            std::shared_ptr<const SourceRead> &,
+            diagnostics::Failure &,
+            std::stop_token) const;
+
     private:
         bool refresh_display_names_once(const source::SourceContext &,
             std::span<const asset::DisplayNameTarget>,
@@ -514,7 +559,6 @@ namespace qcodex::catalog {
             const RunSourcePreparations & = {}) const;
         bool verify_indexed_source(
             const source::SourceContext &, const asset::AssetRef &, diagnostics::Failure &, std::stop_token) const;
-        struct SourceRead;
         bool prepare_read(const source::SourceContext &,
             const asset::AssetRef &,
             CatalogEntry &,

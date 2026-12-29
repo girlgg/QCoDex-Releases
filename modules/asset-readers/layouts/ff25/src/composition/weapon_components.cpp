@@ -76,35 +76,36 @@ namespace qcodex::asset_readers::ff25::weapons {
                     continue;
                 }
                 catalog::CatalogEntry detail;
-                if (!catalog.asset(i, detail, operation_failure)) {
+                if (!candidate.reference && !catalog.asset(i, detail, operation_failure)) {
                     return false;
                 }
-                if (detail.ref.type_id != "native:25:ddc67364" || !detail.ref.native_key) {
+                const auto &ref = candidate.reference ? *candidate.reference : detail.ref;
+                const auto &name = candidate.reference ? candidate.name : detail.name;
+                if (ref.type_id != "native:25:ddc67364" || !ref.native_key) {
                     continue;
                 }
-                const auto key =
-                    name_exchange::parse_hash(*detail.ref.native_key, *name_exchange::rule_for_domain("asset"));
+                const auto key = name_exchange::parse_hash(*ref.native_key, *name_exchange::rule_for_domain("asset"));
                 if (!key || (*key & mask) != reference) {
                     continue;
                 }
                 // A display label is optional. The typed reference and the frozen
                 // occurrence establish identity even when its name is still a hex key.
-                ModelResult selected{detail.name, i, {}};
-                if ((name_exchange::asset_hash(detail.name) & mask) == reference) {
+                ModelResult selected{name, i, {}};
+                if ((name_exchange::asset_hash(name) & mask) == reference) {
                     selected.evidence = composition::RosterEvidence::verified_hash_match;
                 }
                 bool read_1;
-                if (!origin_matches(detail.ref, origin, read_1, operation_failure)) {
+                if (!origin_matches(ref, origin, read_1, operation_failure)) {
                     return false;
                 }
                 if (read_1) {
                     native.push_back(selected);
                 }
 
-                if (detail.ref.source_id == source) {
+                if (ref.source_id == source) {
                     same.push_back(selected);
                 }
-                if (extension(detail.ref.source_path, L".xsub") && detail.ref.object_key) {
+                if (extension(ref.source_path, L".xsub") && ref.object_key) {
                     standalone.push_back(selected);
                 }
                 all.push_back(std::move(selected));
@@ -295,17 +296,24 @@ namespace qcodex::asset_readers::ff25::weapons {
                 qcodex::localization::message("message.weapon-components.weapon_base_model_reference_is_empty"));
             return false;
         }
-        ModelResult resolved;
-        if (!resolve(catalog,
-                source,
-                reference,
-                base.catalog_candidates,
-                base.resolved_origin,
-                resolved,
-                operation_failure,
-                stop)) {
-            return false;
+        // 一个配置中的每个候选共用同一基础模型。单独保存，避免与附件的键或来源混淆。
+        const auto base_key = reference | ~mask;
+        auto base_entry = cache.find(base_key);
+        if (base_entry == cache.end()) {
+            ModelResult value;
+            if (!resolve(catalog,
+                    source,
+                    reference,
+                    base.catalog_candidates,
+                    base.resolved_origin,
+                    value,
+                    operation_failure,
+                    stop)) {
+                return false;
+            }
+            base_entry = cache.emplace(base_key, std::move(value)).first;
         }
+        const auto &resolved = base_entry->second;
         out.ids.push_back(resolved.id);
         out.tags.push_back("0000000000000000");
         out.parts.push_back({WeaponPartSlot::weapon_right,

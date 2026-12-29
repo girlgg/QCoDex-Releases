@@ -79,9 +79,16 @@ namespace qcodex::asset_readers::ff25::native {
             std::uint32_t partition,
             WorldZoneSource &,
             diagnostics::Failure &);
+        /// @brief 环境或烘焙消费结束时独立复核 resolve 使用的全部冻结请求清单，随后解除借用。
+        bool finish_resolution(diagnostics::Failure &);
+        /// @brief 本请求实际打开的外部分区次数，包含同区重开。
+        std::uint32_t opened() const;
+        /// @brief 本请求重复使用活动分区的次数。
+        std::uint32_t reused() const;
         void bind(asset::SourceReceipt &) const;
 
     private:
+        bool read_partition(std::uint32_t, std::optional<WorldZoneSource> &, diagnostics::Failure &, bool resolving);
         struct Impl;
         std::unique_ptr<Impl> impl;
     };

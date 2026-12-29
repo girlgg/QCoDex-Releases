@@ -3,9 +3,54 @@
 #include <qcodex/composition/weapons.hpp>
 
 namespace qcodex::composition {
+    /// @brief 一次枚举默认外观、变体和蓝图。保留不可用原因，取消或输入变化不发布。
+    template<class Read>
+    bool collect_appearance_slots(
+        WeaponDefinition &result, Read read, diagnostics::Failure &failure, std::stop_token stop) {
+        const auto collect = [&](const WeaponAppearance &appearance) {
+            if (!appearance.preview) {
+                return true;
+            }
+            auto &item = result.appearances.emplace_back();
+            item.selection = appearance.selection;
+            WeaponOptions options;
+            diagnostics::Failure issue;
+            if (!read(appearance, options, issue)) {
+                if (stop.stop_requested() || issue.kind == diagnostics::FailureKind::cancelled ||
+                    issue.code.ends_with("source_changed") || issue.system_error || issue.code.empty() ||
+                    issue.code.contains("database") || issue.code.contains("sqlite") || issue.code.contains("memory")) {
+                    failure = std::move(issue);
+                    return false;
+                }
+                item.error_code = issue.code;
+                item.error = std::move(issue.message);
+            } else {
+                item.slots = std::move(options.attachment_slots);
+            }
+            return true;
+        };
+        for (const auto &row : result.source.weapons) {
+            if (row.default_appearance && !collect(*row.default_appearance)) {
+                return false;
+            }
+            for (const auto &item : row.default_variants) {
+                if (!collect(item)) {
+                    return false;
+                }
+            }
+            for (const auto &item : row.blueprints) {
+                if (!collect(item)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
     /** @brief 一个来源的串行定义读取；持有原生准备直到来源处理结束，不能跨线程并发调用。 */
     class IDefinitionReader : public asset::ISourceDisplayNamesReader {
     public:
+        /// @brief 切换到浏览预处理，包含皮肤名称和每个可选外观的配件。
+        virtual void begin_browser() = 0;
         /// @brief 物理输入观察修订；须与目录、词库和读取器修订一起判断结果新鲜度。
         virtual std::string_view input_revision() const = 0;
         /// @brief 本来源实际共用原生准备的累计墙钟毫秒；名称与定义不得重复归因。

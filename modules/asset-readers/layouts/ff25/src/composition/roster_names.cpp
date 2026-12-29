@@ -37,7 +37,7 @@ namespace qcodex::asset_readers::ff25::roster_names {
                 }
             }
             if (result) {
-                if (!result->source.lease->verify(operation_failure)) {
+                if (!lookups->verify_on_publish && !result->source.lease->verify(operation_failure)) {
                     return false;
                 }
                 QCODEX_MEASURE_COUNT(Ff25::ReusedRosterTable, 1);
@@ -71,6 +71,9 @@ namespace qcodex::asset_readers::ff25::roster_names {
             }
             if (lookups) {
                 lookups->tables.insert_or_assign(key, result);
+                if (lookups->verify_on_publish) {
+                    lookups->inputs.insert(result->source.lease);
+                }
             }
             operation_output = std::move(result);
             return true;
@@ -118,6 +121,7 @@ namespace qcodex::asset_readers::ff25::roster_names {
                 query.name_key->key,
                 query.name_key->bit_width,
                 {}};
+            lookup.owner_asset_id = root.asset_id;
             const auto lookup_key = std::pair{query.source_directory, key & 0x7fffffffffffffffULL};
             auto &matches = lookup.matches;
             if (const auto cached = queries.find(lookup_key); cached != queries.end()) {
@@ -170,7 +174,7 @@ namespace qcodex::asset_readers::ff25::roster_names {
             out.lookups.push_back(std::move(lookup));
         }
         for (const auto &source : out.sources) {
-            if (!source.lease->verify(operation_failure)) {
+            if ((!lookups || !lookups->verify_on_publish) && !source.lease->verify(operation_failure)) {
                 return false;
             }
         }
@@ -181,6 +185,9 @@ namespace qcodex::asset_readers::ff25::roster_names {
         const auto found = entries.find(key);
         auto out = found == entries.end() ? asset::DisplayNames{} : found->second;
         out.internal_name = std::move(internal);
+        if (!key) {
+            return out;
+        }
         if (!out.chinese && !out.chinese_error) {
             out.chinese_error = asset::DataDiagnostic{"localize_key_missing",
                 qcodex::localization::message("message.roster-names.no_available_chinese_name_records_in_the_catalog")};

@@ -1,5 +1,7 @@
 #include "world_clutter.hpp"
+#include "world.hpp"
 #include "world_height.hpp"
+#include "world_source.hpp"
 #include "geometry.hpp"
 #include "instance_pose.hpp"
 #include "model_record.hpp"
@@ -254,17 +256,20 @@ namespace qcodex::asset_readers::ff25::native {
         const FeatureRecord &draw_layout;
         std::uint64_t world_key;
         const ModelStreamReader &extract;
+        const WorldTerrainInputs &inputs;
         std::stop_token stop;
+        const PackageGraph &terrain_graph = inputs.terrain.graph ? *inputs.terrain.graph : graph;
+        const PackageGraph &height_graph = inputs.height.graph ? *inputs.height.graph : graph;
         bool initialized = false;
         std::optional<diagnostics::Failure> initialization_failure;
         clutter_archive::Sources sources;
         View surfaces, height_nodes, models;
-        ByteSpan collection_rows, model_rows, clutter_rows, point_rows, bank;
+        ByteSpan collection_rows, model_rows, clutter_rows, point_rows, bank, cutout_directory;
         const FeatureRecord *surface_layout = nullptr;
         const FeatureField *point_table = nullptr, *height_node_table = nullptr;
         std::uint32_t model_count = 0, collection_count = 0, declaration_count = 0, surface_count = 0, levels = 0;
         float height_bias = 0, height_scale = 0, domain_width = 0;
-        std::map<View, std::uint32_t> resource_ids;
+        std::map<std::pair<bool, View>, std::uint32_t> resource_ids;
         std::map<std::uint32_t, std::size_t> surface_ids;
         std::set<std::uint32_t> retained_height_nodes;
 
@@ -319,11 +324,15 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<View> terrain, vhm;
-            if (!graph.assets_by_name(117, world_key, terrain, failure)) {
+            if (inputs.terrain.graph) {
+                terrain = inputs.terrain.root;
+            } else if (!graph.assets_by_name(117, world_key, terrain, failure)) {
                 failure.message = "Clutter terrain source: " + failure.message;
                 return false;
             }
-            if (!graph.assets_by_name(118, world_key, vhm, failure)) {
+            if (inputs.height.graph) {
+                vhm = inputs.height.root;
+            } else if (!graph.assets_by_name(118, world_key, vhm, failure)) {
                 failure.message = "Clutter VHM source: " + failure.message;
                 return false;
             }
@@ -331,25 +340,30 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject(failure, "missing_dependency", "Clutter has no bound terrain or VHM source");
             }
             ByteSpan terrain_root, vhm_root;
-            if (!graph.bytes(*terrain, terrain_root, failure) || !graph.bytes(*vhm, vhm_root, failure)) {
+            if (!terrain_graph.bytes(*terrain, terrain_root, failure) || !height_graph.bytes(*vhm, vhm_root, failure)) {
                 return false;
             }
-            const auto &layouts = graph.model_layouts().features;
-            const auto *terrain_layout = layouts.root_for_extent(117, terrain->size);
-            const auto *vhm_layout = layouts.root_for_extent(118, vhm->size);
-            if (!terrain_layout || !terrain_layout->wire.fields.contains("avt_enabled") || !vhm_layout ||
-                !vhm_layout->child("banks")->element->child("extra")) {
+            const auto *terrain_profile = terrain_layout(terrain_graph, *terrain, failure);
+            if (!terrain_profile) {
+                return false;
+            }
+            const auto *height_profile = height_graph.model_layouts(*vhm, failure);
+            if (!height_profile) {
+                return false;
+            }
+            const auto *vhm_layout = height_profile->features.root_for_extent(118, vhm->size);
+            if (!terrain_profile->wire.fields.contains("avt_enabled") || !vhm_layout) {
                 return reject(failure, "semantic_unknown", "Clutter terrain or VHM root layout is unverified");
             }
-            const auto &terrain_chunks = *terrain_layout->child("chunks");
+            const auto &terrain_chunks = *terrain_profile->child("chunks");
             const auto &terrain_surfaces = *terrain_chunks.element->child("surfaces");
-            const auto &terrain_points = *terrain_layout->child("point_table");
+            const auto &terrain_points = *terrain_profile->child("point_table");
             const auto &banks = *vhm_layout->child("banks");
             const auto &bank_layout = *banks.element;
             point_table = terrain_points.element->child("points");
             height_node_table = bank_layout.child("nodes");
             std::uint64_t terrain_key, vhm_key;
-            if (!u64(terrain_root, terrain_layout->wire.at("registered_asset_key"), terrain_key, failure) ||
+            if (!u64(terrain_root, terrain_profile->wire.at("registered_asset_key"), terrain_key, failure) ||
                 !u64(vhm_root, vhm_layout->wire.at("registered_asset_key"), vhm_key, failure)) {
                 return false;
             }
@@ -379,7 +393,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             // 加载器已按来源选择表面布局。截短为默认表长会同时错读下一表面和层步长。
             std::optional<View> table;
-            if (!graph.resolve(*terrain, terrain_chunks.offset + terrain_surfaces.offset, table, failure)) {
+            if (!terrain_graph.resolve(*terrain, terrain_chunks.offset + terrain_surfaces.offset, table, failure)) {
                 return false;
             }
             if (!table || !surface_count || table->size % surface_count) {
@@ -395,14 +409,14 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject(failure, "unsupported_layout", "Clutter surface stride is not declared");
             }
             View bank_view;
-            if (!field(graph,
+            if (!field(terrain_graph,
                     *terrain,
                     terrain_points.offset + point_table->offset,
                     std::size_t(point_count) * point_table->stride,
                     unused,
                     point_rows,
                     failure) ||
-                !field(graph, *vhm, banks.offset, banks.stride, bank_view, bank, failure)) {
+                !field(height_graph, *vhm, banks.offset, banks.stride, bank_view, bank, failure)) {
                 return false;
             }
             levels = bank[bank_layout.wire.at("levels")];
@@ -410,6 +424,11 @@ namespace qcodex::asset_readers::ff25::native {
                 bank[bank_layout.wire.at("mode")] != bank_layout.constants.at("height_mode") || !levels ||
                 levels > bank_layout.constants.at("maximum_levels")) {
                 return reject(failure, "semantic_unknown", "Clutter VHM bank selector or page profile is unverified");
+            }
+            if (inputs.cutout.graph &&
+                !terrain_cutout_directory(
+                    *inputs.cutout.graph, inputs.cutout.root, 1u << (levels - 1), cutout_directory, failure)) {
+                return false;
             }
             std::uint32_t node_count;
             if (!u32(bank, height_node_table->count_offset, node_count, failure)) {
@@ -420,15 +439,15 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject(failure, "invalid_content", "Clutter VHM quadtree extent differs from its level count");
             }
             ByteSpan nodes;
-            if (!field(graph,
+            if (!field(height_graph,
                     bank_view,
                     height_node_table->offset,
                     std::size_t(node_count) * height_node_table->stride,
                     height_nodes,
                     nodes,
                     failure) ||
-                !source_input(graph, *terrain, sources.terrain, failure) ||
-                !source_input(graph, *vhm, sources.vhm, failure)) {
+                !source_input(terrain_graph, *terrain, sources.terrain, failure) ||
+                !source_input(height_graph, *vhm, sources.vhm, failure)) {
                 return false;
             }
             sources.bank.bytes.assign(bank.begin(), bank.end());
@@ -437,7 +456,9 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
         bool resource(View view, bool height, std::uint32_t &id, diagnostics::Failure &failure) {
-            if (const auto found = resource_ids.find(view); found != resource_ids.end()) {
+            const auto &owner = height ? height_graph : terrain_graph;
+            const auto key = std::pair{height, view};
+            if (const auto found = resource_ids.find(key); found != resource_ids.end()) {
                 id = found->second;
                 return true;
             }
@@ -445,7 +466,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            const auto &layouts = graph.model_layouts();
+            const auto &layouts = owner.model_layouts();
             if (!layouts.feature_failure.code.empty()) {
                 failure = layouts.feature_failure;
                 return false;
@@ -454,7 +475,7 @@ namespace qcodex::asset_readers::ff25::native {
             const auto &wire = buffer.wire;
             ByteSpan header, metadata;
             View unused;
-            if (!graph.bytes(view, header, failure)) {
+            if (!owner.bytes(view, header, failure)) {
                 return false;
             }
             if (header.size() != wire.size) {
@@ -462,7 +483,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const auto active = fastfile::zone::decode<std::int32_t>(header.subspan(wire.at("active"), 4));
             const auto flags = fastfile::zone::decode<std::uint32_t>(header.subspan(wire.at("flags"), 4));
-            if (!field(graph, view, wire.at("inline_bytes"), buffer.inline_extent(flags), unused, metadata, failure)) {
+            if (!field(owner, view, wire.at("inline_bytes"), buffer.inline_extent(flags), unused, metadata, failure)) {
                 return false;
             }
             clutter_archive::Resource candidate;
@@ -500,7 +521,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return reject(failure, "invalid_content", "Clutter inline resource size differs from metadata");
                 }
                 ByteSpan bytes;
-                if (!field(graph, view, wire.at("external_bytes"), extent, unused, bytes, failure)) {
+                if (!field(owner, view, wire.at("external_bytes"), extent, unused, bytes, failure)) {
                     return false;
                 }
                 candidate.bytes.bytes.assign(bytes.begin(), bytes.end());
@@ -517,7 +538,7 @@ namespace qcodex::asset_readers::ff25::native {
             candidate.metadata.bytes.assign(metadata.begin(), metadata.end());
             id = static_cast<std::uint32_t>(sources.resources.size());
             sources.resources.push_back(std::move(candidate));
-            resource_ids.emplace(view, id);
+            resource_ids.emplace(key, id);
             return true;
         }
         bool surface(std::uint32_t index, std::size_t &id, diagnostics::Failure &failure) {
@@ -528,8 +549,9 @@ namespace qcodex::asset_readers::ff25::native {
             View row;
             ByteSpan bytes, layers, counts;
             const auto stride = surface_layout->wire.size;
-            if (index >= surface_count || !graph.subview(surfaces, std::size_t(index) * stride, stride, row, failure) ||
-                !graph.bytes(row, bytes, failure)) {
+            if (index >= surface_count ||
+                !terrain_graph.subview(surfaces, std::size_t(index) * stride, stride, row, failure) ||
+                !terrain_graph.bytes(row, bytes, failure)) {
                 return reject(failure, "invalid_content", "Clutter surface index exceeds its source table");
             }
             constexpr std::string_view rotation_fields[] = {"rotation_x", "rotation_y", "rotation_z", "rotation_w"};
@@ -554,23 +576,23 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             View unused, mask;
-            if (!field(graph,
+            if (!field(terrain_graph,
                     row,
                     layer_table.offset,
                     std::size_t(layer_count) * layer_table.stride,
                     unused,
                     layers,
                     failure) ||
-                !field(graph,
+                !field(terrain_graph,
                     row,
                     buffer_view.offset + count_rows.offset,
                     std::size_t(tile_count) * count_rows.stride,
                     unused,
                     counts,
                     failure) ||
-                !graph.subview(row,
+                !terrain_graph.subview(row,
                     buffer_view.offset + mask_header.offset,
-                    graph.model_layouts().features.buffer.wire.size,
+                    terrain_graph.model_layouts().features.buffer.wire.size,
                     mask,
                     failure)) {
                 return false;
@@ -590,6 +612,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         bool sample_height(float u,
             float v,
+            bool &cut,
             float &height,
             asset::Vec3 &normal,
             std::uint32_t &resource_id,
@@ -599,17 +622,27 @@ namespace qcodex::asset_readers::ff25::native {
             if (!std::isfinite(u) || !std::isfinite(v) || u < 0 || u > 1 || v < 0 || v > 1) {
                 return reject(failure, "invalid_content", "Clutter height UV is outside the declared VHM domain");
             }
+            const auto side_length = 1u << (levels - 1);
+            // 闭区间上界落在最后一格。先查叶层裁切目录，整页裁掉时祖先也可能没有高度页。
+            const auto column = (std::min)(static_cast<std::uint32_t>(u * side_length), side_length - 1);
+            const auto row = (std::min)(static_cast<std::uint32_t>(v * side_length), side_length - 1);
+            const auto offset = std::size_t(row * side_length + column) * 2;
+            cut = !cutout_directory.empty() &&
+                fastfile::zone::decode<std::uint16_t>(cutout_directory.subspan(offset, 2)) == 0xfffe;
+            if (cut) {
+                return true;
+            }
             std::vector<View> ancestors;
             std::vector<std::uint32_t> node_indices;
             for (std::uint32_t level = 0; level < levels; ++level) {
                 const auto side = 1u << level;
-                // 原生UMin使闭区间上界1落在最后一格，不把它作为下一格或越界。
-                const auto x = (std::min)(static_cast<std::uint32_t>(u * side), side - 1);
-                const auto y = (std::min)(static_cast<std::uint32_t>(v * side), side - 1);
+                const auto shift = levels - 1 - level;
+                const auto x = column >> shift;
+                const auto y = row >> shift;
                 const auto index = ((1u << (level * 2)) - 1) / 3 + y * side + x;
                 std::optional<View> page;
                 const auto page_slot = height_node_table->element->child("page")->offset;
-                if (!graph.resolve(
+                if (!height_graph.resolve(
                         height_nodes, std::size_t(index) * height_node_table->stride + page_slot, page, failure)) {
                     return false;
                 }
@@ -762,7 +795,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             // 拷贝mask描述及数据，后续height resource扩容不会使其引用失效。
             const auto mask = sources.resources[surface_source.resource];
-            const auto &mask_layout = graph.model_layouts().features.records.at("ClutterMaskMetadata").wire;
+            const auto &mask_layout = terrain_graph.model_layouts().features.records.at("ClutterMaskMetadata").wire;
             std::uint32_t tile_offset, tile_count, mask_offset, mask_count, tile_stride, mask_stride;
             if (!u32(mask.metadata.bytes, mask_layout.at("tile_offset"), tile_offset, failure) ||
                 !u32(mask.metadata.bytes, mask_layout.at("tile_count"), tile_count, failure) ||
@@ -859,8 +892,10 @@ namespace qcodex::asset_readers::ff25::native {
                         proof.source_point.bytes.assign(raw_point.begin(), raw_point.end());
                         float height;
                         asset::Vec3 normal;
+                        bool cut;
                         if (!sample_height(u,
                                 v,
+                                cut,
                                 height,
                                 normal,
                                 proof.height_resource,
@@ -868,6 +903,9 @@ namespace qcodex::asset_readers::ff25::native {
                                 proof.height_level,
                                 failure)) {
                             return false;
+                        }
+                        if (cut) {
+                            continue;
                         }
                         const auto random = random_values(x, y, point, layer[18]);
                         asset::Vec3 position = {origin[0] + (px - 0.5f) * layer[20],
@@ -947,8 +985,9 @@ namespace qcodex::asset_readers::ff25::native {
         const FeatureRecord &layout,
         std::uint64_t world_key,
         const ModelStreamReader &extract,
+        const WorldTerrainInputs &inputs,
         std::stop_token stop)
-        : state(std::make_unique<State>(graph, draw, layout, world_key, extract, stop)) {}
+        : state(std::make_unique<State>(graph, draw, layout, world_key, extract, inputs, stop)) {}
     WorldClutter::~WorldClutter() = default;
     bool WorldClutter::read(
         std::uint32_t collection, std::vector<ClutterPlacement> &output, diagnostics::Failure &failure) {

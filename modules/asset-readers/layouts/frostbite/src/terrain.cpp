@@ -1,5 +1,7 @@
 #include "content.hpp"
 #include "depot.hpp"
+#include "ebx.hpp"
+#include "transform.hpp"
 
 #include <qcodex/asset_readers/model/encoding.hpp>
 #include <qcodex/crypto/sha256.hpp>
@@ -9,19 +11,18 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <execution>
 #include <format>
+#include <memory>
+#include <utility>
 #include <limits>
 #include <numeric>
+#include <set>
 #include <tuple>
 #include <unordered_map>
 
 namespace qcodex::asset_readers::frostbite {
     namespace {
-        constexpr std::string_view color_map_algorithm = "engine.material_base_color";
-        constexpr std::string_view holes_algorithm = "builtin.terrain_color_holes";
-        constexpr std::string_view displacement_algorithm = "builtin.terrain_color_displacement";
-        constexpr std::string_view ordinary_raster_algorithm = "builtin.terrain_ordinary_raster_surface";
-        constexpr std::string_view composed_atlas_algorithm = "builtin.terrain_composed_atlas_surface";
         constexpr std::uint32_t hole_grid_cells = 16;
         /** @brief 原程序层号及 Set0 稀疏表内已核验的记录序号和目标槽。 */
         struct TerrainRootHeightBinding {
@@ -277,8 +278,36 @@ namespace qcodex::asset_readers::frostbite {
             return layers;
         }();
 
+        /** @brief 共享同一原生选择，在深度、表面和孔洞分支上分别记录真实入口。 */
+        struct TerrainInspection {
+            std::array<std::string, 2> depth, surface;
+        };
+
+        /** @brief 扩展表面的原生体积噪声、色带图像索引及两次采样的时空参数。 */
+        /** @brief fe681f7f 的 t32 两次滚动法线采样与距离衰减参数。 */
+        struct TerrainRipples {
+            std::uint32_t image;
+            asset::Vec4 directions, distance_scale_speed;
+            asset::Vec2 strength;
+        };
+
+        struct TerrainEmission {
+            std::array<std::uint32_t, 2> images;
+            asset::Vec4 motion;
+            float palette_v, intensity, pooled_occlusion;
+            std::optional<TerrainRipples> ripples;
+        };
+
         /** @brief VisualTerrain 文件内按层号排列的遮罩变换来源与孔洞标记。 */
         struct VisualLayers {
+            /// @brief 三个着色器 URI 后的 ShaderState 组键，与 LayerGraphs 合成键独立。
+            std::uint64_t surface_key = 0;
+            TerrainInspection inspection;
+            std::optional<float> surface_coefficient;
+            std::optional<TerrainEmission> emission;
+            /// @brief 9d0dafe2 读取原始高度，分量选择器 2 从扩展图集 B 取得发光遮罩。
+            bool extended_surface = false;
+            bool geometry_programs = false;
             std::vector<std::uint32_t> mask_sources;
             std::optional<std::uint16_t> hole_layer;
             bool r16_displacement = false;
@@ -322,6 +351,15 @@ namespace qcodex::asset_readers::frostbite {
             const ShaderResource *binding = nullptr;
             std::vector<TerrainComputeField> fields;
             std::uint32_t stride = 0;
+            /// @brief 27309814 的实例平面旋转角字段，单位为度。
+            std::optional<std::size_t> rotation_field;
+            /// @brief 308 字节排列已核验的合成范围和层计算，完整表面写回仍未启用。
+            bool compact_layers = false;
+            /// @brief 两个 ComputeLayer 叶均核对过类型选择，地表写回另按逐纹素依赖核验。
+            bool scatter_type_selection = false;
+            std::array<View, 39> scatter_headers{};
+            /// @brief 所有合成叶都匹配已核验的着色公式，单独解析 Set2 不启用合成。
+            bool composition_supported = false;
             std::uint64_t triangle_layers = 0;
             std::optional<std::uint8_t> projected_texture_layer;
             std::array<View, terrain_root_texture_count> root_texture_headers{};
@@ -339,6 +377,7 @@ namespace qcodex::asset_readers::frostbite {
             View aligned_baked_tint_noise_header;
             View aligned_imperfection_noise_header;
             View aligned_auxiliary_mask_noise_header;
+            std::array<View, 54> compact_texture_headers{};
             View aligned_wetness_noise_header;
             View aligned_derived_noise_header;
             View aligned_auxiliary_breakup_header;
@@ -353,11 +392,13 @@ namespace qcodex::asset_readers::frostbite {
         struct TerrainFieldValues {
             std::vector<std::optional<View>> values;
             std::size_t ambiguous = 0;
+            std::optional<float> rotation_degrees;
         };
 
         /** @brief 同一合成布局的根和图层文件输入，借用本次读取持有的 Depot。 */
         struct TerrainLayerInputs {
             TerrainComputeLayout layout;
+            std::array<View, 39> scatter_root{};
             std::optional<TerrainFieldValues> root;
             std::vector<std::optional<TerrainFieldValues>> layers;
             std::array<View, terrain_root_texture_count> root_textures{};
@@ -375,6 +416,7 @@ namespace qcodex::asset_readers::frostbite {
             View aligned_baked_tint_noise;
             View aligned_imperfection_noise;
             View aligned_auxiliary_mask_noise;
+            std::array<View, 54> compact_textures{};
             View aligned_wetness_noise;
             View aligned_derived_noise;
             View aligned_auxiliary_breakup;
@@ -410,33 +452,33 @@ namespace qcodex::asset_readers::frostbite {
                 std::optional<std::uint8_t> projected_texture_layer;
             };
             constexpr Original original[]{
-                {"30cccb3a980b1f0c374eaa0cb6ea7acae69aaeb48360f51574d6add97e0fef58",
-                    "36bad7a92723c978b51c774e15e2b1a617907b3601d6f625a82e7e897a803d25",
-                    "ea8b9be9d909ef3fbb5c0f8b76de3c01f05225410cbbaa7d5f4e5c8302f0e510",
-                    324,
-                    73,
+                {"5a0744eb3503953bbbfa375ba1b66a831b2944c3c9d83aa2cfd5699e696f4ce6",
+                    "85523750f415f98feafb1a8cc91fc3810b7a03b11cc2c0967e5833ad9a768a6d",
+                    "200196124fd02ebede75b6876fc74e815e739fb9de638b2e5dd6caa5bed247e1",
+                    328,
+                    74,
                     0x00300001de1c8000,
                     {}},
-                {"aace4d87caf77d13fa58dcbded3aac6560b96378092398080748671d9829ff1c",
-                    "feab8313c7c7b6c654848a986e48bc8ae0048247123167813afab2b8daeedc59",
-                    "691d3fd5f2afc5d8a4c2c4203a79345551dfa8fd0a6995836725c79dd815f8d9",
-                    292,
-                    65,
+                {"ae1668a2e03b5f5e83723a411b70ccb4e3fe2688d0c5bcb32902efb3b843d9bc",
+                    "368b63d624ade70dc5607b34566c1c325f9ad4022de63a04de727f08476415f3",
+                    "705d1dd4dc8a3a75cfabbd7e6aed4df0c6d429f366361e7a46e2371cc55f0dda",
+                    296,
+                    66,
                     0x00000c003fe00000,
                     29},
-                {"02c68919e377c7f174e7ecf61b385a5942a2599e90ef9a881b3e9d6f0ad63410",
-                    "fa2b3c790c200585ee2fcd8a12d6f29ff3481c7d998b0116223775ea86c5b208",
-                    "b2ccca5653ce4cf04325fc369de62ed420c65580ca8d65aed02f9a854cb16b9d",
-                    272,
-                    60,
+                {"4e96df62f8c331d6dfc9c9adf04f0a6a87288fa5bdf711d2b88ce45f50f78e12",
+                    "e079c55f66f896c5083861c839b64e804adec0f30f2ecc75dd3f6212d553b383",
+                    "9e27ccd03b6f9b4a0a3c09375828428d9e4acd92b9676e579bc7245ac1fd9aa3",
+                    276,
+                    61,
                     0x0002000489100000,
                     {}},
             };
             const auto selected = std::ranges::find(original, binding.sha256, &Original::binding);
-            if (selected == std::end(original) || (code != selected->aligned && code != selected->unaligned)) {
-                return true;
-            }
+            const bool known =
+                selected != std::end(original) && (code == selected->aligned || code == selected->unaligned);
             if (layout.binding) {
+                layout.composition_supported &= known;
                 return layout.binding->sha256 == binding.sha256 ||
                     invalid_content(
                         failure, "Original Frostbite terrain compute terminals disagree on their Set2 layout");
@@ -454,8 +496,10 @@ namespace qcodex::asset_readers::frostbite {
             const auto count = little<std::uint16_t>(record, 16);
             const auto headers = little<std::uint64_t>(record, 32);
             const auto offsets = little<std::uint64_t>(record, 40);
-            if (count != selected->fields || little<std::uint32_t>(record, 8) != selected->stride ||
-                little<std::uint32_t>(record, 12) != 0x00ff0201 || little<std::uint16_t>(record, 18) || record[22] ||
+            const auto stride = little<std::uint32_t>(record, 8);
+            if (!count || (known && (count != selected->fields || stride != selected->stride)) ||
+                little<std::uint64_t>(record, 0) != key || little<std::uint32_t>(record, 12) != 0x00ff0201 ||
+                little<std::uint16_t>(record, 18) || record[22] ||
                 !contains(bytes, headers, std::uint64_t{count} * 16) ||
                 !contains(bytes, offsets, std::uint64_t{count} * 8)) {
                 return invalid_content(
@@ -468,27 +512,44 @@ namespace qcodex::asset_readers::frostbite {
                 const auto type = little<std::uint32_t>(header, 8);
                 const auto texture = type == depot_texture_parameter;
                 const auto control = little<std::uint32_t>(bytes, offsets + i * 8 + 4);
-                if ((little<std::uint16_t>(header, 12) & 0x7fffu) != 1 ||
+                if (little<std::uint16_t>(header, 12) != (texture ? 1u : 0x8001u) ||
                     control != (texture ? 0x0003ffffu : 0x000affffu)) {
                     return invalid_content(failure, "Frostbite terrain compute Set2 field has unverified packing");
                 }
                 const auto offset = little<std::uint32_t>(bytes, offsets + i * 8);
+                if (!texture && type != 0x14a0b1c1 && type != 0xa1c34f4a && type != 0x34791132 && type != 0x39ab6941 &&
+                    type != 0x25f81af1 && type != 0xdef2e1a5) {
+                    return unavailable_content(failure, "Frostbite terrain compute Set2 field type is unverified");
+                }
                 const auto width = type == 0x39ab6941 ? 8u : type == 0x25f81af1 ? 12u : type == 0xdef2e1a5 ? 16u : 4u;
                 fields.push_back({header, offset, width, texture});
             }
             std::ranges::sort(fields, {}, &TerrainComputeField::offset);
             std::uint32_t next = 0;
             for (const auto &field : fields) {
-                if (field.offset != next || field.size > selected->stride - next) {
+                if (field.offset != next || field.size > stride - next) {
                     return invalid_content(
                         failure, "Frostbite terrain compute Set2 fields do not partition its record");
                 }
                 next += field.size;
             }
-            if (next != selected->stride) {
+            if (next != stride) {
                 return invalid_content(failure, "Frostbite terrain compute Set2 record is incomplete");
             }
-            layout = {&binding, std::move(fields), next, selected->triangle_layers, selected->projected_texture_layer};
+            layout.binding = &binding;
+            layout.fields = std::move(fields);
+            layout.stride = next;
+            layout.composition_supported = known;
+            if (known) {
+                const auto rotation = next == 328 ? 36u : 32u;
+                const auto angle = std::ranges::find(layout.fields, rotation, &TerrainComputeField::offset);
+                if (angle == layout.fields.end() || hex_bytes(angle->header) != "25944dfeec2aff26c1b1a0140180cadb") {
+                    return invalid_content(failure, "Frostbite terrain instance has an invalid rotation field");
+                }
+                layout.rotation_field = static_cast<std::size_t>(angle - layout.fields.begin());
+                layout.triangle_layers = selected->triangle_layers;
+                layout.projected_texture_layer = selected->projected_texture_layer;
+            }
             return true;
         }
 
@@ -544,7 +605,7 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
-        /** @brief 在 272 字节排列的 Set0 稀疏槽表中核对普通位移输入的完整字段头。 */
+        /** @brief 在 276 字节排列的 Set0 稀疏槽表中核对普通位移输入的完整字段头。 */
         bool terrain_fixed_height_layout(const ShaderResource &binding,
             std::uint64_t key,
             bool breakup_sampler,
@@ -589,6 +650,7 @@ namespace qcodex::asset_readers::frostbite {
             const asset::AssetRef &shader_state,
             std::uint64_t key,
             std::string &programs,
+            std::uint32_t &range_variants,
             std::string &culling_code,
             TerrainComputeLayout &layout,
             diagnostics::Failure &failure) {
@@ -674,19 +736,59 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 ++count;
             }
+            // 两叶 t13/s4 都使用线性钳制；只在核验该采样器表时允许跨越颜色页的最外纹素中心。
+            if (set0 && set1 && count == 3 && layout.binding && layout.stride == 288 && layout.fields.size() == 64 &&
+                bindings.size() >= 136 && little<std::uint32_t>(bindings, 76) == 7 &&
+                little<std::uint64_t>(bindings, 80) == 96 && little<std::uint64_t>(bindings, 128) == 0x41f002d2 &&
+                layout.binding->sha256 == "1f5a9e94ec0a7d9ead49f217b37cddcae479fbcf97aa33c5374bf0f976f1d32c" &&
+                set0->sha256 == "f4d7ff50ebe3cb2488011473e2bb704b0ea3a192f8b4760fec55ae59815d4d72" &&
+                signature->sha256 == "fa4e5abc9e20b70ca02603c02cff86a803cf603a84316b375ac447b6f249afdf") {
+                // Set0 从 t21 起，%13..16 对应 t58..55。
+                if (!contains(View{set0->body.bytes}, 96, 16 * layout.scatter_headers.size())) {
+                    return {};
+                }
+                for (std::size_t i = 0; i < layout.scatter_headers.size(); ++i) {
+                    layout.scatter_headers[i] = View{set0->body.bytes}.subspan(96 + i * 16, 16);
+                }
+                if (bytecode->sha256 == "57a62b2e22c64489850f7801da177cf56ab5d23990e9bcc648eba321815d9a97") {
+                    range_variants |= 4;
+                } else if (bytecode->sha256 == "d6c4aaed9cc28dc950d3690b01f6691c964acbf0295b55ac28bc9f36d9c6dfbe") {
+                    range_variants |= 8;
+                }
+            }
+            // 83ee2324 与 e5fc957a 的 t10 共用 308 字节实例。分开核对两叶的资源和 Set1。
+            if (set0 && set1 && count == 3 && layout.binding && layout.stride == 308 && layout.fields.size() == 68 &&
+                layout.binding->sha256 == "0af0aab85805f9a93b4c9b562d105b78a79519d38eca8760a6dde630ac2aee70" &&
+                set0->sha256 == "20a658b5bfb88599c51920eb2faf775564913a2f94bc9930f869d9557173fcb3" &&
+                signature->sha256 == "fa4e5abc9e20b70ca02603c02cff86a803cf603a84316b375ac447b6f249afdf") {
+                // 83ee2324 的 Set0 从 t21 到 t74，保留原生槽次序。
+                for (std::size_t i = 0; i < layout.compact_texture_headers.size(); ++i) {
+                    layout.compact_texture_headers[i] = View{set0->body.bytes}.subspan(96 + i * 16, 16);
+                }
+                if (bytecode->sha256 == "ac64127453b7dfa3caa5268dcf3fc8bda87e7ae1fa7f36dfe8a256230afa5355" &&
+                    shared->sha256 == "490f97cef2ab1d737915e1601b0776cea8a91265a1aaa30937a681018a93c316" &&
+                    set1->sha256 == "e56a091b986ab88efe7a21084f1643b3f84f114ab299f85b02878df2f1ef1a8b") {
+                    range_variants |= 1;
+                }
+                if (bytecode->sha256 == "8e8873c00a1abedf95517708ee2a1cbdde3f657278bd29865623177200c9352a" &&
+                    shared->sha256 == "a7279b8cfac97d98552ea908f5c88efb827e46ee4d4e4ea8683a63e95d47c2d1" &&
+                    set1->sha256 == "7d9668ae3ca00f8776788b2fe514456b6b93a37d691aeb29d4ab65bb75152646") {
+                    range_variants |= 2;
+                }
+            }
             const auto overlay_program =
-                (bytecode->sha256 == "691d3fd5f2afc5d8a4c2c4203a79345551dfa8fd0a6995836725c79dd815f8d9" ||
-                    bytecode->sha256 == "feab8313c7c7b6c654848a986e48bc8ae0048247123167813afab2b8daeedc59") &&
+                (bytecode->sha256 == "705d1dd4dc8a3a75cfabbd7e6aed4df0c6d429f366361e7a46e2371cc55f0dda" ||
+                    bytecode->sha256 == "368b63d624ade70dc5607b34566c1c325f9ad4022de63a04de727f08476415f3") &&
                 signature->sha256 == "fa4e5abc9e20b70ca02603c02cff86a803cf603a84316b375ac447b6f249afdf";
             const auto original_overlay_sampler = body_size >= 120 && little<std::uint64_t>(bindings, 80) == 96 &&
                 little<std::uint64_t>(bindings, 112) == 0x41f098c0;
             if (set0 && set1 && layout.binding && body_size >= 128 &&
-                bytecode->sha256 == "36bad7a92723c978b51c774e15e2b1a617907b3601d6f625a82e7e897a803d25" &&
-                shared->sha256 == "625c557effbb16f1ff0b7670b35523e84a3c29ee8c3fd6a7fbc7574498fd9f85" &&
+                bytecode->sha256 == "85523750f415f98feafb1a8cc91fc3810b7a03b11cc2c0967e5833ad9a768a6d" &&
+                shared->sha256 == "4bd999a80622246ecb0e674cb14dd925c35d7e0e2d9541a3514e96be6bdbdd48" &&
                 signature->sha256 == "fa4e5abc9e20b70ca02603c02cff86a803cf603a84316b375ac447b6f249afdf" &&
                 set0->sha256 == "16768d60c928669772d6ef094f5f3723c439ebb5b09f71925120915af54c485b" &&
                 set1->sha256 == "7d9668ae3ca00f8776788b2fe514456b6b93a37d691aeb29d4ab65bb75152646" &&
-                layout.binding->sha256 == "30cccb3a980b1f0c374eaa0cb6ea7acae69aaeb48360f51574d6add97e0fef58" &&
+                layout.binding->sha256 == "5a0744eb3503953bbbfa375ba1b66a831b2944c3c9d83aa2cfd5699e696f4ce6" &&
                 little<std::uint64_t>(bindings, 80) == 96 && little<std::uint64_t>(bindings, 96) == 0x41f000c0 &&
                 little<std::uint64_t>(bindings, 104) == 0x41f098c0 &&
                 little<std::uint64_t>(bindings, 112) == 0x40f00212 &&
@@ -760,8 +862,8 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
             const auto fixed_base_program =
-                (bytecode->sha256 == "fa2b3c790c200585ee2fcd8a12d6f29ff3481c7d998b0116223775ea86c5b208" ||
-                    bytecode->sha256 == "b2ccca5653ce4cf04325fc369de62ed420c65580ca8d65aed02f9a854cb16b9d") &&
+                (bytecode->sha256 == "e079c55f66f896c5083861c839b64e804adec0f30f2ecc75dd3f6212d553b383" ||
+                    bytecode->sha256 == "9e27ccd03b6f9b4a0a3c09375828428d9e4acd92b9676e579bc7245ac1fd9aa3") &&
                 signature->sha256 == "fa4e5abc9e20b70ca02603c02cff86a803cf603a84316b375ac447b6f249afdf";
             if (fixed_base_program && body_size >= 120 && little<std::uint64_t>(bindings, 80) == 96 &&
                 little<std::uint64_t>(bindings, 112) == 0x40f00212) {
@@ -781,8 +883,8 @@ namespace qcodex::asset_readers::frostbite {
             if (fixed_base_program && !layout.fixed_height_headers.front().empty() && set0 && set1 &&
                 set0->sha256 == "c4fea35bf9769945ef1dad36b8fd97509813f66067c6de258edae1a6cc9f4147" &&
                 set1->sha256 == "8dc34b4df4792b983b782c1ec17c87d5f30991b5f717fe6e7798ae0c0396cefa" &&
-                shared->sha256 == "3028574042d01d975e0082c7de4784678dcee46dcf968cc5c7449ef3fa5f9144" &&
-                bytecode->sha256 == "fa2b3c790c200585ee2fcd8a12d6f29ff3481c7d998b0116223775ea86c5b208") {
+                shared->sha256 == "16f7426b285cb176bbeb816b633d0a41781c80940135583d7d74b3eb5bf0b5ee" &&
+                bytecode->sha256 == "e079c55f66f896c5083861c839b64e804adec0f30f2ecc75dd3f6212d553b383") {
                 // 已核验的每组 Set0 记录依次绑定 AO、法线/高度和 sRGB 颜色。
                 const View set0_body = set0->body.bytes;
                 layout.fixed_colour_adjustment_headers = {
@@ -828,15 +930,26 @@ namespace qcodex::asset_readers::frostbite {
                 std::string programs;
                 std::size_t ready = 0;
                 if (!terminals.empty()) {
+                    std::uint32_t range_variants = 0;
                     for (const auto terminal : terminals) {
                         std::string code;
-                        if (!terrain_compute_program(read, state, terminal, programs, code, layout, issue)) {
+                        if (!terrain_compute_program(
+                                read, state, terminal, programs, range_variants, code, layout, issue)) {
                             break;
                         }
                         if (technique == 0x02c4bf826bcf8866 && terminals.size() == 1) {
                             culling_code = std::move(code);
                         }
                         ++ready;
+                    }
+                    if (technique == 0x9f11d96b0fdf4773 && terminals.size() == 2 && ready == 2 &&
+                        range_variants == 12) {
+                        layout.scatter_type_selection = true;
+                    }
+                    if (technique == 0x9f11d96b0fdf4773 && terminals.size() == 2 && ready == 2 && range_variants == 3) {
+                        // %613..705 / %544..636。两段位掩码选择按三角形重心坐标裁剪的层。
+                        layout.compact_layers = true;
+                        layout.triangle_layers = 0x00000501f8000400ull;
                     }
                 }
                 if (!issue.code.empty()) {
@@ -847,6 +960,9 @@ namespace qcodex::asset_readers::frostbite {
                     scene.diagnostics.push_back({"terrain_compute_source_unavailable",
                         localization::Text(std::format("{} root 0x{:016x}: ", name, key)) + issue.message});
                 }
+                if (technique == 0x9f11d96b0fdf4773 && ready != terminals.size()) {
+                    layout.composition_supported = false;
+                }
                 scene.diagnostics.push_back({"terrain_compute_sources",
                     std::format("{} root 0x{:016x}: {}/{} original terminals read{}",
                         name,
@@ -856,6 +972,78 @@ namespace qcodex::asset_readers::frostbite {
                         programs)});
             }
             return true;
+        }
+
+        /** @brief 核对原生层分支的候选类型与实际数据库区段，保留未绑定类型的边界。
+         * 17d7d966 的 %392 分派写 %273，ad67b0f9 写 %335。只计新类型，排除旧值和 255。
+         */
+        void terrain_scatter_bindings(const ScatterSources &scatter, asset::SceneGeometry &scene) {
+            struct Branch {
+                unsigned layer;
+                std::initializer_list<unsigned> types;
+            };
+            const Branch branches[]{
+                {1, {2, 3, 21, 24, 26, 45, 49, 60}},
+                {2, {11, 32, 36, 39, 44, 53}},
+                {3, {6, 10, 20, 32, 41, 44}},
+                {4, {6, 8, 24, 32, 42}},
+                {5, {42}},
+                {6, {6, 10, 32, 36, 41, 57}},
+                {7, {0, 6, 42, 43, 46, 47, 57}},
+                {8, {12, 51, 55}},
+                {9, {9, 14, 20, 64}},
+                {10, {14, 20, 64}},
+                {21, {16, 28, 54}},
+                {22, {16, 28, 54}},
+                {24, {15, 56}},
+                {25, {30}},
+                {26, {1, 19, 25, 31, 37, 62}},
+                {27, {5, 52, 58}},
+                {28, {29, 34}},
+                {29, {13, 59}},
+                {30, {17, 23}},
+                {31, {4, 18, 27, 35, 48, 61}},
+                {32, {40}},
+                {33, {22, 35}},
+                {34, {22, 35}},
+                {41, {7, 19, 27, 33, 35, 38, 50, 61, 62, 63}},
+                {42, {14, 16, 20, 28, 54, 64}},
+                {43, {16, 28, 54}},
+                {44, {35, 63}},
+                {45, {22, 35, 63}},
+            };
+            std::set<unsigned> types;
+            std::set<std::uint64_t> keys;
+            std::size_t sections = 0;
+            for (const auto &branch : branches) {
+                for (const auto index : branch.types) {
+                    if (index >= scatter.meshes.size()) {
+                        scene.diagnostics.push_back({"terrain_scatter_unavailable",
+                            std::format("ComputeLayer {} selects type {} outside the {} original scattering types",
+                                branch.layer,
+                                index,
+                                scatter.meshes.size())});
+                        return;
+                    }
+                    if (!types.insert(index).second) {
+                        continue;
+                    }
+                    for (const auto &section : scatter.meshes[index].sections) {
+                        ++sections;
+                        if (section.compiled_key) {
+                            keys.insert(section.compiled_key);
+                        }
+                    }
+                }
+            }
+            scene.diagnostics.push_back({"terrain_scatter_bindings",
+                std::format(
+                    "{} ComputeLayer branches reference {}/{} original scattering types, {} LOD sections and {} material keys. Candidate types only, no instance counts.",
+                    std::size(branches),
+                    types.size(),
+                    scatter.meshes.size(),
+                    sections,
+                    keys.size())});
         }
 
         /** @brief 由完整参数头与来源宽度建立同一 Set2 中的字段位置。 */
@@ -879,6 +1067,9 @@ namespace qcodex::asset_readers::frostbite {
                     continue;
                 }
                 result.values[index] = found->value;
+                if (layout.rotation_field == index) {
+                    result.rotation_degrees = std::bit_cast<float>(little<std::uint32_t>(found->value, 0));
+                }
             }
             return result;
         }
@@ -890,6 +1081,14 @@ namespace qcodex::asset_readers::frostbite {
                 scene.diagnostics.push_back({"terrain_compute_layout_unavailable",
                     "Frostbite terrain compute terminals have no verified private instance layout"});
                 return;
+            }
+            if (layout.scatter_type_selection) {
+                scene.diagnostics.push_back({"terrain_compute_scatter_partial",
+                    "Both 288-byte ComputeLayer variants evaluate static optical layers 0..45. "
+                    "Generated projections require verified template and layer inputs. Dynamic scatter and displacement remain separate."});
+            } else if (!layout.composition_supported && !layout.compact_layers) {
+                scene.diagnostics.push_back({"terrain_compute_algorithm_unavailable",
+                    "Terrain compute Set2 is resolved but the composition program is unsupported"});
             }
             std::size_t root = 0, layers = 0, texture_refs = 0, null_textures = 0, ambiguous = 0;
             const auto describe = [&](const std::optional<TerrainFieldValues> &source, std::size_t &count) {
@@ -936,16 +1135,121 @@ namespace qcodex::asset_readers::frostbite {
                 std::uint32_t layers;
                 std::uint64_t decals, additional;
             };
+            // %129 的 switch 确定层数。%143 按 32 位分段选择 %144 及可选的 %150，
+            // 两组位分别控制几何扫描和同层只保留首项。仅适用于已核对的共享绑定。
             constexpr Known known[]{
+                {"03c6af4b0134fbc749310e832af6049faf3a9c8588e809db627570cf7c41369f",
+                    56,
+                    0x000600207c800000,
+                    0x0000000000000000},
+                {"0e02218fb9e873109aa0881dd2d032d76549be6728b322f883869b170834c51c",
+                    45,
+                    0x00000080000001e0,
+                    0x00001f0000000000},
+                {"176fbcd3f646accd915670815c6b730ba80734df16b7ae400c59ffd0d99bcd0d",
+                    40,
+                    0x0000000400031c00,
+                    0x000000f800000000},
+                {"1b00b6f347f6cf9913a5b2eb2b9be57508f069796d0f16a46c90148ed05412b2",
+                    56,
+                    0x0013e00100000000,
+                    0x0000000000000000},
+                {"1bb0728c18a8dc63984dc95d35a396bf8d03ac8b3c2cbc7bb72d367acf5929c5",
+                    60,
+                    0x005001f800000000,
+                    0x0f80000000000000},
+                {"3788c61c3bb4fa97ffe5b157a0479781cac77e6546faf37ed0ca459d0d686feb",
+                    49,
+                    0x00000501f8000400,
+                    0x0000f80000000000},
+                {"427f104a1237f2f92951167b6baad83c0abe007f00ecd5aaf3568386c3a7bb7b",
+                    14,
+                    0x0000000000000100,
+                    0x0000000000003e00},
+                {"4d5802925fa26550bde721f32663a8220296a7d99d13bdfdcf8aeb06c5b3bad2",
+                    47,
+                    0x000003804020051c,
+                    0x00003c0000000000},
+                {"52e114568a4f7e3b375f0f4c07536f29a65909375c09d0d1e11a33117f75a93a",
+                    28,
+                    0x00000000004f8802,
+                    0x0000000000000000},
                 {"6f6d0c913d2574b1c58777c8ca8e4d2feacfb4b2b85e127b089a27ffb1861f88",
                     59,
                     0x00300001de1c8000,
                     0x07c0000000000000},
+                {"7536337df2aff71861704475f96a00c16a1074fc6586613caeac22158a5fec02",
+                    43,
+                    0x0000002002105dc0,
+                    0x000007c000000000},
+                {"897fca9c522123ba8289f0c18a82af3f1a4a761b7459dd1093c17494b5e679ab",
+                    31,
+                    0x0000000002070030,
+                    0x0000000004000000},
+                {"89d2bf904e20608ae24ee54146dc10f49a661afbc2ee0b3000061b77a349c009",
+                    40,
+                    0x000000070200814c,
+                    0x0000007800000000},
+                {"929cdee9711f6c7055d6881058c5e98641efb553c933f3387457911443d1c8d8",
+                    53,
+                    0x000042001f000000,
+                    0x000f800000000000},
+                {"99d540cf7b3985a2c86573d38bd987fa5e7d7613cb55cc6960ef22b28feb91aa",
+                    57,
+                    0x000c00207c400000,
+                    0x0000000000000000},
+                {"9f8505a9a327bd540f422afcdbd08702bed6730bfb6daa28c956562e63bf215e",
+                    58,
+                    0x00180040f8800000,
+                    0x0000000000000000},
+                {"ba3138f8dd688bf6e8b370b37517d2050b43d18190f783e6719a5c5c56c58398",
+                    33,
+                    0x0000000010000e00,
+                    0x00000001e0000000},
+                {"bfc05e920f7a3d9a3bf5746dfa3f96522121354a5e107c11212822d1dc5e411d",
+                    63,
+                    0x0140001f80000000,
+                    0x3e00000000000000},
+                {"c0df6987e94ab6106cff2d5e2e8323ba929c709e44d3e1587ffacc5d6768f927",
+                    46,
+                    0x00000180001f0000,
+                    0x00003e0000000000},
+                {"c0e22f5e5c75368887566093d0eae67be492c9c9aae546836e1dd40e6550b3c8",
+                    61,
+                    0x00500000c059b4da,
+                    0x0000000000000000},
+                {"c4f54d57b988f1cbbcea72ba037ff585dcde8e75b52c2273a94c5c197bc1ffd5",
+                    43,
+                    0x00000030090d95de,
+                    0x0000000000000000},
+                {"c55ded6a5cc61cf3c988fc272c953912de3a387c424705b71f58f5462daad81d",
+                    56,
+                    0x0002000489100000,
+                    0x0000000000000000},
+                {"cc1ce459cb449c3f59e656950fd5b7c86d0ae6fece0104fd05e2a4d831e63be0",
+                    15,
+                    0x0000000000000002,
+                    0x000000000000007c},
                 {"d2daddbbc82c60c390ac4d0324c10b1802ece8ecacf1b927c6b75e20c5c7d469",
                     50,
                     0x00000c003fe00000,
                     0x0001f00000000000},
-                {"c55ded6a5cc61cf3c988fc272c953912de3a387c424705b71f58f5462daad81d", 56, 0x0002000489100000, 0},
+                {"d7564ae532eaa5a2d57cfbf45258a04489258b09c13e6df426f839adcf85d39d",
+                    34,
+                    0x000000001400b600,
+                    0x00000003e0000000},
+                {"e4d581302a138c1540c22782f8bec0ebef0e047b7e733a32308267ea94202a7f",
+                    42,
+                    0x00000010000c7000,
+                    0x000003e000000000},
+                {"e67b0ce036802af3a4b5f50b29ca4d1d562df1307aa53491af42b00aa51e0e9e",
+                    42,
+                    0x000000100080bf00,
+                    0x0000002000000000},
+                {"eb6bf33bf4c02f7096c7d451b259c4d1c90b00d46915bb5c2c4925781e05606a",
+                    8,
+                    0x0000000000000004,
+                    0x00000000000000f8},
             };
             const auto definition = std::ranges::find(known, code, &Known::digest);
             if (definition == std::ranges::end(known) || definition->layers != count ||
@@ -1049,6 +1353,14 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 culling_contract(bytes, records_at, count, culling_code, culling);
+                if (!culling.layers.empty()) {
+                    scene.diagnostics.push_back({"terrain_culling_program",
+                        std::format(
+                            "Original ComputeLayerCulling: {} layers, geometry bits {:016x}, first-hit bits {:016x}",
+                            culling.layers.size(),
+                            culling.decal_layers,
+                            culling.additional_layers)});
+                }
                 inputs.layers.resize(count);
             }
             bool root_read = false;
@@ -1093,6 +1405,8 @@ namespace qcodex::asset_readers::frostbite {
                             }
                             return {};
                         };
+                        std::ranges::transform(
+                            inputs.layout.scatter_headers, inputs.scatter_root.begin(), source_texture);
                         for (std::size_t i = 0; i < inputs.root_textures.size(); ++i) {
                             inputs.root_textures[i] = source_texture(inputs.layout.root_texture_headers[i]);
                         }
@@ -1126,6 +1440,8 @@ namespace qcodex::asset_readers::frostbite {
                             source_texture(inputs.layout.aligned_imperfection_noise_header);
                         inputs.aligned_auxiliary_mask_noise =
                             source_texture(inputs.layout.aligned_auxiliary_mask_noise_header);
+                        std::ranges::transform(
+                            inputs.layout.compact_texture_headers, inputs.compact_textures.begin(), source_texture);
                         inputs.aligned_wetness_noise = source_texture(inputs.layout.aligned_wetness_noise_header);
                         inputs.aligned_derived_noise = source_texture(inputs.layout.aligned_derived_noise_header);
                         inputs.aligned_auxiliary_breakup =
@@ -1169,6 +1485,21 @@ namespace qcodex::asset_readers::frostbite {
             }
             if (!with_images) {
                 return true;
+            }
+            if (inputs.layout.composition_supported) {
+                // bb9a9011 %537–569、9bb0dfff %542–576。在随机投影前旋转已缩放、平移的平面位置。
+                // 这里只允许实例角度为零的分支，未给出的层角度沿用已核验的根声明。
+                const auto angle = inputs.root ? inputs.root->rotation_degrees : std::nullopt;
+                const auto rotated = std::ranges::count_if(inputs.layers, [](const auto &layer) {
+                    return layer && layer->rotation_degrees.value_or(0.0f) != 0.0f;
+                });
+                if (!angle || *angle != 0.0f || rotated) {
+                    inputs.layout.composition_supported = false;
+                    scene.diagnostics.push_back({"terrain_projection_rotation_unavailable",
+                        std::format("Terrain composition requires a verified zero rotation, root {}, {} rotated layers",
+                            angle ? std::to_string(*angle) : "unresolved",
+                            rotated)});
+                }
             }
             describe_terrain_compute_inputs(inputs, scene);
             TextureMipReads mips;
@@ -1220,8 +1551,10 @@ namespace qcodex::asset_readers::frostbite {
             std::map<std::string, Location> locations;
             std::map<std::string, HeightNode> nodes;
             std::array<View, 6> components;
+            View coarse_wave_mask;
             std::uint32_t side = 0, border = 0;
             std::size_t page_bytes = 0, skip_bytes = 0;
+            std::uint32_t range_levels = 0;
             float scale = 0;
 
             bool location(Cursor &cursor, const std::string &key, diagnostics::Failure &failure) {
@@ -1328,6 +1661,12 @@ namespace qcodex::asset_readers::frostbite {
                         !cursor.take(little<std::uint32_t>(field, 0), block, failure)) {
                         return false;
                     }
+                    if (kind == 10) {
+                        if (!coarse_wave_mask.empty() || block.empty()) {
+                            return invalid_content(failure, "Invalid or duplicate BF coarse wave mask tree");
+                        }
+                        coarse_wave_mask = block;
+                    }
                     if (kind < components.size() && kind != 3) {
                         if (!components[kind].empty() || block.empty()) {
                             return invalid_content(failure, "Frostbite terrain repeats a streaming component");
@@ -1354,10 +1693,10 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 side = little<std::uint32_t>(height, 0);
                 border = little<std::uint32_t>(height, 68);
-                const auto tail_levels = little<std::uint32_t>(height, 28);
+                range_levels = little<std::uint32_t>(height, 28);
                 const auto grid_levels = little<std::uint32_t>(height, 32);
                 const auto extra_side = little<std::uint32_t>(height, 36);
-                if (side < 2 || side > 265 || border > (side - 2) / 2 || tail_levels > 5 || grid_levels > 6 ||
+                if (side < 2 || side > 265 || border > (side - 2) / 2 || range_levels > 5 || grid_levels > 6 ||
                     extra_side > side) {
                     return unavailable_content(failure, "Frostbite primary height page footprint is unsupported");
                 }
@@ -1365,8 +1704,8 @@ namespace qcodex::asset_readers::frostbite {
                 if (!(scale > 0) || !std::isfinite(scale)) {
                     return invalid_content(failure, "Frostbite primary height scale is invalid");
                 }
-                // 页体先存高度采样，再存两组实际计数的 U16 行列和一组原始 u8 附加数据。
-                for (std::uint32_t level = 1; level <= tail_levels; ++level) {
+                // 高度采样后为逐层 U16 最小、最大值对，随后是网格和附加数据。
+                for (std::uint32_t level = 1; level <= range_levels; ++level) {
                     skip_bytes += std::size_t{1} << (2 * level);
                 }
                 page_bytes = std::size_t{2} * side * side + skip_bytes + std::size_t{extra_side} * extra_side;
@@ -1487,7 +1826,7 @@ namespace qcodex::asset_readers::frostbite {
                 auto threshold = extent / static_cast<float>(core);
                 auto bounds = root_bounds;
                 std::string key = "3";
-                // 1459e3be0 按请求中心选原始 32B 节点，粒度阈值来自每层的原始跨度除以核心纹素数。
+                // 按请求中心和各层核心纹素的世界跨度选页。6238 的 t13 在 16 米请求上仍取 64 米叶。
                 while (metric < threshold && subdivided.contains(key)) {
                     const auto mid_x = std::midpoint(bounds[0], bounds[2]);
                     const auto mid_z = std::midpoint(bounds[1], bounds[3]);
@@ -1530,6 +1869,7 @@ namespace qcodex::asset_readers::frostbite {
             if (!contains(bytes, at, 12)) {
                 return invalid_content(failure, "Frostbite VisualTerrain has no layer declaration header");
             }
+            layers.surface_key = little<std::uint64_t>(bytes, at);
             const auto count = little<std::uint32_t>(bytes, at + 8);
             at += 12;
             if (count > UINT16_MAX || std::uint64_t{count} * 5 != bytes.size() - at) {
@@ -1550,6 +1890,297 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
+        /** @brief 为已生成位置的地形块选择直接读取顶点位置的叶，保留每个 Technique 的来源。 */
+        bool terrain_surface_programs(ContentRead &read,
+            const asset::AssetRef &scope,
+            const asset::AssetRef &owner,
+            BundleMaterials &materials,
+            VisualLayers &visual,
+            asset::AppearanceData &appearance,
+            asset::SceneGeometry &scene,
+            diagnostics::Failure &failure) {
+            // 27309814 RVA 9431d80，TerrainTextureGenerator:TessellationEnable，单字节。
+            static constexpr std::array<std::uint8_t, 16> position_identity{
+                0xfd, 0xae, 0x43, 0x86, 0xb4, 0x6c, 0x0c, 0x81, 0x88, 0x7d, 0xab, 0xcf, 0x01, 0x00, 0x33, 0x4e};
+            static constexpr std::array<std::uint8_t, 1> position_input{1};
+            // RVA 9434ed0 的地形调试覆盖开关与 Gi:PrimaryGi 都为四字节。当前视图无调试覆盖和预烘焙光照图。
+            static constexpr std::array<std::uint8_t, 16> overlay{
+                0x87, 0x02, 0x4d, 0x6d, 0xb6, 0xb1, 0x14, 0xc4, 0x4a, 0x4f, 0xc3, 0xa1, 0x01, 0x00, 0x3c, 0xbb};
+            static constexpr std::array<std::uint8_t, 16> gi{
+                0xfc, 0x5b, 0x60, 0x22, 0xdd, 0xa3, 0x33, 0xe4, 0xb9, 0x1a, 0x38, 0x53, 0x01, 0x00, 0xab, 0x5a};
+            static constexpr std::array<std::uint8_t, 4> disabled{};
+            const auto key = visual.surface_key;
+            std::vector<DepotParameter> conditions;
+            diagnostics::Failure depot_issue;
+            if (!materials.parameters(owner, key, conditions, depot_issue)) {
+                if (depot_issue.code != "unsupported_content" && depot_issue.code != "missing_dependency" &&
+                    depot_issue.code != "ambiguous_dependency") {
+                    failure = std::move(depot_issue);
+                    return false;
+                }
+                scene.diagnostics.push_back({"terrain_surface_depot_unavailable", std::move(depot_issue.message)});
+                conditions.clear();
+            }
+            conditions.insert(conditions.end(),
+                {{position_identity, {}, position_input}, {overlay, {}, disabled}, {gi, {}, disabled}});
+            std::vector<ShaderSelection> selections;
+            diagnostics::Failure issue;
+            bool absent = false;
+            const auto select = [&](const asset::AssetRef &source) {
+                return read.select_shaders(source, key, conditions, {}, selections, absent, issue);
+            };
+            bool ready = select(scope);
+            if (!ready && absent && scope.source_path != owner.source_path) {
+                issue = {};
+                ready = select(owner);
+            }
+            if (!ready) {
+                if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                    issue.code != "ambiguous_dependency") {
+                    failure = std::move(issue);
+                    return false;
+                }
+                scene.diagnostics.push_back({"terrain_surface_unavailable", std::move(issue.message)});
+                return true;
+            }
+            bool camera = false, shadow = false, motion = false;
+            ShaderSelection *surface = nullptr;
+            ShaderSelection *depth = nullptr;
+            for (auto &selected : selections) {
+                const auto origin = std::format(
+                    "VisualTerrain {:016x} record {} technique {:016x}", key, selected.record, selected.technique);
+                if (!selected.leaf) {
+                    scene.diagnostics.push_back({"terrain_surface_condition",
+                        std::format("{} unresolved condition {}", origin, hex_bytes(selected.unresolved_identity))});
+                    continue;
+                }
+                const auto &shader = selected.shader;
+                if (shader.raster && shader.raster->packed[7] == 0x1c) {
+                    const auto &state = *shader.raster;
+                    if (selected.technique == 0x9aa440ed54361fc0ull &&
+                        selected.permutation == 17638178183891896515ull &&
+                        shader.stage_digests[0] == "c0fec275dd8f55b9a6f92c727591c5255bbab17dcbfc24498df6e54c7e67ab5c" &&
+                        shader.stage_digests[1] == "578232af051bfbf588cb00d1db840f4c5a44d11c9c7d7bb67a292cc59dcc8f1f" &&
+                        hex_bytes(state.packed.first(20)) == "000000000000001c1708fe0032003204ff000000" &&
+                        hex_bytes(state.samplers) == "0000f04000000000d29af04100000000") {
+                        for (const auto &binding : selected.material_bindings) {
+                            const auto &table = binding.table;
+                            if (table.source != 2 || table.category != 2 || table.space || table.register_base != 1 ||
+                                binding.arguments.size() != 1 || binding.constants.size() < 4) {
+                                continue;
+                            }
+                            const auto &field = binding.arguments.front();
+                            if (field.present && !field.destination && field.value.size() == 4 &&
+                                hex_bytes(field.identity) == "492e95dd79cad9b4c1b1a014018047d6") {
+                                const auto value = std::bit_cast<float>(little<std::uint32_t>(binding.constants, 0));
+                                if (std::isfinite(value)) {
+                                    visual.surface_coefficient = value;
+                                    surface = &selected;
+                                    scene.diagnostics.push_back(
+                                        {"terrain_surface_binding", std::format("{} cb1[0].x {}", origin, value)});
+                                }
+                            }
+                        }
+                    }
+                    const bool ripples = selected.permutation == 17957154290000882445ull &&
+                        shader.stage_digests[0] == "34e1d9e053339daba6acf95baded1779c67c62169d12a7f09eb39c4069c10e3f" &&
+                        shader.stage_digests[1] == "fe681f7f8bc2605dabd09e2b06bb8a055c221ddf069dab44689a279ab5e6b264" &&
+                        little<std::uint64_t>(shader.shared, 24) == 15893206398019597597ull;
+                    const bool extended = selected.permutation == 17783098114932220790ull &&
+                        shader.stage_digests[0] == "f29e6c84b0bf8c114e36cc62c7477380305ff5cebabec0632778d4a8ea785c56" &&
+                        shader.stage_digests[1] == "9d0dafe2d620378c3795a1340ddc27a590a0f5f9e6329dd17c09d5ff28b97b16" &&
+                        little<std::uint64_t>(shader.shared, 24) == 2649112548125184688ull;
+                    if (selected.technique == 0x9aa440ed54361fc0ull && visual.extended_virtual_texture &&
+                        (extended || ripples) &&
+                        hex_bytes(state.packed.first(20)) == "000000000000001c1708fe0032003204ff000000" &&
+                        hex_bytes(state.samplers) ==
+                            "0000f04000000000c098f04100000000d298f041000000001202f04000000000d29af04100000000") {
+                        for (const auto &binding : selected.material_bindings) {
+                            const auto &table = binding.table;
+                            if (table.source != 2 || table.category != 2 || table.space || table.register_base != 1 ||
+                                binding.arguments.size() != (ripples ? 17u : 9u) ||
+                                binding.constants.size() != (ripples ? 80u : 48u) ||
+                                little<std::uint32_t>(binding.constants, ripples ? 52 : 12) != 2) {
+                                continue;
+                            }
+                            const auto &field = binding.arguments[ripples ? 3 : 0];
+                            if (field.present && field.destination == (ripples ? 20u : 0u) && field.value.size() == 4 &&
+                                hex_bytes(field.identity) == "492e95dd79cad9b4c1b1a014018047d6") {
+                                const auto value =
+                                    std::bit_cast<float>(little<std::uint32_t>(binding.constants, field.destination));
+                                // 9d0dafe2 %464..509、%889..898，cb1 的两个速度、频率与色带纵坐标。
+                                const auto scalar = [&](std::size_t offset) {
+                                    return std::bit_cast<float>(little<std::uint32_t>(binding.constants, offset));
+                                };
+                                const auto offset = ripples ? 40u : 0u;
+                                TerrainEmission emission{{},
+                                    {scalar(offset + 16),
+                                        scalar(offset + 20),
+                                        scalar(offset + 24),
+                                        scalar(offset + 28)},
+                                    scalar(offset + 8),
+                                    scalar(offset + 32),
+                                    scalar(ripples ? 16 : 4),
+                                    std::nullopt};
+                                if (ripples) {
+                                    // %645..728 只在水覆盖非零时扰动由高度场重建的法线。
+                                    const auto complete = std::ranges::all_of(binding.arguments, [](const auto &arg) {
+                                        return arg.present;
+                                    });
+                                    if (!complete ||
+                                        !std::ranges::all_of(std::array{0u, 4u, 8u, 12u, 24u, 28u, 32u, 36u, 40u, 44u},
+                                            [&](unsigned at) {
+                                        return std::isfinite(scalar(at));
+                                    }) ||
+                                        scalar(32) == scalar(36)) {
+                                        continue;
+                                    }
+                                    emission.ripples = TerrainRipples{0,
+                                        {scalar(0), scalar(4), scalar(8), scalar(12)},
+                                        {scalar(32), scalar(36), scalar(40), scalar(44)},
+                                        {scalar(24), scalar(28)}};
+                                }
+                                if (std::isfinite(value) && std::isfinite(emission.palette_v) &&
+                                    std::isfinite(emission.intensity) && std::isfinite(emission.pooled_occlusion) &&
+                                    std::ranges::all_of(emission.motion, [](float v) {
+                                    return std::isfinite(v);
+                                })) {
+                                    diagnostics::Failure texture_issue;
+                                    std::array<std::uint32_t, 3> images{};
+                                    if (!materials.map_surface_images(owner,
+                                            key,
+                                            selected,
+                                            appearance,
+                                            std::span(images).first(ripples ? 3 : 2),
+                                            texture_issue)) {
+                                        if (texture_issue.code != "unsupported_content" &&
+                                            texture_issue.code != "missing_dependency" &&
+                                            texture_issue.code != "ambiguous_dependency") {
+                                            failure = std::move(texture_issue);
+                                            return false;
+                                        }
+                                        scene.diagnostics.push_back(
+                                            {"terrain_emission_unavailable", std::move(texture_issue.message)});
+                                        continue;
+                                    }
+                                    if (ripples) {
+                                        const auto &normal = appearance.images[images[0]].description;
+                                        if (normal.dimension != asset::ImageDimension::d2) {
+                                            scene.diagnostics.push_back(
+                                                {"terrain_emission_unavailable", "Expected a 2D ripple normal at t32"});
+                                            continue;
+                                        }
+                                        emission.ripples->image = images[0];
+                                        scene.diagnostics.push_back({"terrain_ripple_inputs",
+                                            std::format("t32 {}x{} DXGI {}, distance {} to {}",
+                                                normal.width,
+                                                normal.height,
+                                                normal.dxgi_format,
+                                                scalar(32),
+                                                scalar(36))});
+                                    }
+                                    emission.images =
+                                        ripples ? std::array{images[1], images[2]} : std::array{images[0], images[1]};
+                                    const auto &volume = appearance.images[emission.images[0]].description;
+                                    const auto &palette = appearance.images[emission.images[1]].description;
+                                    if (volume.dimension != asset::ImageDimension::d3 ||
+                                        palette.dimension != asset::ImageDimension::d2) {
+                                        scene.diagnostics.push_back({"terrain_emission_unavailable",
+                                            ripples ? "Expected a volume at t33 and a 2D palette at t34"
+                                                    : "Expected a volume at t32 and a 2D palette at t33"});
+                                        continue;
+                                    }
+                                    scene.diagnostics.push_back({"terrain_emission_inputs",
+                                        std::format(
+                                            "t{} {}x{}x{} DXGI {}, t{} {}x{} DXGI {}, palette V {}, intensity {}",
+                                            ripples ? 33 : 32,
+                                            volume.width,
+                                            volume.height,
+                                            volume.depth,
+                                            volume.dxgi_format,
+                                            ripples ? 34 : 33,
+                                            palette.width,
+                                            palette.height,
+                                            palette.dxgi_format,
+                                            emission.palette_v,
+                                            emission.intensity)});
+                                    visual.emission = emission;
+                                    visual.extended_surface = true;
+                                    visual.surface_coefficient = value;
+                                    surface = &selected;
+                                    scene.diagnostics.push_back({"terrain_surface_binding",
+                                        std::format("{} {} {}, t82.B emission mask, primary height input",
+                                            origin,
+                                            ripples ? "cb1[1].y" : "cb1[0].x",
+                                            value)});
+                                }
+                            }
+                        }
+                    }
+                    if (selected.technique == 0x9aa440ed54361fc0ull && !visual.surface_coefficient) {
+                        scene.diagnostics.push_back({"terrain_surface_binding_unavailable",
+                            std::format("{} has no verified composed terrain material binding", origin)});
+                    }
+                    if (selected.technique == 0x602e16aa6ff86201ull) {
+                        camera = shader.stage_digests[0] ==
+                                "963ecb767205f4e30deedc4611fe6f6be545738c90492d78a09db23e12fcaaea" &&
+                            shader.stage_digests[1] ==
+                                "853e34b40ff44fd6c7a6e7a1250a6daff6bd23cd4279edd6f0f5a94df673afb1" &&
+                            hex_bytes(state.packed.first(20)) == "000000000000001c3708fe0032003204ff000000" &&
+                            hex_bytes(state.samplers) == "d202f04100000000";
+                    }
+                    if (selected.technique == 0x34707102c3ed4ba7ull) {
+                        motion = shader.stage_digests[0] ==
+                                "3c787fbd08213292781c20cb1850e251770e775f55f6809d92334291d82b4b65" &&
+                            shader.stage_digests[1] ==
+                                "cf204c4db7288823e56cd85f665a4b39d46c2751566fb6e26a416a29253b81b9" &&
+                            hex_bytes(state.packed.first(20)) == "000000000000001c11ffff0038003804ff000000";
+                    }
+                    if (selected.technique == 0xff5aa8a0b550497full) {
+                        shadow = shader.stage_digests[0] ==
+                                "4e40fd291c25dbd8231e45125ace3ee40d6d1422b4934161f0b1f25175e0677e" &&
+                            shader.stages[1].empty() &&
+                            hex_bytes(state.packed.first(20)) == "000080c0f6ff001c33ffff0038003804ff000000";
+                    }
+                    if (selected.technique == 0x602e16aa6ff86201ull && camera) {
+                        depth = &selected;
+                    } else if (selected.technique == 0x34707102c3ed4ba7ull && motion) {
+                        selected.vertex_entry = "terrainMotion";
+                        selected.pixel_entry = "motionVectors";
+                    } else if (selected.technique == 0xff5aa8a0b550497full && shadow) {
+                        selected.vertex_entry = "terrainDepth";
+                    }
+                }
+                scene.diagnostics.push_back({"terrain_surface_program",
+                    std::format("{} leaf {} permutation {} VS {} PS {}",
+                        origin,
+                        *selected.leaf,
+                        selected.permutation,
+                        selected.shader.stage_digests[0],
+                        selected.shader.stage_digests[1])});
+            }
+            visual.geometry_programs = camera && shadow && motion;
+            if (visual.geometry_programs && depth) {
+                for (const bool holes : {false, true}) {
+                    depth->vertex_entry = holes ? "terrainMaskedDepth" : "terrainDepth";
+                    depth->pixel_entry = holes ? "terrainCoverage" : "";
+                    if (surface) {
+                        surface->vertex_entry = {};
+                        surface->pixel_entry = {};
+                    }
+                    visual.inspection.depth[holes] = terrain_shader_inspection(key, nullptr, selections, appearance);
+                    if (surface) {
+                        depth->pixel_entry = holes ? "terrainPageCoverage" : "";
+                        surface->vertex_entry = "terrainSurface";
+                        surface->pixel_entry = "terrainGBuffer";
+                        visual.inspection.surface[holes] =
+                            terrain_shader_inspection(key, surface, selections, appearance);
+                    }
+                }
+            }
+            return true;
+        }
+
         /** @brief kind 1 原始区段及其在该节点显式页流内的编号。 */
         struct MaskSection {
             std::string key;
@@ -1566,6 +2197,7 @@ namespace qcodex::asset_readers::frostbite {
             std::optional<std::uint16_t> hole_layer;
             std::size_t page_bytes = 0;
             std::uint32_t side = 0, core = 0, border = 0, coverage_levels = 0;
+            std::uint32_t native = 0, dxgi = 0;
             std::uint32_t source_scale = 0;
             int depth_bias = 0;
 
@@ -1636,12 +2268,19 @@ namespace qcodex::asset_readers::frostbite {
                     return true;
                 }
                 hole_layer = layer;
-                if (block.size() < 60 || little<std::uint32_t>(block, 40) != 62 ||
-                    little<std::uint32_t>(block, 56) != 4) {
+                if (block.size() < 60 || little<std::uint32_t>(block, 56) != 4) {
                     return unavailable_content(failure, "Frostbite terrain mask component has an unverified format");
                 }
                 side = little<std::uint32_t>(block, 0);
-                if (!side || side > 264 || side % 4 || !image::encoded_size(side, side, 80, page_bytes, failure)) {
+                native = little<std::uint32_t>(block, 40);
+                if (native == 6 && side == 66) {
+                    dxgi = 61;
+                } else if (native == 62 && side % 4 == 0) {
+                    dxgi = 80;
+                } else {
+                    return unavailable_content(failure, "Frostbite terrain mask format or footprint is unverified");
+                }
+                if (!side || side > 264 || !image::encoded_size(side, side, dxgi, page_bytes, failure)) {
                     return invalid_content(failure, "Frostbite terrain mask page dimensions are invalid");
                 }
                 core = std::bit_floor(side);
@@ -1650,7 +2289,8 @@ namespace qcodex::asset_readers::frostbite {
                 source_scale = little<std::uint32_t>(block, 4);
                 if (layer) {
                     const auto shift = little<std::uint32_t>(block, 20);
-                    if (!source_scale || shift > 31 || stream_bias > 31 || core != 64 || border != 4) {
+                    if (!source_scale || shift > 31 || stream_bias > 31 || core != 64 ||
+                        border != (native == 6 ? 1u : 4u)) {
                         return unavailable_content(
                             failure, "Frostbite terrain hole footprint or default depth is unsupported");
                     }
@@ -1712,7 +2352,7 @@ namespace qcodex::asset_readers::frostbite {
             }
         };
 
-        /** @brief 原始 FF 对齐查询的单区段文件参考，分别保留存在位与采样遮罩。 */
+        /** @brief 原始地形对齐查询的单区段文件参考，分别保留存在位与采样遮罩。 */
         struct TerrainMaskPatch {
             std::uint64_t layers = 0;
             std::array<const MaskSection *, 64> samples{};
@@ -1895,7 +2535,7 @@ namespace qcodex::asset_readers::frostbite {
                 return invalid_content(failure, "Frostbite secondary height node is absent from its declared Chunk");
             }
 
-            /** @brief 在原始 kind 0 数据之后定位一个实际声明的 BC4 页。 */
+            /** @brief 在原始 kind 0 数据之后定位一个实际声明的遮罩页。 */
             bool mask_pages(
                 const MaskExtents &plan, const std::string &node, View &output, diagnostics::Failure &failure) {
                 Cursor cursor;
@@ -1923,7 +2563,7 @@ namespace qcodex::asset_readers::frostbite {
             bool mask(
                 const MaskExtents &plan, const MaskSection &section, View &output, diagnostics::Failure &failure) {
                 if (!section.page) {
-                    return unavailable_content(failure, "Frostbite terrain mask has no explicit BC4 source page");
+                    return unavailable_content(failure, "Frostbite terrain mask has no explicit source page");
                 }
                 View pages;
                 if (!mask_pages(plan, section.key, pages, failure)) {
@@ -2168,6 +2808,7 @@ namespace qcodex::asset_readers::frostbite {
             static constexpr std::array<std::array<std::size_t, 3>, 2> triangles{{{0, 1, 2}, {3, 0, 2}}};
             TerrainDecalQuad quad;
             std::uint64_t layers;
+            std::array<std::uint8_t, 32> height_decal{};
             std::uint64_t material = 0;
         };
 
@@ -2209,10 +2850,33 @@ namespace qcodex::asset_readers::frostbite {
             return values;
         }
 
+        /** @brief 每行分箱独占一个纹理缓存分区。串行采样使用第零区，退出同步行计算时恢复调用线程的选择。 */
+        struct TerrainSamplingRow {
+            static constexpr unsigned count = 32;
+            inline static thread_local unsigned current = 0;
+            unsigned previous;
+            explicit TerrainSamplingRow(unsigned row) : previous(std::exchange(current, row + 1)) {}
+            ~TerrainSamplingRow() {
+                current = previous;
+            }
+            TerrainSamplingRow(const TerrainSamplingRow &) = delete;
+            TerrainSamplingRow &operator=(const TerrainSamplingRow &) = delete;
+        };
+
         /** @brief 供已核验投影通道取样的原生纹理。仅解码实际访问的块。 */
         class TerrainProjectedTexture {
         public:
             explicit TerrainProjectedTexture(asset::ImageData image) : image(std::move(image)) {}
+
+            std::uint32_t format() const {
+                return image.dxgi_format;
+            }
+
+            /// @brief 借用已核验的单级颜色页，供图集按块重排。
+            View single_level_bytes() const {
+                const auto &mips = image.native_mips();
+                return mips.size() == 1 ? View(mips.front().bytes) : View{};
+            }
 
             /** @brief 核对原始格式、二维排列及完整 mip 链。 */
             bool complete_2d(std::uint32_t dxgi) const {
@@ -2242,6 +2906,64 @@ namespace qcodex::asset_readers::frostbite {
                 if ((image.dimension == asset::ImageDimension::d2_array) != layer.has_value()) {
                     return {};
                 }
+                if (channel >= 4 || (layer && *layer >= image.array_layers)) {
+                    return {};
+                }
+                auto &partition = partitions[TerrainSamplingRow::current];
+                if (!partition) {
+                    partition = std::make_unique<Cache>();
+                }
+                auto &cache = *partition;
+                if (image.dxgi_format == 56 || image.dxgi_format == 61 || image.dxgi_format == 80) {
+                    if (channel) {
+                        return channel == 3 ? 1.0f : 0.0f;
+                    }
+                    const auto red = filtered<1>(cache, uv, dx, dz, address, layer.value_or(0));
+                    if (!red) {
+                        return {};
+                    }
+                    return red->front();
+                }
+                // 同一随机投影连续读取三个位置的 RGBA。各通道共用原生取样及两级过滤结果。
+                for (const auto &sample : cache.recent) {
+                    if (sample.valid && sample.uv == uv && sample.dx == dx && sample.dz == dz &&
+                        sample.address == address && sample.layer == layer) {
+                        return sample.value[channel];
+                    }
+                }
+                const auto value = filtered<4>(cache, uv, dx, dz, address, layer.value_or(0));
+                if (!value) {
+                    return {};
+                }
+                cache.recent[cache.next_sample] = {uv, dx, dz, address, layer, *value, true};
+                cache.next_sample = (cache.next_sample + 1) % cache.recent.size();
+                return (*value)[channel];
+            }
+
+        private:
+            struct ProjectionSample {
+                asset::Vec2 uv, dx, dz;
+                TerrainTextureAddress address;
+                std::optional<std::uint32_t> layer;
+                asset::Vec4 value;
+                bool valid;
+            };
+            /** @brief 原始图像只读，采样命中与 BC 解码数据按行独立，随纹理释放。 */
+            struct Cache {
+                std::array<ProjectionSample, 3> recent{};
+                std::size_t next_sample = 0;
+                std::unordered_map<std::uint64_t, Bytes> blocks;
+                std::unordered_map<std::uint64_t, std::array<float, 16>> red_blocks;
+            };
+            std::array<std::unique_ptr<Cache>, TerrainSamplingRow::count + 1> partitions;
+
+            template<std::size_t N>
+            std::optional<std::array<float, N>> filtered(Cache &cache,
+                asset::Vec2 uv,
+                asset::Vec2 dx,
+                asset::Vec2 dz,
+                TerrainTextureAddress address,
+                std::uint32_t layer) {
                 const auto footprint = [&](asset::Vec2 gradient) {
                     return std::hypot(gradient[0] * static_cast<double>(image.width),
                         gradient[1] * static_cast<double>(image.height));
@@ -2252,62 +2974,67 @@ namespace qcodex::asset_readers::frostbite {
                     static_cast<double>(image.mip_count - 1));
                 const auto low = static_cast<std::uint32_t>(lod);
                 const auto high = std::min(low + 1, image.mip_count - 1);
-                const auto a =
-                    linear(image.native_mips()[low - *image.selected_mip], uv, channel, address, layer.value_or(0));
+                const auto a = linear<N>(cache, image.native_mips()[low - *image.selected_mip], uv, address, layer);
                 if (!a) {
                     return {};
                 }
+                std::array<float, N> result;
                 if (high == low || lod == low) {
-                    return static_cast<float>(*a);
+                    for (std::size_t i = 0; i < N; ++i) {
+                        result[i] = static_cast<float>((*a)[i]);
+                    }
+                    return result;
                 }
-                const auto b =
-                    linear(image.native_mips()[high - *image.selected_mip], uv, channel, address, layer.value_or(0));
+                const auto b = linear<N>(cache, image.native_mips()[high - *image.selected_mip], uv, address, layer);
                 if (!b) {
                     return {};
                 }
-                return static_cast<float>(std::lerp(*a, *b, lod - low));
+                for (std::size_t i = 0; i < N; ++i) {
+                    result[i] = static_cast<float>(std::lerp((*a)[i], (*b)[i], lod - low));
+                }
+                return result;
             }
 
-        private:
-            std::optional<double> texel(const asset::ImageMip &mip,
-                std::uint32_t x,
-                std::uint32_t z,
-                std::uint32_t channel,
-                std::uint32_t layer) {
+            template<std::size_t N>
+            std::optional<std::array<double, N>> texel(
+                Cache &cache, const asset::ImageMip &mip, std::uint32_t x, std::uint32_t z, std::uint32_t layer) {
                 if (layer >= mip.array_layers) {
                     return {};
                 }
                 if (image.dxgi_format == 56 || image.dxgi_format == 61) {
-                    if (channel) {
-                        return channel == 3 ? 1.0 : 0.0;
-                    }
                     const auto side = image.dxgi_format == 56 ? 2u : 1u;
                     const auto at = ((std::size_t{layer} * mip.height + z) * mip.width + x) * side;
                     if (!contains(mip.bytes, at, side)) {
                         return {};
                     }
-                    return side == 2 ? little<std::uint16_t>(mip.bytes, at) / 65535.0 : mip.bytes[at] / 255.0;
+                    return std::array<double, N>{
+                        side == 2 ? little<std::uint16_t>(mip.bytes, at) / 65535.0 : mip.bytes[at] / 255.0};
                 }
                 const auto row = (mip.width + 3) / 4;
                 const auto block = (std::size_t{layer} * ((mip.height + 3) / 4) + z / 4) * row + x / 4;
                 const auto key = (std::uint64_t{mip.level} << 32) | block;
                 const auto pixel = (z % 4) * 4 + x % 4;
-                if (image.dxgi_format == 80) {
-                    if (channel) {
-                        return channel == 3 ? 1.0 : 0.0;
-                    }
+                if constexpr (N == 1) {
+                    auto &red_blocks = cache.red_blocks;
                     auto decoded = red_blocks.find(key);
                     if (decoded == red_blocks.end()) {
+                        if (TerrainSamplingRow::current && red_blocks.size() >= 1024) {
+                            red_blocks.clear();
+                        }
                         const auto at = block * 8;
                         if (!contains(mip.bytes, at, 8)) {
                             return {};
                         }
                         decoded = red_blocks.emplace(key, terrain_bc4_block(View(mip.bytes).subspan(at, 8))).first;
                     }
-                    return decoded->second[pixel];
+                    return std::array<double, N>{decoded->second[pixel]};
                 }
+                auto &blocks = cache.blocks;
                 auto found = blocks.find(key);
                 if (found == blocks.end()) {
+                    if (TerrainSamplingRow::current && blocks.size() >= 1024) {
+                        blocks.clear();
+                    }
                     const auto block_bytes = image.dxgi_format == 71 || image.dxgi_format == 72 ? 8u : 16u;
                     const auto at = block * block_bytes;
                     image::PixelBuffer decoded;
@@ -2319,8 +3046,9 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     found = blocks.emplace(key, std::move(decoded.bytes)).first;
                 }
-                const auto component = found->second[4 * pixel + channel];
-                if (channel < 3 && (image.dxgi_format == 72 || image.dxgi_format == 78 || image.dxgi_format == 99)) {
+                const auto *components = found->second.data() + 4 * pixel;
+                std::array<double, N> result;
+                if (image.dxgi_format == 72 || image.dxgi_format == 78 || image.dxgi_format == 99) {
                     // 原始 sRGB 取样先将颜色分量线性化，Alpha 保持 UNORM。
                     static const auto transfer = [] {
                         std::array<float, 256> table;
@@ -2332,14 +3060,21 @@ namespace qcodex::asset_readers::frostbite {
                         }
                         return table;
                     }();
-                    return transfer[component];
+                    for (std::size_t i = 0; i < N; ++i) {
+                        result[i] = i < 3 ? transfer[components[i]] : components[i] / 255.0;
+                    }
+                } else {
+                    for (std::size_t i = 0; i < N; ++i) {
+                        result[i] = components[i] / 255.0;
+                    }
                 }
-                return component / 255.0;
+                return result;
             }
 
-            std::optional<double> linear(const asset::ImageMip &mip,
+            template<std::size_t N>
+            std::optional<std::array<double, N>> linear(Cache &cache,
+                const asset::ImageMip &mip,
                 asset::Vec2 uv,
-                std::uint32_t channel,
                 TerrainTextureAddress address,
                 std::uint32_t layer) {
                 const auto coord = [&](double v, std::uint32_t size) {
@@ -2358,17 +3093,20 @@ namespace qcodex::asset_readers::frostbite {
                 };
                 const auto x0 = address_texel(ix, mip.width), x1 = address_texel(ix + 1, mip.width);
                 const auto z0 = address_texel(iz, mip.height), z1 = address_texel(iz + 1, mip.height);
-                const auto a = texel(mip, x0, z0, channel, layer), b = texel(mip, x1, z0, channel, layer);
-                const auto c = texel(mip, x0, z1, channel, layer), d = texel(mip, x1, z1, channel, layer);
+                const auto a = texel<N>(cache, mip, x0, z0, layer), b = texel<N>(cache, mip, x1, z0, layer);
+                const auto c = texel<N>(cache, mip, x0, z1, layer), d = texel<N>(cache, mip, x1, z1, layer);
                 if (!a || !b || !c || !d) {
                     return {};
                 }
-                return std::lerp(std::lerp(*a, *b, x - ix), std::lerp(*c, *d, x - ix), z - iz);
+                std::array<double, N> result;
+                for (std::size_t i = 0; i < N; ++i) {
+                    result[i] =
+                        std::lerp(std::lerp((*a)[i], (*b)[i], x - ix), std::lerp((*c)[i], (*d)[i], x - ix), z - iz);
+                }
+                return result;
             }
 
             asset::ImageData image;
-            std::unordered_map<std::uint64_t, Bytes> blocks;
-            std::unordered_map<std::uint64_t, std::array<float, 16>> red_blocks;
         };
 
         /** @brief 第 29 层分别控制光滑度插值及 AO、颜色 Alpha 的前序乘积。 */
@@ -2462,11 +3200,13 @@ namespace qcodex::asset_readers::frostbite {
         struct TerrainAlignedLayerSurface {
             TerrainLayerSurface textures{};
             TerrainLayerSurface distant_textures{};
-            std::optional<BakedTextureTransform> projected_uv;
+            std::optional<BakedTextureTransform> projected_uv, opacity_uv;
             TerrainProjectedTexture *opacity = nullptr;
             TerrainProjectedTexture *noise = nullptr;
             TerrainProjectedTexture *detail_overlay = nullptr;
             asset::Vec2 offset;
+            float angle = 0.f;
+            bool compact_auxiliary = false;
             asset::Vec3 tint{1.0f, 1.0f, 1.0f};
             float scale, color_map_weight = 1.0f, desaturation = 0.0f;
             float height_center = 0.0f, height_width = 0.0f, height_exponent = 0.0f;
@@ -2641,8 +3381,9 @@ namespace qcodex::asset_readers::frostbite {
             std::uint32_t array_layer;
         };
 
-        /** @brief 对齐第 53 层的原始生成模板控制与实例 b212 纹理。 */
+        /** @brief 对齐第 53 层及紧凑第 42 层共享的生成模板控制与高度偏移图。 */
         struct AlignedGeneratedTerrainInputs {
+            std::uint32_t edge_seed, variation_seed;
             TerrainProjectedTexture *height_shift = nullptr;
             asset::Vec4 curve;
             float local_height, bias, direction_gain, material_weight, radial_gain, coverage_gain;
@@ -2653,13 +3394,17 @@ namespace qcodex::asset_readers::frostbite {
         struct TerrainAlignedCrackSurface {
             TerrainLayerSurface gravel, alternate, concrete;
             asset::Vec2 gravel_uv_offset;
+            bool compact = false;
+            float angle = 0;
             float gravel_scale, gravel_center, gravel_width, alternate_center, alternate_width, fine_center, fine_width;
             float height_exponent, height_gain;
         };
 
-        /** @brief 第 58 层原生 Set2 的两组表面及共享高度幅度。 */
+        /** @brief 原生碎屑层 Set2 的两组表面、染色参数与共享高度幅度。 */
         struct TerrainAlignedDebrisSurface {
             TerrainLayerSurface base, alternate;
+            bool compact = false;
+            float tint_gain = 0.f;
             float height_gain;
         };
 
@@ -2751,14 +3496,69 @@ namespace qcodex::asset_readers::frostbite {
             float desaturation = 0.0f;
         };
 
+        /** @brief 83ee2324 第 6、7、11、20、26 层各半精度通道的写入权重。 */
+        struct TerrainMaskedChannels {
+            float colour, scalar, normal, height, ao, alpha;
+        };
+
+        /** @brief 以三次随机投影、原始颜色页与局部细节合成的地形层。 */
+        struct TerrainCompactLayer {
+            TerrainBaseDisplacement surface;
+            float rotation, exponent, gain;
+            std::uint32_t mode;
+            std::optional<float> colour_weight;
+            TerrainProjectedTexture *ao = nullptr, *colour = nullptr, *detail = nullptr;
+            TerrainProjectedTexture *mask = nullptr;
+            TerrainProjectedTexture *overlay = nullptr, *modulation = nullptr;
+            std::optional<asset::Vec3> tint;
+            float desaturate = 0;
+            std::optional<TerrainMaskedChannels> masked;
+            TerrainLayerSurface distant{};
+            TerrainProjectedTexture *distant_mask = nullptr;
+        };
+
+        /** @brief 第 34、38 层的颜色和标量参数，分别用于坡度色阶与乘色。 */
+        struct TerrainFinishColour {
+            asset::Vec3 colour;
+            float center, width, colour_gain, scalar, scalar_gain;
+            std::uint32_t mode;
+        };
+
+        constexpr std::array compact_layer_ids{
+            0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 23u, 26u, 33u};
+        /// @brief 每组按 AO、法线高度、颜色连续排列。零表示从 t10 实例选取。
+        constexpr std::array compact_ao_slots{
+            72u, 69u, 66u, 63u, 0u, 0u, 0u, 0u, 59u, 0u, 0u, 56u, 0u, 53u, 50u, 0u, 0u, 0u, 45u, 0u, 0u, 0u, 36u};
+        static_assert(compact_layer_ids.size() == compact_ao_slots.size());
+
+        /** @brief 普通层按原顺序更新半精度表面，第 39 层只修改标量和选择字。 */
+        struct TerrainHeightSelection {
+            std::array<std::optional<TerrainCompactLayer>, compact_layer_ids.size()> stages;
+            std::array<TerrainProjectedTexture *, 2> finish{};
+            std::optional<TerrainFinishColour> slope, multiply;
+            TerrainProjectedTexture *tint_noise = nullptr, *tint_mask = nullptr;
+            TerrainProjectedTexture *wear_noise = nullptr, *wear_mask = nullptr;
+            std::array<TerrainProjectedTexture *, 2> projected_mask_noise{};
+            TerrainProjectedTexture *multiply_noise = nullptr, *projected_tint_noise = nullptr;
+            float multiply_exponent = 0, multiply_gain = 0;
+            float center, width, exponent, gain;
+            std::uint32_t layer_mode;
+            std::optional<float> scalar, scalar_weight;
+            TerrainProjectedTexture *water = nullptr, *wetness_noise = nullptr, *noise = nullptr, *palette = nullptr;
+        };
+
         /** @brief 专用层配对的文件输入。派生层复用生成几何，使用自己独立的图层声明。 */
         struct TerrainDecalInputs {
             using TextureIdentity = std::pair<bool, std::array<std::uint8_t, 32>>;
+            /// @brief 第 10 层按三角形限定写入，纹理仍按世界坐标投影。
+            std::vector<std::unique_ptr<TerrainCompactLayer>> projected_world;
+            std::optional<TerrainHeightSelection> height_selection;
             std::vector<TerrainFieldValues> baked;
             std::vector<BakedTextureInputs> baked_textures;
             std::vector<std::optional<TerrainBakedBlendSource>> baked_blends;
             std::vector<std::optional<TerrainDynamicProjectedTint>> dynamic_projected_tints;
             std::vector<std::optional<TerrainAlignedLayerSurface>> fixed_baked_surfaces;
+            std::map<std::size_t, std::string> fixed_texture_failures;
             std::vector<std::optional<TerrainTransitionDisplacement>> baked_displacements;
             std::vector<std::optional<TerrainDisplacementGate>> baked_displacement_gates;
             std::array<std::optional<TerrainAlignedLayerSurface>, aligned_ordinary_surface_layers.size()>
@@ -2767,10 +3567,10 @@ namespace qcodex::asset_readers::frostbite {
             std::array<TerrainProjectedTexture *, 3> aligned_blend_noise{};
             std::array<TerrainLayerSurface, aligned_root_surface_layers.size()> aligned_root_surfaces{};
             TerrainProjectedTexture *aligned_construction_opacity = nullptr;
-            std::vector<std::optional<TerrainAlignedLayerSurface>> aligned_clipped_surfaces;
+            std::vector<std::optional<TerrainAlignedLayerSurface>> projected_surfaces;
             std::vector<std::optional<std::array<TerrainBakedNormalWave, 2>>> aligned_baked_normal_waves;
             std::vector<std::optional<TerrainBakedTintSurface>> baked_tints;
-            std::vector<std::optional<TerrainBakedWetness>> aligned_baked_wetness;
+            std::vector<std::optional<TerrainBakedWetness>> projected_wetness_sources;
             TerrainProjectedTexture *aligned_baked_tint_noise = nullptr;
             TerrainProjectedTexture *aligned_imperfection_noise = nullptr;
             TerrainProjectedTexture *aligned_auxiliary_mask_noise = nullptr;
@@ -2787,6 +3587,58 @@ namespace qcodex::asset_readers::frostbite {
             std::map<TextureIdentity, std::optional<TerrainProjectedTexture>> textures;
             std::map<std::uint64_t, std::optional<TerrainFieldValues>> templates;
             std::optional<TerrainBaseDisplacement> base_displacement;
+            /// @brief 288 字节 Set2 中第 0..35 层的普通高度输入。只供独立样本求值，不能据此发布整页合成。
+            static constexpr std::size_t scatter_layer_count = 36;
+            std::array<float, 2> scatter_add_gain{};
+            std::array<std::optional<TerrainSurfaceGains>, 2> scatter_add_channels;
+            std::optional<TerrainSlopeDisplacement> scatter_slope;
+            asset::Vec2 scatter_slope_rotation{};
+            std::array<std::optional<TerrainBaseDisplacement>, scatter_layer_count> scatter_layers;
+            /** @brief 288 字节层记录的颜色参数。仅在原程序读取时要求相应字段。 */
+            struct ScatterColour {
+                asset::Vec3 tint{1, 1, 1};
+                float desaturation = 0;
+                float colour_map_weight = 0;
+            };
+            std::array<std::optional<ScatterColour>, scatter_layer_count> scatter_colours;
+            /// @brief 普通层和根纹理层的基础表面。附加投影、权重与最终合成单独核验。
+            std::array<std::optional<TerrainLayerSurface>, scatter_layer_count> scatter_surfaces;
+            struct HeightCorrection {
+                float exponent, gain;
+            };
+            std::array<std::optional<HeightCorrection>, scatter_layer_count> scatter_corrections;
+            /// @brief 第 3、6、7、13 层的远景表面按原始层号取用。
+            std::array<std::optional<TerrainLayerSurface>, scatter_layer_count> scatter_distant;
+            std::array<TerrainProjectedTexture *, scatter_layer_count> scatter_colour_modulation{};
+            /// @brief 第 11..13、21、22、35 层的 RG 法线偏移。35 不调色，13、21、22 还读取 A 光滑度。
+            std::array<TerrainProjectedTexture *, scatter_layer_count> scatter_micro_detail{};
+            /// @brief 第 14 层不带高度区间，单独保存两次采样的位置变换。
+            std::optional<BakedTextureTransform> scatter_two_tap;
+            std::optional<HeightCorrection> scatter_fourth;
+            std::array<TerrainProjectedTexture *, 4> scatter_noise{};
+            TerrainProjectedTexture *scatter_intermediate = nullptr, *scatter_tint_noise = nullptr;
+            TerrainProjectedTexture *scatter_wetness_noise = nullptr;
+            /// @brief 第 40 层未命中时，原始输入足以证明 u1..4 不变的后续层。位号为原始层号。
+            std::uint64_t scatter_unprojected_layers = 0;
+            /// @brief +192 控制两个 UNORM8 的写入。烘焙实例按其覆盖后的参数独立选择。
+            std::array<std::optional<std::uint32_t>, scatter_layer_count> scatter_selection{};
+            std::vector<std::optional<std::uint32_t>> scatter_instance_selection;
+            TerrainProjectedTexture *scatter_palette = nullptr, *scatter_palette_noise = nullptr;
+            /// @brief 第 36..38 层按 t31 至 t37 顺序使用的根纹理。
+            std::array<TerrainProjectedTexture *, 7> scatter_weathering{};
+            /// @brief 按 projected 索引保留 t10 每条烘焙记录独立覆盖的位移参数。
+            struct ScatterProjection {
+                BakedTextureTransform transform{};
+                BakedDisplacement displacement{};
+                std::optional<ScatterColour> colour;
+                std::optional<TerrainSurfaceGains> gains;
+                TerrainProjectedTexture *modulation = nullptr;
+                std::optional<TerrainLayerSurface> surface;
+                TerrainProjectedTexture *height = nullptr, *opacity = nullptr;
+            };
+            std::vector<std::optional<ScatterProjection>> scatter_projected;
+            std::vector<std::optional<TerrainBakedWetness>> scatter_wetness;
+            bool scatter_direct_vertices = false;
             std::array<std::optional<TerrainDynamicLayerSurface>, dynamic_ordinary_optical_layers.back() + 1>
                 dynamic_ordinary_surfaces;
             std::optional<TerrainLayer8Colour> layer8_colour;
@@ -2834,9 +3686,11 @@ namespace qcodex::asset_readers::frostbite {
         std::optional<std::uint32_t> terrain_blend_selector(
             const TerrainComputeLayout &layout, const TerrainFieldValues &layer, const TerrainFieldValues *occurrence) {
             const auto field = terrain_field_at(layout,
-                layout.aligned_clipped_surface                    ? 200u
-                    : layout.fixed_height_headers.front().empty() ? 188u
-                                                                  : 184u,
+                layout.scatter_type_selection                     ? 192u
+                    : layout.compact_layers                       ? 196u
+                    : layout.aligned_clipped_surface              ? 204u
+                    : layout.fixed_height_headers.front().empty() ? 192u
+                                                                  : 188u,
                 4,
                 false);
             if (!field) {
@@ -2902,10 +3756,19 @@ namespace qcodex::asset_readers::frostbite {
                 return baked_numeric_field(layout, layer, baked, offset, size);
             };
             const auto fixed_layout = !layout.fixed_height_headers.front().empty();
-            return read_baked_texture_transform(load(fixed_layout ? 196u : 204u, 8),
-                load(fixed_layout ? 248u : 264u, 4),
-                load(fixed_layout ? 252u : 268u, 4),
-                load(fixed_layout ? 256u : 272u, 4));
+            return read_baked_texture_transform(load(fixed_layout ? 200u : 208u, 8),
+                load(layout.scatter_type_selection ? 260u
+                        : fixed_layout             ? 252u
+                                                   : 268u,
+                    4),
+                load(layout.scatter_type_selection ? 264u
+                        : fixed_layout             ? 256u
+                                                   : 272u,
+                    4),
+                load(layout.scatter_type_selection ? 268u
+                        : fixed_layout             ? 260u
+                                                   : 276u,
+                    4));
         }
 
         /** @brief 对照原生通道选择和反相标志，准备实际烘焙纹理坐标和幅值。 */
@@ -2918,13 +3781,15 @@ namespace qcodex::asset_readers::frostbite {
             const auto field = [&](std::uint32_t offset, std::uint32_t size = 4) {
                 return baked_numeric_field(layout, layer, baked, offset, size);
             };
-            const auto transform = aligned
-                ? read_baked_texture_transform(field(216, 8), field(296), field(300), field(304))
-                : baked_texture_transform(layout, layer, baked);
+            const auto compact = layout.compact_layers;
+            const auto transform = compact
+                ? read_baked_texture_transform(field(220, 8), field(280), field(284), field(288))
+                : aligned ? read_baked_texture_transform(field(220, 8), field(300), field(304), field(308))
+                          : baked_texture_transform(layout, layer, baked);
             const auto fixed_layout = !layout.fixed_height_headers.front().empty();
-            const auto channel = field(aligned ? 152u : (fixed_layout ? 140u : 144u));
-            const auto inverse = field(aligned ? 136u : (fixed_layout ? 124u : 128u));
-            const auto raw_gain = field(aligned ? 76u : 72u);
+            const auto channel = field(compact ? 152u : aligned ? 156u : (fixed_layout ? 144u : 148u));
+            const auto inverse = field(compact ? 136u : aligned ? 140u : (fixed_layout ? 128u : 132u));
+            const auto raw_gain = field(aligned || compact ? 80u : 76u);
             if (!transform || channel.size() != 4 || inverse.size() != 4 || raw_gain.size() != 4) {
                 return {};
             }
@@ -2949,9 +3814,9 @@ namespace qcodex::asset_readers::frostbite {
             const auto value = [](View bytes, std::size_t at = 0) {
                 return std::bit_cast<float>(little<std::uint32_t>(bytes, at));
             };
-            const auto pigment = field(80, 12);
-            const auto smoothness = field(180);
-            const auto colour_gain = field(252);
+            const auto pigment = field(84, 12);
+            const auto smoothness = field(184);
+            const auto colour_gain = field(256);
             const auto smoothness_gain = field(28);
             if (pigment.empty() || smoothness.empty() || colour_gain.empty() || smoothness_gain.empty()) {
                 return {};
@@ -2963,19 +3828,19 @@ namespace qcodex::asset_readers::frostbite {
                 value(smoothness),
                 value(smoothness_gain)};
             if (index == 26) {
-                const auto overlay = field(36);
+                const auto overlay = field(40);
                 if (overlay.empty()) {
                     return {};
                 }
                 tint.colour_map_weight = value(overlay);
             } else {
-                const auto enabled = field(168);
-                const auto multiplier = field(276, 12);
+                const auto enabled = field(172);
+                const auto multiplier = field(280, 12);
                 if (enabled.empty() || multiplier.empty()) {
                     return {};
                 }
                 if (little<std::uint32_t>(enabled, 0)) {
-                    const auto amount = field(140);
+                    const auto amount = field(144);
                     if (amount.empty()) {
                         return {};
                     }
@@ -3006,11 +3871,17 @@ namespace qcodex::asset_readers::frostbite {
             const auto field = [&](std::uint32_t offset, std::uint32_t size = 4) {
                 return baked_numeric_field(layout, layer, baked, offset, size);
             };
-            const auto fixed = !layout.fixed_height_headers.front().empty();
-            const auto pigment = field(fixed ? 80u : 88u, 12), multiplier = field(fixed ? 260u : 308u, 12);
-            const auto grey_enabled = field(fixed ? 164u : 176u);
-            const auto colour_gain = field(fixed ? 236u : 272u), smoothness = field(fixed ? 176u : 188u);
-            const auto smoothness_gain = field(28);
+            // 依次为颜料、RGB 倍率、灰度开关、去饱和量、颜色权重、光滑度、光滑度权重。
+            struct Fields {
+                unsigned pigment, multiplier, grey, amount, colour_gain, smoothness, smoothness_gain;
+            };
+            const auto offsets = layout.scatter_type_selection ? Fields{84, 272, 172, 144, 248, 184, 28}
+                : layout.compact_layers                        ? Fields{88, 292, 176, 148, 268, 188, 36}
+                : !layout.fixed_height_headers.front().empty() ? Fields{84, 264, 168, 140, 240, 180, 28}
+                                                               : Fields{92, 312, 180, 152, 276, 192, 28};
+            const auto pigment = field(offsets.pigment, 12), multiplier = field(offsets.multiplier, 12),
+                       grey_enabled = field(offsets.grey), colour_gain = field(offsets.colour_gain),
+                       smoothness = field(offsets.smoothness), smoothness_gain = field(offsets.smoothness_gain);
             if (!blend || pigment.empty() || multiplier.empty() || grey_enabled.empty() || colour_gain.empty() ||
                 smoothness.empty() || smoothness_gain.empty()) {
                 return {};
@@ -3020,7 +3891,7 @@ namespace qcodex::asset_readers::frostbite {
             };
             asset::Vec3 base{scalar(pigment), scalar(pigment, 4), scalar(pigment, 8)};
             if (little<std::uint32_t>(grey_enabled, 0)) {
-                const auto amount = field(fixed ? 136u : 148u);
+                const auto amount = field(offsets.amount);
                 if (amount.empty()) {
                     return {};
                 }
@@ -3054,13 +3925,17 @@ namespace qcodex::asset_readers::frostbite {
             const auto field = [&](std::uint32_t offset) {
                 return baked_numeric_field(layout, layer, baked, offset, 4);
             };
-            const auto channel = field(152), inverse = field(136), vertex_weight = field(124);
+            const auto channel = field(layout.scatter_type_selection ? 148 : layout.compact_layers ? 152 : 156);
+            const auto inverse = field(layout.scatter_type_selection ? 132 : layout.compact_layers ? 136 : 140);
+            const auto vertex_weight = field(layout.scatter_type_selection ? 120 : layout.compact_layers ? 124 : 128);
             if (channel.empty() || inverse.empty() || vertex_weight.empty()) {
                 return {};
             }
             const auto lane = little<std::uint32_t>(channel, 0);
             std::array<float, 4> response;
-            constexpr std::array offsets{208u, 232u, 268u, 320u};
+            const auto offsets = layout.scatter_type_selection ? std::array{200u, 220u, 244u, 284u}
+                : layout.compact_layers                        ? std::array{204u, 232u, 264u, 304u}
+                                                               : std::array{212u, 236u, 272u, 324u};
             for (std::size_t index = 0; index < response.size(); ++index) {
                 const auto value = field(offsets[index]);
                 if (value.empty()) {
@@ -3098,13 +3973,13 @@ namespace qcodex::asset_readers::frostbite {
                 return std::isfinite(value) ? std::optional<float>{value} : std::nullopt;
             };
             const auto fixed_layout = !layout.fixed_height_headers.front().empty();
-            const auto center = scalar(8), width = scalar(fixed_layout ? 204u : 212u);
+            const auto center = scalar(8), width = scalar(fixed_layout ? 208u : 216u);
             const auto transition = fixed_layout ? (index == 24 || index == 31) : (index == 22 || index == 27);
             const auto additive = fixed_layout ? index == 27 : (index == 24 || index == 29);
-            const auto gain = transition ? scalar(fixed_layout ? 172u : 176u)
-                : additive               ? scalar(fixed_layout ? 168u : 172u)
+            const auto gain = transition ? scalar(fixed_layout ? 176u : 180u)
+                : additive               ? scalar(fixed_layout ? 172u : 176u)
                                          : std::optional<float>{1.0f};
-            const auto exponent = transition ? scalar(56) : std::optional<float>{0.0f};
+            const auto exponent = transition ? scalar(60) : std::optional<float>{0.0f};
             if (!center || !width || !gain || !exponent) {
                 return {};
             }
@@ -3130,15 +4005,15 @@ namespace qcodex::asset_readers::frostbite {
                 const auto value = baked_numeric_field(layout, layer, baked, offset, 4);
                 return value.size() == 4 ? std::optional{little<std::uint32_t>(value, 0)} : std::nullopt;
             };
-            const auto channel = field(144), inverse = field(128), vertex_weight = field(116);
+            const auto channel = field(148), inverse = field(132), vertex_weight = field(120);
             if (!channel || !inverse || !vertex_weight) {
                 return {};
             }
             TerrainDisplacementGate result{nullptr, *channel, *inverse != 0, *vertex_weight != 0};
-            for (const auto &[offset, destination] : {std::pair{196u, &result.gain},
-                     {216u, &result.target_add},
-                     {248u, &result.threshold},
-                     {288u, &result.exponent}}) {
+            for (const auto &[offset, destination] : {std::pair{200u, &result.gain},
+                     {220u, &result.target_add},
+                     {252u, &result.threshold},
+                     {292u, &result.exponent}}) {
                 const auto bits = field(offset);
                 if (!bits) {
                     return {};
@@ -3157,9 +4032,9 @@ namespace qcodex::asset_readers::frostbite {
             if (layer.ambiguous || source.ambiguous) {
                 return {};
             }
-            const auto mode = baked_numeric_field(layout, layer, source, 192, 4);
-            const auto array = baked_numeric_field(layout, layer, source, 256, 4);
-            const auto curve = baked_numeric_field(layout, layer, source, 40, 16);
+            const auto mode = baked_numeric_field(layout, layer, source, 196, 4);
+            const auto array = baked_numeric_field(layout, layer, source, 260, 4);
+            const auto curve = baked_numeric_field(layout, layer, source, 44, 16);
             if (mode.size() != 4 || little<std::uint32_t>(mode, 0) || array.size() != 4 || curve.size() != 16) {
                 return {};
             }
@@ -3173,9 +4048,9 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             for (const auto &[offset, destination] : {std::pair{16u, &values.bias},
-                     {152u, &values.opacity},
-                     {156u, &values.inner_coverage_gain},
-                     {184u, &values.gain}}) {
+                     {156u, &values.opacity},
+                     {160u, &values.inner_coverage_gain},
+                     {188u, &values.gain}}) {
                 const auto raw = baked_numeric_field(layout, layer, source, offset, 4);
                 if (raw.size() != 4) {
                     return {};
@@ -3194,24 +4069,36 @@ namespace qcodex::asset_readers::frostbite {
             return values;
         }
 
-        /** @brief 第 53 层在 b204 为零时沿生成顶点读取尺寸、增益和缩放。 */
+        /** @brief 215f6cb6 第 53 层和 83ee2324 第 42 层在模式为零时沿生成顶点读取尺寸、增益和缩放。 */
         std::optional<AlignedGeneratedTerrainInputs> aligned_generated_terrain_parameters(
             const TerrainComputeLayout &layout, const TerrainFieldValues &layer, const TerrainFieldValues &source) {
-            const auto mode = baked_numeric_field(layout, layer, source, 204, 4);
-            const auto array = baked_numeric_field(layout, layer, source, 280, 4);
-            const auto curve = baked_numeric_field(layout, layer, source, 44, 16);
+            // 17d7d966 %32598..33230 和 ad67b0f9 %33659..34291 使用相同字段与噪声常量。
+            struct Fields {
+                unsigned mode, array, curve, direction, material, radial, coverage;
+                std::uint32_t edge_seed, variation_seed;
+            };
+            const auto offsets = layout.scatter_type_selection
+                ? Fields{196, 252, 44, 24, 156, 160, 188, 235642597u, static_cast<std::uint32_t>(-1149302844)}
+                : layout.compact_layers
+                ? Fields{200, 272, 48, 32, 160, 164, 192, 235644647u, static_cast<std::uint32_t>(-1149300794)}
+                : Fields{208, 284, 48, 24, 164, 168, 200, 235557522u, static_cast<std::uint32_t>(-1149248519)};
+            const auto mode = baked_numeric_field(layout, layer, source, offsets.mode, 4);
+            const auto array = baked_numeric_field(layout, layer, source, offsets.array, 4);
+            const auto curve = baked_numeric_field(layout, layer, source, offsets.curve, 16);
             if (layer.ambiguous || source.ambiguous || mode.size() != 4 || little<std::uint32_t>(mode, 0) ||
                 array.size() != 4 || curve.size() != 16) {
                 return {};
             }
             AlignedGeneratedTerrainInputs values;
+            values.edge_seed = offsets.edge_seed;
+            values.variation_seed = offsets.variation_seed;
             values.array_layer = little<std::uint32_t>(array, 0) == 0 ? 1 : 0;
             for (const auto &[offset, destination] : {std::pair{4u, &values.local_height},
                      {16u, &values.bias},
-                     {24u, &values.direction_gain},
-                     {160u, &values.material_weight},
-                     {164u, &values.radial_gain},
-                     {196u, &values.coverage_gain}}) {
+                     {offsets.direction, &values.direction_gain},
+                     {offsets.material, &values.material_weight},
+                     {offsets.radial, &values.radial_gain},
+                     {offsets.coverage, &values.coverage_gain}}) {
                 const auto raw = baked_numeric_field(layout, layer, source, offset, 4);
                 if (raw.size() != 4) {
                     return {};
@@ -3343,20 +4230,20 @@ namespace qcodex::asset_readers::frostbite {
             };
             const auto world_modulation = index == 21 || index == 27;
             if (index == 29) {
-                const auto smoothness = scalar(28), ao = scalar(236), alpha = scalar(0);
+                const auto smoothness = scalar(28), ao = scalar(240), alpha = scalar(0);
                 if (smoothness && ao && alpha) {
                     texture.projected_weights = TerrainProjectedOpticalWeights{*smoothness, *ao, *alpha};
                 }
             } else {
-                texture.colour_map_weight = scalar(36);
+                texture.colour_map_weight = scalar(40);
                 if (texture.colour_map_weight && index != 23) {
-                    const auto flags = baked_numeric_field(layout, layer, baked, 168, 4);
-                    const auto tint = baked_numeric_field(layout, layer, baked, 276, 12);
+                    const auto flags = baked_numeric_field(layout, layer, baked, 172, 4);
+                    const auto tint = baked_numeric_field(layout, layer, baked, 280, 12);
                     if (flags.size() != 4 || tint.size() != 12) {
                         texture.colour_map_weight.reset();
                         return true;
                     }
-                    const auto gray = little<std::uint32_t>(flags, 0) ? scalar(140) : std::optional{0.0f};
+                    const auto gray = little<std::uint32_t>(flags, 0) ? scalar(144) : std::optional{0.0f};
                     for (std::size_t channel = 0; channel < texture.tint.size(); ++channel) {
                         texture.tint[channel] = std::bit_cast<float>(little<std::uint32_t>(tint, channel * 4));
                     }
@@ -3372,8 +4259,8 @@ namespace qcodex::asset_readers::frostbite {
             if (!texture.colour_map_weight && !texture.projected_weights) {
                 return true;
             }
-            if (!bind(64, texture.colour) || !bind(68, texture.ao) ||
-                (world_modulation && !bind(112, texture.modulation))) {
+            if (!bind(68, texture.colour) || !bind(72, texture.ao) ||
+                (world_modulation && !bind(116, texture.modulation))) {
                 return false;
             }
             const auto ao_available = texture.ao &&
@@ -3389,22 +4276,31 @@ namespace qcodex::asset_readers::frostbite {
         /** @brief 从单个图层来源绑定原始砾石、交替表面和细裂纹。 */
         bool bind_aligned_crack_surface(ContentRead &read,
             const asset::AssetRef &scope,
-            const TerrainLayerInputs &layers,
+            const asset::AssetRef &owner,
+            const TerrainComputeLayout &layout,
+            const TerrainFieldValues &layer,
             std::size_t route,
             TerrainDecalInputs &inputs,
             std::map<std::string, std::size_t> &unavailable,
             diagnostics::Failure &failure) {
-            const auto &layer = layers.layers[54 + route];
-            if (!layer || layer->ambiguous) {
+            // 17d7d966 %33766..34742、%36017..36542。两条路线共享布局，纹理来自各自的派生声明。
+            const bool compact = layout.compact_layers;
+            const bool scatter = layout.scatter_type_selection;
+            const auto index = (scatter ? 41 : compact ? 43 : 54) + route;
+            const auto offset = terrain_field_at(layout, scatter ? 208 : 220, 8, false);
+            if (!offset || !layer.values[*offset]) {
                 return true;
             }
-            const auto &layout = layers.layout;
-            const auto offset = terrain_field_at(layout, 216, 8, false);
-            if (!offset || !layer->values[*offset]) {
-                return true;
-            }
-            const auto &pos = *layer->values[*offset];
+            const auto &pos = *layer.values[*offset];
             TerrainAlignedCrackSurface surface{};
+            surface.compact = compact;
+            if (compact || scatter) {
+                const auto angle = terrain_scalar(layout, layer, scatter ? 32 : 40);
+                if (!angle) {
+                    return true;
+                }
+                surface.angle = *angle * 0x1.1df46ap-6f;
+            }
             surface.gravel_uv_offset = {std::bit_cast<float>(little<std::uint32_t>(pos, 0)),
                 std::bit_cast<float>(little<std::uint32_t>(pos, 4))};
             if (!std::ranges::all_of(surface.gravel_uv_offset, [](float value) {
@@ -3412,36 +4308,73 @@ namespace qcodex::asset_readers::frostbite {
             })) {
                 return true;
             }
-            const std::pair<std::uint32_t, float *> scalars[]{{252, &surface.gravel_scale},
+            const std::pair<std::uint32_t, float *> scalars[]{{scatter          ? 228u
+                                                                      : compact ? 240u
+                                                                                : 256u,
+                                                                  &surface.gravel_scale},
                 {8, &surface.gravel_center},
-                {224, &surface.gravel_width},
-                {172, &surface.alternate_center},
-                {104, &surface.alternate_width},
-                {168, &surface.fine_center},
-                {100, &surface.fine_width},
-                {60, &surface.height_exponent},
-                {184, &surface.height_gain}};
+                {scatter ? 216u : 228u, &surface.gravel_width},
+                {scatter          ? 168u
+                        : compact ? 172u
+                                  : 176u,
+                    &surface.alternate_center},
+                {scatter          ? 100u
+                        : compact ? 104u
+                                  : 108u,
+                    &surface.alternate_width},
+                {scatter          ? 164u
+                        : compact ? 168u
+                                  : 172u,
+                    &surface.fine_center},
+                {scatter          ? 96u
+                        : compact ? 100u
+                                  : 104u,
+                    &surface.fine_width},
+                {scatter ? 60u : 64u, &surface.height_exponent},
+                {scatter          ? 180u
+                        : compact ? 184u
+                                  : 188u,
+                    &surface.height_gain}};
             for (const auto &[field, destination] : scalars) {
-                const auto value = terrain_scalar(layout, *layer, field);
+                const auto value = terrain_scalar(layout, layer, field);
                 if (!value) {
                     return true;
                 }
                 *destination = *value;
             }
-            const std::pair<std::uint32_t, TerrainProjectedTexture **> images[]{{68, &surface.gravel.colour},
-                {72, &surface.gravel.ao},
-                {128, &surface.gravel.detail},
-                {260, &surface.alternate.colour},
-                {264, &surface.alternate.ao},
-                {108, &surface.alternate.detail},
-                {112, &surface.concrete.colour},
-                {116, &surface.concrete.ao}};
+            const std::pair<std::uint32_t, TerrainProjectedTexture **> images[]{
+                {scatter ? 68u : 72u, &surface.gravel.colour},
+                {scatter ? 72u : 76u, &surface.gravel.ao},
+                {scatter          ? 124u
+                        : compact ? 128u
+                                  : 132u,
+                    &surface.gravel.detail},
+                {scatter          ? 236u
+                        : compact ? 256u
+                                  : 264u,
+                    &surface.alternate.colour},
+                {scatter          ? 240u
+                        : compact ? 260u
+                                  : 268u,
+                    &surface.alternate.ao},
+                {scatter          ? 104u
+                        : compact ? 108u
+                                  : 112u,
+                    &surface.alternate.detail},
+                {scatter          ? 108u
+                        : compact ? 112u
+                                  : 116u,
+                    &surface.concrete.colour},
+                {scatter          ? 112u
+                        : compact ? 116u
+                                  : 120u,
+                    &surface.concrete.ao}};
             for (const auto &[field, destination] : images) {
                 if (!bind_projected_texture(read,
                         scope,
-                        scope,
+                        owner,
                         layout,
-                        *layer,
+                        layer,
                         nullptr,
                         field,
                         inputs,
@@ -3459,19 +4392,29 @@ namespace qcodex::asset_readers::frostbite {
             if (complete(surface.gravel) && complete(surface.alternate) && complete(surface.concrete)) {
                 inputs.aligned_crack_surfaces[route] = surface;
             } else {
-                ++unavailable[std::format("Original layer {} surface images have unverified views", 54 + route)];
+                ++unavailable[std::format("Original layer {} surface images have unverified views", index)];
             }
             return true;
         }
 
-        /** @brief 按 c9938466 第 58 层的 Set2 偏移读取原始颜色、细节和遮蔽图像。 */
+        /** @brief 按紧凑第 47 层或对齐第 58 层的 Set2 偏移读取原始颜色、细节和遮蔽图像。 */
         bool bind_aligned_debris_surface(ContentRead &read,
             const asset::AssetRef &scope,
             const TerrainLayerInputs &layers,
             TerrainDecalInputs &inputs,
             std::map<std::string, std::size_t> &unavailable,
             diagnostics::Failure &failure) {
-            constexpr std::size_t layer_index = 58;
+            const auto &layout = layers.layout;
+            const auto compact = layout.compact_layers;
+            // 17d7d966 %40308..40483、40584，ad67b0f9 %41469..41644、41745。
+            struct Fields {
+                unsigned index, height, colour, detail, ao, alternate_colour, alternate_detail;
+                float tint_gain;
+            };
+            const auto fields = layout.scatter_type_selection ? Fields{45, 140, 68, 124, 224, 236, 104, 0.7f}
+                : compact                                     ? Fields{47, 144, 72, 128, 236, 256, 108, 0.7f}
+                                                              : Fields{58, 148, 72, 132, 252, 264, 112, 0.4f};
+            const auto layer_index = fields.index;
             if (layers.layers.size() <= layer_index) {
                 return true;
             }
@@ -3479,19 +4422,20 @@ namespace qcodex::asset_readers::frostbite {
             if (!layer || layer->ambiguous) {
                 return true;
             }
-            const auto &layout = layers.layout;
-            const auto height_gain = terrain_scalar(layout, *layer, 144);
+            const auto height_gain = terrain_scalar(layout, *layer, fields.height);
             if (!height_gain) {
-                ++unavailable["Original layer 58 has no verified height gain"];
+                ++unavailable[std::format("Original layer {} has no verified height gain", layer_index)];
                 return true;
             }
             TerrainAlignedDebrisSurface surface{};
+            surface.compact = compact;
+            surface.tint_gain = fields.tint_gain;
             surface.height_gain = *height_gain;
-            const std::pair<std::uint32_t, TerrainProjectedTexture **> images[]{{68, &surface.base.colour},
-                {128, &surface.base.detail},
-                {248, &surface.base.ao},
-                {260, &surface.alternate.colour},
-                {108, &surface.alternate.detail},
+            const std::pair<std::uint32_t, TerrainProjectedTexture **> images[]{{fields.colour, &surface.base.colour},
+                {fields.detail, &surface.base.detail},
+                {fields.ao, &surface.base.ao},
+                {fields.alternate_colour, &surface.alternate.colour},
+                {fields.alternate_detail, &surface.alternate.detail},
                 {12, &surface.alternate.ao}};
             for (const auto &[field, destination] : images) {
                 if (!bind_projected_texture(read,
@@ -3515,7 +4459,7 @@ namespace qcodex::asset_readers::frostbite {
             if (complete(surface.base, 98) && complete(surface.alternate, 80)) {
                 inputs.aligned_debris_surface = surface;
             } else {
-                ++unavailable["Original layer 58 surface images have unverified views"];
+                ++unavailable[std::format("Original layer {} surface images have unverified views", layer_index)];
             }
             return true;
         }
@@ -3532,6 +4476,10 @@ namespace qcodex::asset_readers::frostbite {
             std::optional<TerrainAlignedLayerSurface> &output,
             std::map<std::string, std::size_t> &unavailable,
             diagnostics::Failure &failure) {
+            const auto unsupported = [&](std::string reason) {
+                ++unavailable[std::format("Layer {}: {}", index, reason)];
+                return true;
+            };
             if (layer.ambiguous || (baked && baked->ambiguous)) {
                 return true;
             }
@@ -3547,29 +4495,56 @@ namespace qcodex::asset_readers::frostbite {
                 return std::bit_cast<float>(little<std::uint32_t>(bytes, at));
             };
             TerrainAlignedLayerSurface source{};
-            const auto projected = index == 19 || index == 28 || index == 30 || index == 31;
+            // 83ee2324 第 27 至 31 层与对齐排列共享投影算法，字段按各自的 t10 布局读取。
+            const bool compact_auxiliary = layout.compact_layers && (index == 45 || index == 46);
+            const bool compact_additive = layout.compact_layers && (index == 29 || index == 31);
+            const bool separate_opacity = layout.compact_layers && (index == 27 || index == 28);
+            const bool compact_projection =
+                separate_opacity || compact_additive || (layout.compact_layers && index == 30);
+            if (separate_opacity) {
+                source.opacity_uv =
+                    read_baked_texture_transform(field(20, 8), field(244, 4), field(208, 4), field(212, 4));
+                if (!source.opacity_uv) {
+                    return unsupported("invalid independent opacity UV fields");
+                }
+            }
+            const auto projected = compact_projection || index == 19 || index == 28 || index == 30 || index == 31;
             if (projected) {
-                source.projected_uv =
-                    read_baked_texture_transform(field(216, 8), field(296, 4), field(300, 4), field(304, 4));
+                source.projected_uv = read_baked_texture_transform(field(220, 8),
+                    field(layout.compact_layers ? 280 : 300, 4),
+                    field(layout.compact_layers ? 284 : 304, 4),
+                    field(layout.compact_layers ? 288 : 308, 4));
                 if (!baked || !source.projected_uv) {
-                    return true;
+                    return unsupported("invalid surface UV fields");
                 }
             } else {
-                const auto offset = field(216, 8), scale = field(252, 4);
+                const auto offset = field(compact_auxiliary ? 220 : 216, 8),
+                           scale = field(compact_auxiliary ? 240 : 252, 4);
+                if (compact_auxiliary) {
+                    const auto angle = terrain_scalar(layout, layer, 40);
+                    if (!angle) {
+                        return unsupported("missing projection angle");
+                    }
+                    source.compact_auxiliary = true;
+                    source.angle = *angle * 0x1.1df46ap-6f;
+                }
                 if (offset.empty() || scale.empty()) {
                     return true;
                 }
                 source.offset = {scalar(offset), scalar(offset, 4)};
                 source.scale = scalar(scale);
             }
-            if (index == 19 || index == 28 || index == 31 || index == 48 || index == 49) {
+            if (separate_opacity || compact_additive || index == 19 || index == 28 || index == 31 || index == 48 ||
+                index == 49) {
                 std::array<float, 6> gains{};
-                constexpr std::array offsets{272u, 28u, 156u, 180u, 256u, 0u};
+                const auto offsets = layout.compact_layers ? std::array{268u, 36u, 156u, 180u, 248u, 0u}
+                                                           : std::array{276u, 28u, 160u, 184u, 260u, 0u};
                 // 第 28、31 层只读取 b68 的 Alpha，原始程序不读取颜色权重 b272。
-                for (std::size_t gain = projected && index != 19 ? 1 : 0; gain < gains.size(); ++gain) {
+                for (std::size_t gain = projected && index != 19 && !separate_opacity ? 1 : 0; gain < gains.size();
+                    ++gain) {
                     const auto value = field(offsets[gain], 4);
                     if (value.empty() || !std::isfinite(scalar(value))) {
-                        return true;
+                        return unsupported(std::format("invalid channel gain at +{}", offsets[gain]));
                     }
                     gains[gain] = scalar(value);
                 }
@@ -3577,9 +4552,9 @@ namespace qcodex::asset_readers::frostbite {
                     return true;
                 }
                 source.channel_gains = TerrainSurfaceGains{gains[0], gains[1], gains[2], gains[3], gains[4], gains[5]};
-            } else if (index != 24 && index != 45) {
+            } else if (index != 24 && (index != 45 || compact_auxiliary)) {
                 const auto uses_minimum_weight = index == 23 || index == 27;
-                const auto overlay = field(uses_minimum_weight ? 236 : 40, 4);
+                const auto overlay = field(uses_minimum_weight ? 240 : 44, 4);
                 if (overlay.empty()) {
                     return true;
                 }
@@ -3589,9 +4564,17 @@ namespace qcodex::asset_readers::frostbite {
                     source.color_map_weight = std::clamp(source.color_map_weight, 0.0001f, 1.0f);
                 }
             }
-            if (index == 57) {
-                constexpr std::array fields{272u, 28u, 156u, 180u, 256u, 0u};
-                std::array<float, fields.size()> gains;
+            if (separate_opacity) {
+                const auto overlay = field(44, 4);
+                if (overlay.empty()) {
+                    return true;
+                }
+                source.color_map_weight = scalar(overlay);
+            }
+            if (index == 57 || (compact_auxiliary && index == 46)) {
+                const auto fields = compact_auxiliary ? std::array{268u, 36u, 156u, 180u, 248u, 0u}
+                                                      : std::array{276u, 28u, 160u, 184u, 260u, 0u};
+                std::array<float, 6> gains;
                 for (std::size_t i = 0; i < gains.size(); ++i) {
                     const auto value = field(fields[i], 4);
                     if (value.empty() || !std::isfinite(scalar(value))) {
@@ -3602,55 +4585,58 @@ namespace qcodex::asset_readers::frostbite {
                 source.channel_gains = TerrainSurfaceGains{gains[0], gains[1], gains[2], gains[3], gains[4], gains[5]};
             }
             if (index == 17) {
-                const auto tint = field(308, 12);
+                const auto tint = field(312, 12);
                 if (tint.empty()) {
                     return true;
                 }
                 source.tint = {scalar(tint), scalar(tint, 4), scalar(tint, 8)};
             } else if (index == 3 || index == 4 || index == 7 || index == 9 || index == 10 || index == 11 ||
                 index == 12 || index == 13 || index == 19 || index == 21 || index == 23 || index == 26 || index == 27 ||
-                index == 29 || index == 30 || index == 46) {
-                const auto tint = field(308, 12), grayscale = field(176, 4);
+                separate_opacity || (index == 29 && !compact_additive) || index == 30 || index == 46 ||
+                compact_auxiliary) {
+                const auto tint = field(layout.compact_layers ? 292 : 312, 12),
+                           grayscale = field(layout.compact_layers ? 176 : 180, 4);
                 if (tint.empty() || grayscale.empty()) {
-                    return true;
+                    return unsupported("missing colour or desaturation control");
                 }
                 source.tint = {scalar(tint), scalar(tint, 4), scalar(tint, 8)};
                 if (little<std::uint32_t>(grayscale, 0)) {
-                    const auto desaturation = field(148, 4);
+                    const auto desaturation = field(layout.compact_layers ? 148 : 152, 4);
                     if (desaturation.empty()) {
-                        return true;
+                        return unsupported("missing desaturation amount");
                     }
                     source.desaturation = scalar(desaturation);
                 }
             }
             if (index != 24) {
-                const auto center = field(8, 4), width = field(224, 4);
+                const auto center = field(8, 4), width = field(228, 4);
                 if (center.empty() || width.empty()) {
-                    return true;
+                    return unsupported("missing height interval");
                 }
                 source.height_center = scalar(center);
                 source.height_width = scalar(width);
             }
             if (index == 0 || index == 3 || index == 4 || index == 11 || index == 12 || index == 13 || index == 16 ||
                 index == 21 || index == 30 || index == 33 || index == 41 || index == 45 || index == 48 || index == 51 ||
-                index == 56 || index == 57) {
-                const auto exponent = field(60, 4);
+                index == 56 || index == 57 || separate_opacity || compact_auxiliary) {
+                const auto exponent = field(64, 4);
                 if (exponent.empty() || !(scalar(exponent) > 0.0f)) {
-                    return true;
+                    return unsupported("invalid height exponent");
                 }
                 source.height_exponent = scalar(exponent);
                 if (index != 0) {
-                    const auto gain = field(184, 4);
+                    const auto gain = field(layout.compact_layers ? 184 : 188, 4);
                     if (!gain.empty() && std::isfinite(scalar(gain))) {
                         source.height_gain = scalar(gain);
                     } else if (index != 11) {
-                        return true;
+                        return unsupported("missing height correction gain");
                     }
                 }
             }
-            if (index == 27 || index == 31 || index == 33 || index == 41) {
+            if ((index == 27 && !separate_opacity) || (index == 31 && !compact_additive) || index == 33 ||
+                index == 41) {
                 // 原始 b200 大于等于 4 时将两条附加写入权重都置零。
-                const auto auxiliary = field(200, 4);
+                const auto auxiliary = field(204, 4);
                 if (auxiliary.empty()) {
                     return true;
                 }
@@ -3687,18 +4673,18 @@ namespace qcodex::asset_readers::frostbite {
                     (textures.ao->complete_2d(78) || textures.ao->complete_2d(80) || textures.ao->complete_2d(98));
             };
             const auto root_layer = std::ranges::find(aligned_root_surface_layers, index);
-            if (root_layer != aligned_root_surface_layers.end()) {
+            if (!layout.compact_layers && root_layer != aligned_root_surface_layers.end()) {
                 source.textures = inputs.aligned_root_surfaces[root_layer - aligned_root_surface_layers.begin()];
             } else {
-                for (const auto &[at, texture] : {std::pair{68u, &source.textures.colour},
-                         {index == 4 ? 248u : 72u, &source.textures.ao},
-                         {128u, &source.textures.detail}}) {
+                for (const auto &[at, texture] : {std::pair{72u, &source.textures.colour},
+                         {index == 4 ? 252u : 76u, &source.textures.ao},
+                         {layout.compact_layers ? 128u : 132u, &source.textures.detail}}) {
                     if (!bind(at, *texture)) {
                         return false;
                     }
                 }
             }
-            if (index == 28) {
+            if ((index == 28 && !separate_opacity) || compact_additive) {
                 const auto &[ao, colour, detail] = source.textures;
                 // 原始 b68 的 BC4 默认视图返回 Alpha 1，BC7 sRGB 的 Alpha 仍为线性值。
                 if (!ao || !ao->complete_2d(80) || !colour || (!colour->complete_2d(99) && !colour->complete_2d(80)) ||
@@ -3706,19 +4692,25 @@ namespace qcodex::asset_readers::frostbite {
                     return true;
                 }
             } else if (!complete(source.textures)) {
-                return true;
+                return unsupported(
+                    std::format("incomplete surface inputs or unverified DXGI views (colour {}, normal {}, AO {})",
+                        source.textures.colour ? source.textures.colour->format() : 0u,
+                        source.textures.detail ? source.textures.detail->format() : 0u,
+                        source.textures.ao ? source.textures.ao->format() : 0u));
             }
-            if (index == 45) {
+            if (index == 45 && !compact_auxiliary) {
                 source.opacity = inputs.aligned_construction_opacity;
                 if (!source.opacity || !source.opacity->complete_2d(98)) {
-                    return true;
+                    return unsupported(
+                        std::format("unverified opacity view {}", source.opacity ? source.opacity->format() : 0u));
                 }
             }
-            if (std::ranges::contains(
+            if (!layout.compact_layers &&
+                std::ranges::contains(
                     aligned_distant_surface_projections, index, &TerrainDistantSurfaceProjection::layer)) {
-                for (const auto &[at, texture] : {std::pair{260u, &source.distant_textures.colour},
-                         {index == 50 ? 12u : 264u, &source.distant_textures.ao},
-                         {108u, &source.distant_textures.detail}}) {
+                for (const auto &[at, texture] : {std::pair{264u, &source.distant_textures.colour},
+                         {index == 50 ? 12u : 268u, &source.distant_textures.ao},
+                         {112u, &source.distant_textures.detail}}) {
                     if (!bind(at, *texture)) {
                         return false;
                     }
@@ -3729,25 +4721,37 @@ namespace qcodex::asset_readers::frostbite {
             }
             if ((index == 3 || index == 11 || index == 12 || index == 41 || index == 51 || index == 56 ||
                     index == 57) &&
-                !bind(292, source.detail_overlay)) {
+                !bind(296, source.detail_overlay)) {
                 return false;
             }
             if (index == 8 || index == 26 || index == 30) {
-                if (!bind(120, source.noise)) {
+                if (!bind(layout.compact_layers ? 120 : 124, source.noise)) {
                     return false;
                 }
                 if (!source.noise || (!source.noise->complete_2d(80) && !source.noise->complete_2d(98))) {
                     return true;
                 }
             }
-            if (projected) {
-                if (!bind(64, source.opacity)) {
+            if (separate_opacity || compact_auxiliary) {
+                if (!bind(276, source.detail_overlay)) {
                     return false;
                 }
+                if (!source.detail_overlay || !source.detail_overlay->complete_2d(source.detail_overlay->format())) {
+                    return unsupported("missing or incomplete projected detail texture");
+                }
+            }
+            if (projected) {
+                if (!bind(68, source.opacity)) {
+                    return false;
+                }
+                // %26950、%28312、%29598 仅取 R。遮罩按原生视图和 mip 解码，包括 sRGB 视图的线性化。
                 if (!source.opacity ||
-                    (!source.opacity->complete_2d(78) && !source.opacity->complete_2d(80) &&
-                        !source.opacity->complete_2d(98))) {
-                    return true;
+                    ((separate_opacity || (layout.compact_layers && index == 30))
+                            ? !source.opacity->complete_2d(source.opacity->format())
+                            : (!source.opacity->complete_2d(78) && !source.opacity->complete_2d(80) &&
+                                  !source.opacity->complete_2d(98)))) {
+                    return unsupported(std::format(
+                        "incomplete or unverified opacity view {}", source.opacity ? source.opacity->format() : 0u));
                 }
             }
             output = source;
@@ -3760,7 +4764,7 @@ namespace qcodex::asset_readers::frostbite {
             if (layer.ambiguous || baked.ambiguous) {
                 return {};
             }
-            constexpr std::array fields{std::array{244u, 32u, 84u, 288u}, std::array{276u, 192u, 228u, 284u}};
+            constexpr std::array fields{std::array{248u, 32u, 88u, 292u}, std::array{280u, 196u, 232u, 288u}};
             std::array<TerrainBakedNormalWave, 2> waves;
             for (std::size_t index = 0; index < waves.size(); ++index) {
                 std::array<float, 4> values;
@@ -3789,10 +4793,14 @@ namespace qcodex::asset_readers::frostbite {
             }
             std::array<float, 5> components;
             std::size_t position = 0;
-            constexpr std::pair<unsigned, unsigned> overlay_fields[]{{204, 8}, {232, 4}, {8, 4}, {212, 4}};
-            constexpr std::pair<unsigned, unsigned> fixed_fields[]{{196, 8}, {220, 4}, {8, 4}, {204, 4}};
-            const auto fields =
-                layout.fixed_height_headers.front().empty() ? std::span(overlay_fields) : std::span(fixed_fields);
+            constexpr std::pair<unsigned, unsigned> overlay_fields[]{{208, 8}, {236, 4}, {8, 4}, {216, 4}};
+            constexpr std::pair<unsigned, unsigned> fixed_fields[]{{200, 8}, {224, 4}, {8, 4}, {208, 4}};
+            constexpr std::pair<unsigned, unsigned> compact_fields[]{{220, 8}, {240, 4}, {8, 4}, {228, 4}};
+            constexpr std::pair<unsigned, unsigned> scatter_fields[]{{208, 8}, {228, 4}, {8, 4}, {216, 4}};
+            const auto fields = layout.scatter_type_selection ? std::span(scatter_fields)
+                : layout.compact_layers                       ? std::span(compact_fields)
+                : layout.fixed_height_headers.front().empty() ? std::span(overlay_fields)
+                                                              : std::span(fixed_fields);
             for (const auto &[offset, size] : fields) {
                 const auto field = terrain_field_at(layout, offset, size, false);
                 if (!field) {
@@ -3814,7 +4822,7 @@ namespace qcodex::asset_readers::frostbite {
             return TerrainBaseDisplacement{{components[0], components[1]}, components[2], components[3], components[4]};
         }
 
-        /** @brief 绑定普通图层的原始高度纹理，固定根纹理分支使用其 Alpha 分量。 */
+        /** @brief 绑定普通图层的原始高度纹理，固定根纹理分支按所属程序选择通道。 */
         bool terrain_height_layer(ContentRead &read,
             const asset::AssetRef &scope,
             const TerrainComputeLayout &layout,
@@ -3823,13 +4831,14 @@ namespace qcodex::asset_readers::frostbite {
             std::optional<TerrainBaseDisplacement> &output,
             std::map<std::string, std::size_t> &unavailable,
             diagnostics::Failure &failure,
-            const View *root_height = nullptr) {
+            const View *root_height = nullptr,
+            std::uint32_t root_channel = 3) {
             auto decoded = terrain_height_parameters(layout, layer);
             if (!decoded) {
                 return true;
             }
             if (root_height) {
-                decoded->height_channel = 3;
+                decoded->height_channel = root_channel;
                 if (!read_projected_texture(
                         read, scope, false, *root_height, inputs, decoded->height, unavailable, failure)) {
                     return false;
@@ -3840,7 +4849,7 @@ namespace qcodex::asset_readers::frostbite {
                            layout,
                            layer,
                            nullptr,
-                           120,
+                           124,
                            inputs,
                            decoded->height,
                            unavailable,
@@ -3864,18 +4873,18 @@ namespace qcodex::asset_readers::frostbite {
                 return true;
             }
             const auto &layer = *layers.layers[48];
-            const auto amplitude = terrain_scalar(layers.layout, layer, 136);
+            const auto amplitude = terrain_scalar(layers.layout, layer, 140);
             if (!amplitude) {
                 return true;
             }
             TerrainGeneratedDisplacement values;
             values.amplitude = *amplitude;
-            const std::pair<unsigned, TerrainProjectedTexture **> fields[]{{120, &values.base_blue},
-                {100, &values.alternate_blue},
-                {228, &values.base_coverage},
+            const std::pair<unsigned, TerrainProjectedTexture **> fields[]{{124, &values.base_blue},
+                {104, &values.alternate_blue},
+                {232, &values.base_coverage},
                 {12, &values.alternate_coverage},
-                {64, &values.base_colour},
-                {240, &values.alternate_colour}};
+                {68, &values.base_colour},
+                {244, &values.alternate_colour}};
             for (const auto &[offset, destination] : fields) {
                 if (!bind_projected_texture(read,
                         scope,
@@ -3924,8 +4933,8 @@ namespace qcodex::asset_readers::frostbite {
                     continue;
                 }
                 const auto &layer = *layers.layers[selector];
-                const auto center = terrain_scalar(layers.layout, layer, 160);
-                const auto width = terrain_scalar(layers.layout, layer, 92);
+                const auto center = terrain_scalar(layers.layout, layer, 164);
+                const auto width = terrain_scalar(layers.layout, layer, 96);
                 if (!center || !width) {
                     continue;
                 }
@@ -3936,7 +4945,7 @@ namespace qcodex::asset_readers::frostbite {
                         layers.layout,
                         layer,
                         nullptr,
-                        124,
+                        128,
                         inputs,
                         texture,
                         unavailable,
@@ -3949,10 +4958,10 @@ namespace qcodex::asset_readers::frostbite {
                     bound.noise = noise;
                     bound.center = *center;
                     bound.width = *width;
-                    const auto alternate_center = terrain_scalar(layers.layout, layer, 164);
-                    const auto alternate_width = terrain_scalar(layers.layout, layer, 96);
-                    const auto gain = terrain_scalar(layers.layout, layer, 176);
-                    const auto exponent = terrain_scalar(layers.layout, layer, 56);
+                    const auto alternate_center = terrain_scalar(layers.layout, layer, 168);
+                    const auto alternate_width = terrain_scalar(layers.layout, layer, 100);
+                    const auto gain = terrain_scalar(layers.layout, layer, 180);
+                    const auto exponent = terrain_scalar(layers.layout, layer, 60);
                     if (alternate_center && alternate_width && gain && exponent) {
                         bound.alternate_center = *alternate_center;
                         bound.alternate_width = *alternate_width;
@@ -3966,7 +4975,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layers.layout,
                                 layer,
                                 nullptr,
-                                100,
+                                104,
                                 inputs,
                                 bound.alternate,
                                 unavailable,
@@ -3977,12 +4986,12 @@ namespace qcodex::asset_readers::frostbite {
                         gravel.detail = bound.base ? bound.base->height : nullptr;
                         edge.detail = bound.alternate;
                         fine.detail = bound.surface;
-                        const std::pair<std::uint32_t, TerrainProjectedTexture **> fields[]{{64, &gravel.colour},
-                            {68, &gravel.ao},
-                            {240, &edge.colour},
-                            {244, &edge.ao},
-                            {104, &fine.colour},
-                            {108, &fine.ao}};
+                        const std::pair<std::uint32_t, TerrainProjectedTexture **> fields[]{{68, &gravel.colour},
+                            {72, &gravel.ao},
+                            {244, &edge.colour},
+                            {248, &edge.ao},
+                            {108, &fine.colour},
+                            {112, &fine.ao}};
                         for (const auto &[field, out] : fields) {
                             if (!bind_projected_texture(read,
                                     scope,
@@ -4039,9 +5048,9 @@ namespace qcodex::asset_readers::frostbite {
                     continue;
                 }
                 const auto &layer = *layers.layers[index];
-                const auto exponent = terrain_scalar(layers.layout, layer, 56);
-                const auto gain = terrain_scalar(layers.layout, layer, 176);
-                const auto response = route == 0 ? std::optional{1.0f} : terrain_scalar(layers.layout, layer, 172);
+                const auto exponent = terrain_scalar(layers.layout, layer, 60);
+                const auto gain = terrain_scalar(layers.layout, layer, 180);
+                const auto response = route == 0 ? std::optional{1.0f} : terrain_scalar(layers.layout, layer, 176);
                 if (!exponent || !gain || !response) {
                     continue;
                 }
@@ -4094,9 +5103,9 @@ namespace qcodex::asset_readers::frostbite {
             diagnostics::Failure &failure) {
             const auto overlay = index == 1 || index == 18 || index == 30
                 ? std::optional{0.0f}
-                : terrain_scalar(layout, layer, index == 5 || index == 17 ? 220 : 36);
-            const auto ao = terrain_field_at(layout, 68, 4, true);
-            const auto colour = terrain_field_at(layout, 64, 4, true);
+                : terrain_scalar(layout, layer, index == 5 || index == 17 ? 224 : 40);
+            const auto ao = terrain_field_at(layout, 72, 4, true);
+            const auto colour = terrain_field_at(layout, 68, 4, true);
             if (!overlay || !ao || !colour) {
                 return true;
             }
@@ -4126,7 +5135,7 @@ namespace qcodex::asset_readers::frostbite {
                         layout,
                         layer,
                         nullptr,
-                        112,
+                        116,
                         inputs,
                         surface.colour_modulation,
                         unavailable,
@@ -4138,9 +5147,9 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             if (index == 30) {
-                const auto colour_gain = terrain_scalar(layout, layer, 252);
+                const auto colour_gain = terrain_scalar(layout, layer, 256);
                 const auto smoothness_gain = terrain_scalar(layout, layer, 28);
-                const auto ao_gain = terrain_scalar(layout, layer, 236);
+                const auto ao_gain = terrain_scalar(layout, layer, 240);
                 const auto alpha_gain = terrain_scalar(layout, layer, 0);
                 if (!colour_gain || !smoothness_gain || !ao_gain || !alpha_gain) {
                     return true;
@@ -4149,8 +5158,8 @@ namespace qcodex::asset_readers::frostbite {
                     TerrainSurfaceProductWeights{*colour_gain, *smoothness_gain, *ao_gain, *alpha_gain};
             }
             if (index == 5 || index == 17) {
-                const auto upper = terrain_scalar(layout, layer, 224);
-                const auto tint = terrain_field_at(layout, 276, 12, false);
+                const auto upper = terrain_scalar(layout, layer, 228);
+                const auto tint = terrain_field_at(layout, 280, 12, false);
                 if (!upper || !tint || !layer.values[*tint] || layer.values[*tint]->size() != 12) {
                     return true;
                 }
@@ -4171,19 +5180,19 @@ namespace qcodex::asset_readers::frostbite {
             }
             if (index == 1 || index == 2 || index == 3 || index == 9 || index == 18 || index == 19 ||
                 (index >= 31 && index <= 33) || index == 46 || index == 47) {
-                const auto tint = terrain_field_at(layout, 276, 12, false);
+                const auto tint = terrain_field_at(layout, 280, 12, false);
                 if (!tint || !layer.values[*tint] || layer.values[*tint]->size() != 12) {
                     return true;
                 }
                 surface.remap_colour_map_red = index == 9;
                 surface.tint_only = index == 18;
                 if (!surface.remap_colour_map_red && !surface.tint_only && !surface.colour_modulation) {
-                    const auto flags = terrain_field_at(layout, 168, 4, false);
+                    const auto flags = terrain_field_at(layout, 172, 4, false);
                     if (!flags || !layer.values[*flags] || layer.values[*flags]->size() != 4) {
                         return true;
                     }
                     if (little<std::uint32_t>(*layer.values[*flags], 0)) {
-                        const auto desaturation = terrain_scalar(layout, layer, 140);
+                        const auto desaturation = terrain_scalar(layout, layer, 144);
                         if (!desaturation) {
                             return true;
                         }
@@ -4233,7 +5242,7 @@ namespace qcodex::asset_readers::frostbite {
                         layers.layout,
                         layer,
                         nullptr,
-                        260,
+                        264,
                         inputs,
                         source->detail_overlay,
                         unavailable,
@@ -4246,10 +5255,10 @@ namespace qcodex::asset_readers::frostbite {
                 if (route == 0) {
                     source->optics = TerrainSurfaceGains{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
                 } else {
-                    const auto colour = terrain_scalar(layers.layout, layer, 252);
+                    const auto colour = terrain_scalar(layers.layout, layer, 256);
                     const auto smoothness = terrain_scalar(layers.layout, layer, 28);
-                    const auto normal = terrain_scalar(layers.layout, layer, 148);
-                    const auto ao = terrain_scalar(layers.layout, layer, 236);
+                    const auto normal = terrain_scalar(layers.layout, layer, 152);
+                    const auto ao = terrain_scalar(layers.layout, layer, 240);
                     const auto alpha = terrain_scalar(layers.layout, layer, 0);
                     if (colour && smoothness && normal && ao && alpha) {
                         source->optics =
@@ -4274,11 +5283,11 @@ namespace qcodex::asset_readers::frostbite {
             }
             const auto &layer = *layers.layers[index];
             const auto &layout = layers.layout;
-            const auto overlay = terrain_scalar(layout, layer, 36);
-            const auto near_ao = terrain_field_at(layout, 68, 4, true);
-            const auto near_colour = terrain_field_at(layout, 64, 4, true);
-            const auto distant_ao = terrain_field_at(layout, 244, 4, true);
-            const auto distant_colour = terrain_field_at(layout, 240, 4, true);
+            const auto overlay = terrain_scalar(layout, layer, 40);
+            const auto near_ao = terrain_field_at(layout, 72, 4, true);
+            const auto near_colour = terrain_field_at(layout, 68, 4, true);
+            const auto distant_ao = terrain_field_at(layout, 248, 4, true);
+            const auto distant_colour = terrain_field_at(layout, 244, 4, true);
             if (!overlay || !near_ao || !near_colour || !distant_ao || !distant_colour) {
                 return true;
             }
@@ -4332,7 +5341,7 @@ namespace qcodex::asset_readers::frostbite {
                 }
             } else if (index != 34) {
                 if (!bind_projected_texture(
-                        read, scope, scope, layout, layer, nullptr, 112, inputs, modulation, unavailable, failure)) {
+                        read, scope, scope, layout, layer, nullptr, 116, inputs, modulation, unavailable, failure)) {
                     return false;
                 }
                 if (!modulation || !modulation->complete_2d(98)) {
@@ -4341,13 +5350,13 @@ namespace qcodex::asset_readers::frostbite {
             }
             TerrainDynamicDistanceSurface surface{*near, *distant, modulation, tint, *overlay};
             if (index == 34) {
-                const auto flags = terrain_field_at(layout, 168, 4, false);
-                const auto colour_tint = terrain_field_at(layout, 276, 12, false);
+                const auto flags = terrain_field_at(layout, 172, 4, false);
+                const auto colour_tint = terrain_field_at(layout, 280, 12, false);
                 if (!flags || !colour_tint || value(*flags).size() != 4 || value(*colour_tint).size() != 12) {
                     return true;
                 }
                 if (little<std::uint32_t>(value(*flags), 0)) {
-                    const auto desaturation = terrain_scalar(layout, layer, 140);
+                    const auto desaturation = terrain_scalar(layout, layer, 144);
                     if (!desaturation) {
                         return true;
                     }
@@ -4379,10 +5388,10 @@ namespace qcodex::asset_readers::frostbite {
                 return true;
             }
             const auto &layer = *layers.layers[8];
-            const auto offset = terrain_field_at(layers.layout, 204, 8, false);
-            const auto scale = terrain_scalar(layers.layout, layer, 232);
-            const auto overlay = terrain_scalar(layers.layout, layer, 36);
-            const auto gain = terrain_scalar(layers.layout, layer, 252);
+            const auto offset = terrain_field_at(layers.layout, 208, 8, false);
+            const auto scale = terrain_scalar(layers.layout, layer, 236);
+            const auto overlay = terrain_scalar(layers.layout, layer, 40);
+            const auto gain = terrain_scalar(layers.layout, layer, 256);
             if (!offset || !layer.values[*offset] || layer.values[*offset]->size() != 8 || !scale || !overlay ||
                 !gain) {
                 return true;
@@ -4402,7 +5411,7 @@ namespace qcodex::asset_readers::frostbite {
                     layers.layout,
                     layer,
                     nullptr,
-                    64,
+                    68,
                     inputs,
                     source.near_colour,
                     unavailable,
@@ -4413,7 +5422,7 @@ namespace qcodex::asset_readers::frostbite {
                     layers.layout,
                     layer,
                     nullptr,
-                    240,
+                    244,
                     inputs,
                     source.distant_colour,
                     unavailable,
@@ -4485,8 +5494,8 @@ namespace qcodex::asset_readers::frostbite {
                         continue;
                     }
                     const auto &layer = *layers.layers[index];
-                    const auto scale = terrain_scalar(layers.layout, layer, 220);
-                    const auto field = terrain_field_at(layers.layout, 196, 8, false);
+                    const auto scale = terrain_scalar(layers.layout, layer, 224);
+                    const auto field = terrain_field_at(layers.layout, 200, 8, false);
                     if (!scale || *scale <= 0.0f || !field || !layer.values[*field] || layer.ambiguous) {
                         continue;
                     }
@@ -4507,13 +5516,13 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     material.smoothness = material.colour;
                     if (index != 46) {
-                        const auto grey = terrain_field_at(layers.layout, 164, 4, false);
-                        const auto tint = terrain_field_at(layers.layout, 260, 12, false);
+                        const auto grey = terrain_field_at(layers.layout, 168, 4, false);
+                        const auto tint = terrain_field_at(layers.layout, 264, 12, false);
                         if (!grey || !layer.values[*grey] || !tint || !layer.values[*tint] || references[1].empty()) {
                             continue;
                         }
                         const auto desaturation = little<std::uint32_t>(*layer.values[*grey], 0)
-                            ? terrain_scalar(layers.layout, layer, 136)
+                            ? terrain_scalar(layers.layout, layer, 140)
                             : std::optional{0.0f};
                         if (!desaturation) {
                             continue;
@@ -4543,7 +5552,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layers.layout,
                                 layer,
                                 nullptr,
-                                244,
+                                248,
                                 inputs,
                                 material.detail,
                                 unavailable,
@@ -4555,10 +5564,10 @@ namespace qcodex::asset_readers::frostbite {
                         }
                     } else if (index == 44) {
                         const auto center = terrain_scalar(layers.layout, layer, 8);
-                        const auto width = terrain_scalar(layers.layout, layer, 204);
-                        const auto exponent = terrain_scalar(layers.layout, layer, 56);
-                        const auto gain = terrain_scalar(layers.layout, layer, 172);
-                        const auto colour_map = terrain_scalar(layers.layout, layer, 36);
+                        const auto width = terrain_scalar(layers.layout, layer, 208);
+                        const auto exponent = terrain_scalar(layers.layout, layer, 60);
+                        const auto gain = terrain_scalar(layers.layout, layer, 176);
+                        const auto colour_map = terrain_scalar(layers.layout, layer, 40);
                         if (!center || !width || !exponent || !gain || !colour_map) {
                             continue;
                         }
@@ -4609,15 +5618,15 @@ namespace qcodex::asset_readers::frostbite {
                         }
                         if (index == 13 && inputs.early_surfaces[surface_index]) {
                             // 粗级别的三条独立绑定须解析到与已读取根槽相同的源纹理。
-                            const auto same_texture = [&](std::uint32_t offset, View identity) {
+                            const auto same_texture = [&](std::uint32_t offset, View texture_identity) {
                                 const auto field = terrain_field_at(layers.layout, offset, 4, true);
                                 return field && layer.values[*field] &&
-                                    std::ranges::equal(*layer.values[*field], identity);
+                                    std::ranges::equal(*layer.values[*field], texture_identity);
                             };
                             const auto &images = layers.early_surface_textures[surface_index];
-                            if (!same_texture(228, images[1]) ||
-                                !same_texture(100, layers.fixed_height_textures[slot]) ||
-                                !same_texture(232, images[0])) {
+                            if (!same_texture(232, images[1]) ||
+                                !same_texture(104, layers.fixed_height_textures[slot]) ||
+                                !same_texture(236, images[0])) {
                                 inputs.early_surfaces[surface_index].reset();
                             }
                         }
@@ -4629,7 +5638,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layers.layout,
                                 layer,
                                 nullptr,
-                                244,
+                                248,
                                 inputs,
                                 inputs.early_surface_details[surface_index],
                                 unavailable,
@@ -4643,7 +5652,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layers.layout,
                                 layer,
                                 nullptr,
-                                112,
+                                116,
                                 inputs,
                                 inputs.early_surface_colour_noise[surface_index],
                                 unavailable,
@@ -4657,10 +5666,10 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     const auto linear =
                         index == 2 || index == 18 || index == 21 || index == 23 || index == 25 || index == 45;
-                    const auto exponent = linear ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 56);
-                    const auto gain = linear ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 172);
+                    const auto exponent = linear ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 60);
+                    const auto gain = linear ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 176);
                     const auto displacement_gain =
-                        index == 25 ? terrain_scalar(layers.layout, layer, 168) : std::optional{1.0f};
+                        index == 25 ? terrain_scalar(layers.layout, layer, 172) : std::optional{1.0f};
                     if (exponent && gain && displacement_gain) {
                         TerrainTransitionDisplacement transition{};
                         transition.surface = *surface;
@@ -4733,7 +5742,7 @@ namespace qcodex::asset_readers::frostbite {
                             layers.layout,
                             layer,
                             nullptr,
-                            116,
+                            120,
                             inputs,
                             transition.surface.height,
                             unavailable,
@@ -4744,7 +5753,7 @@ namespace qcodex::asset_readers::frostbite {
                         inputs.transition_displacements[breakup_layer] = transition;
                         if (!layers.layout.early_surface_headers.front().front().empty()) {
                             TerrainLayerSurface appearance{nullptr, nullptr, transition.surface.height};
-                            if (!surface_textures(layer, 64, 68, appearance)) {
+                            if (!surface_textures(layer, 68, 72, appearance)) {
                                 return false;
                             }
                             if (appearance.colour && appearance.colour->complete_2d(99) && appearance.ao &&
@@ -4764,10 +5773,10 @@ namespace qcodex::asset_readers::frostbite {
                     const auto &layer = *layers.layers[instance_height_layer];
                     const auto surface = terrain_height_parameters(layers.layout, layer);
                     const auto direct = profile == TerrainTransitionProfile::fixed_texture_additive;
-                    const auto exponent = direct ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 56);
-                    const auto gain = direct ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 172);
+                    const auto exponent = direct ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 60);
+                    const auto gain = direct ? std::optional{0.0f} : terrain_scalar(layers.layout, layer, 176);
                     const auto displacement_gain = direct || profile == TerrainTransitionProfile::layer30
-                        ? terrain_scalar(layers.layout, layer, 168)
+                        ? terrain_scalar(layers.layout, layer, 172)
                         : std::optional{1.0f};
                     if (surface && exponent && gain && displacement_gain) {
                         TerrainTransitionDisplacement transition{};
@@ -4783,7 +5792,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layers.layout,
                                 layer,
                                 nullptr,
-                                116,
+                                120,
                                 inputs,
                                 transition.surface.height,
                                 unavailable,
@@ -4798,7 +5807,7 @@ namespace qcodex::asset_readers::frostbite {
                                 instance_height_layer == 43) &&
                             transition.surface.height && !layers.layout.early_surface_headers.front().front().empty()) {
                             TerrainLayerSurface near{nullptr, nullptr, transition.surface.height};
-                            if (!surface_textures(layer, 64, 68, near)) {
+                            if (!surface_textures(layer, 68, 72, near)) {
                                 return false;
                             }
                             if (!near.colour || !near.colour->complete_2d(99) || !near.ao ||
@@ -4819,7 +5828,7 @@ namespace qcodex::asset_readers::frostbite {
                                         layers.layout,
                                         layer,
                                         nullptr,
-                                        244,
+                                        248,
                                         inputs,
                                         detail,
                                         unavailable,
@@ -4832,13 +5841,13 @@ namespace qcodex::asset_readers::frostbite {
                                 continue;
                             }
                             if (instance_height_layer == 42 || instance_height_layer == 43) {
-                                const auto colour = terrain_scalar(layers.layout, layer, 236);
+                                const auto colour = terrain_scalar(layers.layout, layer, 240);
                                 const auto smoothness = terrain_scalar(layers.layout, layer, 28);
-                                const auto normal = terrain_scalar(layers.layout, layer, 144);
-                                const auto occlusion = terrain_scalar(layers.layout, layer, 224);
+                                const auto normal = terrain_scalar(layers.layout, layer, 148);
+                                const auto occlusion = terrain_scalar(layers.layout, layer, 228);
                                 const auto colour_alpha = terrain_scalar(layers.layout, layer, 0);
                                 const auto colour_map = instance_height_layer == 42
-                                    ? terrain_scalar(layers.layout, layer, 36)
+                                    ? terrain_scalar(layers.layout, layer, 40)
                                     : std::optional{0.0f};
                                 if (colour && smoothness && normal && occlusion && colour_alpha && colour_map) {
                                     TerrainAlignedLayerSurface material{};
@@ -4862,14 +5871,14 @@ namespace qcodex::asset_readers::frostbite {
                                 continue;
                             }
                             TerrainLayerSurface distant{};
-                            if (!surface_textures(layer, 228, 232, distant) ||
+                            if (!surface_textures(layer, 232, 236, distant) ||
                                 !bind_projected_texture(read,
                                     scope,
                                     scope,
                                     layers.layout,
                                     layer,
                                     nullptr,
-                                    100,
+                                    104,
                                     inputs,
                                     distant.detail,
                                     unavailable,
@@ -4901,7 +5910,7 @@ namespace qcodex::asset_readers::frostbite {
                             continue;
                         }
                         const auto &layer = *layers.layers[index];
-                        const auto exponent = terrain_scalar(layers.layout, layer, 56);
+                        const auto exponent = terrain_scalar(layers.layout, layer, 60);
                         if (exponent && *exponent > 0.0f &&
                             !bind_projected_texture(read,
                                 scope,
@@ -4909,7 +5918,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layers.layout,
                                 layer,
                                 nullptr,
-                                120,
+                                124,
                                 inputs,
                                 inputs.fixed_supplement.height[route],
                                 unavailable,
@@ -4925,9 +5934,9 @@ namespace qcodex::asset_readers::frostbite {
                         continue;
                     }
                     const auto &layer = *layers.layers[index];
-                    const auto scale = terrain_scalar(layers.layout, layer, 220);
+                    const auto scale = terrain_scalar(layers.layout, layer, 224);
                     const auto center = terrain_scalar(layers.layout, layer, 8);
-                    const auto width = terrain_scalar(layers.layout, layer, 204);
+                    const auto width = terrain_scalar(layers.layout, layer, 208);
                     if (!scale || !center || !width) {
                         continue;
                     }
@@ -4956,10 +5965,10 @@ namespace qcodex::asset_readers::frostbite {
                             continue;
                         }
                         TerrainLayerSurface distant{};
-                        for (const auto &[offset, texture] : {std::pair{100u, &distant.detail},
-                                 {228u, &distant.colour},
-                                 {232u, &distant.ao},
-                                 {244u, &inputs.early_surface_details[surface_index]}}) {
+                        for (const auto &[offset, texture] : {std::pair{104u, &distant.detail},
+                                 {232u, &distant.colour},
+                                 {236u, &distant.ao},
+                                 {248u, &inputs.early_surface_details[surface_index]}}) {
                             if (!bind_projected_texture(read,
                                     scope,
                                     scope,
@@ -5077,22 +6086,22 @@ namespace qcodex::asset_readers::frostbite {
                 float gain = 1.0f;
                 float gradient_scale = 1.0f;
             };
-            constexpr NormalInput normal_inputs[]{{1, 260, 2.0f, 3.0f, 4.0f, true},
-                {2, 260, 3.0f, 3.0f, 4.0f, true},
-                {6, 100, 0.05f, 1.0f, 3.0f, false},
-                {11, 100, 0.035f, 3.0f, 1.0f, false},
-                {12, 100, 0.0125f, 2.0f, 1.0f, false},
-                {13, 100, 0.015f, 2.0f, 1.0f, false},
-                {15, 260, 3.0f, 3.0f, 4.0f, true},
-                {18, 260, 2.0f, 3.0f, 4.0f, true},
-                {19, 260, 2.0f, 3.0f, 4.0f, true},
+            constexpr NormalInput normal_inputs[]{{1, 264, 2.0f, 3.0f, 4.0f, true},
+                {2, 264, 3.0f, 3.0f, 4.0f, true},
+                {6, 104, 0.05f, 1.0f, 3.0f, false},
+                {11, 104, 0.035f, 3.0f, 1.0f, false},
+                {12, 104, 0.0125f, 2.0f, 1.0f, false},
+                {13, 104, 0.015f, 2.0f, 1.0f, false},
+                {15, 264, 3.0f, 3.0f, 4.0f, true},
+                {18, 264, 2.0f, 3.0f, 4.0f, true},
+                {19, 264, 2.0f, 3.0f, 4.0f, true},
                 // 1321844c 与 09a7986e 读取 Set2 +260，先加 X/Z，再写原过渡半字。
-                {31, 260, 0.5f, 3.0f, 4.0f, true, 0.5f},
-                {32, 260, 0.5f, 3.0f, 4.0f, true, 0.5f},
-                {33, 260, 0.5f, 3.0f, 4.0f, true, 0.5f},
+                {31, 264, 0.5f, 3.0f, 4.0f, true, 0.5f},
+                {32, 264, 0.5f, 3.0f, 4.0f, true, 0.5f},
+                {33, 264, 0.5f, 3.0f, 4.0f, true, 0.5f},
                 // 第 34 层在较粗级别以 +100 替换近处 +120 的三次采样法线。
                 // 原始坐标使用 XZ × .02，SampleGrad 用 XZ × .01 的相邻差。
-                {34, 100, 0.02f, 2.0f, 1.0f, false, 1.0f, 0.5f}};
+                {34, 104, 0.02f, 2.0f, 1.0f, false, 1.0f, 0.5f}};
             for (const auto &[index, profile] : profiles) {
                 if (index >= layers.layers.size() || !layers.layers[index] || layers.layers[index]->ambiguous) {
                     continue;
@@ -5100,10 +6109,10 @@ namespace qcodex::asset_readers::frostbite {
                 const auto &layer = *layers.layers[index];
                 const auto linear = profile == TerrainTransitionProfile::height_overlay ||
                     profile == TerrainTransitionProfile::height_threshold || index == 5 || index == 12 || index == 13;
-                const auto exponent = linear ? std::optional<float>{0.0f} : terrain_scalar(layers.layout, layer, 56);
-                const auto gain = linear ? std::optional<float>{0.0f} : terrain_scalar(layers.layout, layer, 176);
+                const auto exponent = linear ? std::optional<float>{0.0f} : terrain_scalar(layers.layout, layer, 60);
+                const auto gain = linear ? std::optional<float>{0.0f} : terrain_scalar(layers.layout, layer, 180);
                 const auto displacement_gain =
-                    index == 30 ? terrain_scalar(layers.layout, layer, 172) : std::optional<float>{1.0f};
+                    index == 30 ? terrain_scalar(layers.layout, layer, 176) : std::optional<float>{1.0f};
                 if (!exponent || !gain || !displacement_gain) {
                     continue;
                 }
@@ -5124,7 +6133,7 @@ namespace qcodex::asset_readers::frostbite {
                 const auto needs_opacity = index >= 31 && index <= 33;
                 if (needs_opacity &&
                     !bind_projected_texture(
-                        read, scope, scope, layers.layout, layer, nullptr, 60, inputs, opacity, unavailable, failure)) {
+                        read, scope, scope, layers.layout, layer, nullptr, 64, inputs, opacity, unavailable, failure)) {
                     return false;
                 }
                 const auto needs_overlay = index == 6 || index == 12 || index == 13;
@@ -5144,7 +6153,7 @@ namespace qcodex::asset_readers::frostbite {
                         *surface, opacity, *exponent, *gain, profile, overlay);
                     transition.displacement_gain = *displacement_gain;
                     if (index == 30) {
-                        transition.additive_normal_gain = terrain_scalar(layers.layout, layer, 148);
+                        transition.additive_normal_gain = terrain_scalar(layers.layout, layer, 152);
                         transition.prepares_normals = transition.additive_normal_gain.has_value();
                     }
                     const auto normal = std::ranges::find(normal_inputs, index, &NormalInput::layer);
@@ -5223,18 +6232,18 @@ namespace qcodex::asset_readers::frostbite {
                         read, scope, false, layers.root_textures[12], inputs, variation, unavailable, failure)) {
                     return false;
                 }
-                const auto exponent = terrain_scalar(layers.layout, layer, 56);
-                const auto gain = terrain_scalar(layers.layout, layer, 176);
-                const auto normal_gain = terrain_scalar(layers.layout, layer, 148);
+                const auto exponent = terrain_scalar(layers.layout, layer, 60);
+                const auto gain = terrain_scalar(layers.layout, layer, 180);
+                const auto normal_gain = terrain_scalar(layers.layout, layer, 152);
                 if (source && variation && exponent && gain && normal_gain) {
                     auto &prepared = inputs.layer39_normal.emplace(*source, variation, *exponent, *gain, *normal_gain);
-                    const auto colour_map = terrain_scalar(layers.layout, layer, 36);
-                    const auto colour_gain = terrain_scalar(layers.layout, layer, 252);
+                    const auto colour_map = terrain_scalar(layers.layout, layer, 40);
+                    const auto colour_gain = terrain_scalar(layers.layout, layer, 256);
                     const auto smoothness_gain = terrain_scalar(layers.layout, layer, 28);
-                    const auto ao_gain = terrain_scalar(layers.layout, layer, 236);
+                    const auto ao_gain = terrain_scalar(layers.layout, layer, 240);
                     const auto alpha_gain = terrain_scalar(layers.layout, layer, 0);
-                    const auto ao = terrain_field_at(layers.layout, 68, 4, true);
-                    const auto colour = terrain_field_at(layers.layout, 64, 4, true);
+                    const auto ao = terrain_field_at(layers.layout, 72, 4, true);
+                    const auto colour = terrain_field_at(layers.layout, 68, 4, true);
                     if (colour_map && colour_gain && smoothness_gain && ao_gain && alpha_gain && ao && colour) {
                         std::optional<TerrainLayerSurface> textures;
                         TerrainProjectedTexture *palette = nullptr;
@@ -5268,11 +6277,11 @@ namespace qcodex::asset_readers::frostbite {
                     continue;
                 }
                 const auto &layer = *layers.layers[index];
-                const auto scale = terrain_scalar(layers.layout, layer, 232);
+                const auto scale = terrain_scalar(layers.layout, layer, 236);
                 const auto center = terrain_scalar(layers.layout, layer, 8);
-                const auto width = terrain_scalar(layers.layout, layer, 212);
-                const auto height_gain = terrain_scalar(layers.layout, layer, 172);
-                const auto normal_gain = terrain_scalar(layers.layout, layer, 148);
+                const auto width = terrain_scalar(layers.layout, layer, 216);
+                const auto height_gain = terrain_scalar(layers.layout, layer, 176);
+                const auto normal_gain = terrain_scalar(layers.layout, layer, 152);
                 if (scale && center && width && (index == 7 || *width > 0.0f) && height_gain && normal_gain) {
                     TerrainProjectedTexture *height = nullptr;
                     if (!bind_projected_texture(read,
@@ -5281,7 +6290,7 @@ namespace qcodex::asset_readers::frostbite {
                             layers.layout,
                             layer,
                             nullptr,
-                            120,
+                            124,
                             inputs,
                             height,
                             unavailable,
@@ -5295,12 +6304,12 @@ namespace qcodex::asset_readers::frostbite {
                         if (!layers.layout.generated_samplers_clamp) {
                             continue;
                         }
-                        const auto colour_gain = terrain_scalar(layers.layout, layer, 252);
+                        const auto colour_gain = terrain_scalar(layers.layout, layer, 256);
                         const auto smoothness_gain = terrain_scalar(layers.layout, layer, 28);
-                        const auto ao_gain = terrain_scalar(layers.layout, layer, 236);
+                        const auto ao_gain = terrain_scalar(layers.layout, layer, 240);
                         const auto alpha_gain = terrain_scalar(layers.layout, layer, 0);
-                        const auto ao = terrain_field_at(layers.layout, 68, 4, true);
-                        const auto colour = terrain_field_at(layers.layout, 64, 4, true);
+                        const auto ao = terrain_field_at(layers.layout, 72, 4, true);
+                        const auto colour = terrain_field_at(layers.layout, 68, 4, true);
                         if (!colour_gain || !smoothness_gain || !ao_gain || !alpha_gain || !ao || !colour) {
                             continue;
                         }
@@ -5324,6 +6333,205 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
+        /** @brief 从 288 字节排列读取正高度生成层的两组声明。前置字段已经合并根参数与本层覆盖。 */
+        bool bind_scatter_auxiliary(ContentRead &read,
+            const asset::AssetRef &scope,
+            const asset::AssetRef &owner,
+            const TerrainComputeLayout &layout,
+            const TerrainFieldValues &fields,
+            unsigned id,
+            TerrainDecalInputs &inputs,
+            std::map<std::string, std::size_t> &issues,
+            diagnostics::Failure &failure) {
+            // 17d7d966 %37793..37826、%38235、%38403..38430，第二组从 %39024 开始。
+            TerrainAlignedLayerSurface source{};
+            const auto offset = terrain_field_at(layout, 208, 8, false);
+            const auto angle = terrain_scalar(layout, fields, 32);
+            source.height_gain = terrain_scalar(layout, fields, 180);
+            if (!offset || !fields.values[*offset] || !angle || !source.height_gain) {
+                ++issues[std::format("Layer {} missing projection or height gain", id)];
+                return true;
+            }
+            const auto position = *fields.values[*offset];
+            source.offset = {std::bit_cast<float>(little<std::uint32_t>(position, 0)),
+                std::bit_cast<float>(little<std::uint32_t>(position, 4))};
+            if (!std::isfinite(source.offset[0]) || !std::isfinite(source.offset[1])) {
+                ++issues[std::format("Layer {} has a nonfinite projection", id)];
+                return true;
+            }
+            source.angle = *angle * 0x1.1df46ap-6f;
+            for (auto [at, output] : {std::pair{228u, &source.scale},
+                     {40u, &source.color_map_weight},
+                     {8u, &source.height_center},
+                     {216u, &source.height_width},
+                     {60u, &source.height_exponent}}) {
+                const auto value = terrain_scalar(layout, fields, at);
+                if (!value) {
+                    ++issues[std::format("Layer {} missing scalar at +{}", id, at)];
+                    return true;
+                }
+                *output = *value;
+            }
+            if (id == 44) {
+                // %39722、39768、39790、39839、39882、39904 分别混合六个通道。
+                TerrainSurfaceGains gains{};
+                for (auto [at, output] : {std::pair{248u, &gains.colour},
+                         {28u, &gains.smoothness},
+                         {152u, &gains.normal},
+                         {176u, &gains.height},
+                         {232u, &gains.ao},
+                         {0u, &gains.colour_alpha}}) {
+                    const auto value = terrain_scalar(layout, fields, at);
+                    if (!value) {
+                        ++issues[std::format("Layer {} missing blend gain at +{}", id, at)];
+                        return true;
+                    }
+                    *output = *value;
+                }
+                source.channel_gains = gains;
+            }
+            for (auto [at, output] : {std::pair{68u, &source.textures.colour},
+                     {124u, &source.textures.detail},
+                     {72u, &source.textures.ao},
+                     {256u, &source.detail_overlay}}) {
+                if (!bind_projected_texture(
+                        read, scope, owner, layout, fields, nullptr, at, inputs, *output, issues, failure)) {
+                    return false;
+                }
+            }
+            const auto &images = source.textures;
+            if (!images.colour || !images.colour->complete_2d(99) || !images.detail ||
+                !images.detail->complete_2d(98) || !images.ao || !images.ao->complete_2d(80) ||
+                !source.detail_overlay || !source.detail_overlay->complete_2d(98)) {
+                ++issues[std::format("Layer {} missing colour, detail, occlusion or overlay", id)];
+                return true;
+            }
+            inputs.aligned_auxiliary_layers[id - 43] = source;
+            return true;
+        }
+
+        /** @brief 读取生成模板的 Set2 覆盖与实际程序所需的偏移图，保留未支持实例的原因。 */
+        bool terrain_template_inputs(ContentRead &read,
+            const asset::AssetRef &graph_scope,
+            const TerrainLayerInputs &layer_inputs,
+            std::span<const FileTerrainDecal> generated,
+            BundleMaterials &materials,
+            TerrainDecalInputs &inputs,
+            bool generated_route,
+            std::map<std::string, std::size_t> &unavailable_projected,
+            asset::SceneGeometry &scene,
+            diagnostics::Failure &failure) {
+            const auto &layout = layer_inputs.layout;
+            TextureReferences textures;
+            std::map<std::string, std::size_t> unavailable;
+            std::size_t resolved = 0, declarations = 0;
+            for (const auto &placement : generated) {
+                if (read.stop().stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                auto [it, inserted] = inputs.templates.try_emplace(placement.material);
+                if (!inserted) {
+                    continue;
+                }
+                std::vector<DepotParameter> parameters;
+                diagnostics::Failure issue;
+                if (!materials.parameters(graph_scope, placement.material, parameters, issue)) {
+                    if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                        issue.code != "ambiguous_dependency") {
+                        failure = std::move(issue);
+                        return false;
+                    }
+                    ++unavailable[localization::render(issue.message)];
+                    continue;
+                }
+                auto &fields = it->second.emplace(terrain_field_values(layout, parameters));
+                resolved += fields.ambiguous == 0;
+                if (generated_route && (placement.layers & (std::uint64_t{1} << 43))) {
+                    const auto &layer = *layer_inputs.layers[43];
+                    auto prepared = generated_terrain_parameters(layout, layer, fields);
+                    if (prepared &&
+                        !bind_projected_texture(read,
+                            graph_scope,
+                            graph_scope,
+                            layout,
+                            layer,
+                            &fields,
+                            204,
+                            inputs,
+                            prepared->height,
+                            unavailable_projected,
+                            failure)) {
+                        return false;
+                    }
+                    if (prepared && prepared->height) {
+                        inputs.generated_inputs.emplace(placement.material, *prepared);
+                    }
+                }
+                const auto generated_layer = layout.scatter_type_selection ? 40u : layout.compact_layers ? 42u : 53u;
+                if (generated_layer < layer_inputs.layers.size() && layer_inputs.layers[generated_layer] &&
+                    inputs.aligned_generated_textures.front() &&
+                    (placement.layers & (std::uint64_t{1} << generated_layer))) {
+                    const auto &layer = *layer_inputs.layers[generated_layer];
+                    auto prepared = aligned_generated_terrain_parameters(layout, layer, fields);
+                    if (prepared &&
+                        !bind_projected_texture(read,
+                            graph_scope,
+                            graph_scope,
+                            layout,
+                            layer,
+                            &fields,
+                            layout.scatter_type_selection ? 204 : 216,
+                            inputs,
+                            prepared->height_shift,
+                            unavailable_projected,
+                            failure)) {
+                        return false;
+                    }
+                    if (prepared && prepared->height_shift && prepared->height_shift->complete_2d(61)) {
+                        inputs.aligned_generated_inputs.emplace(placement.material, *prepared);
+                    }
+                }
+                for (std::size_t index = 0; index < fields.values.size(); ++index) {
+                    const auto value = fields.values[index];
+                    declarations += value.has_value();
+                    if (layout.fields[index].texture && value && !value->empty()) {
+                        std::array<std::uint8_t, 32> ids;
+                        std::ranges::copy(*value, ids.begin());
+                        textures.insert(ids);
+                    }
+                }
+            }
+            for (const auto &[cause, count] : unavailable_projected) {
+                scene.diagnostics.push_back(
+                    {"terrain_projected_texture_unavailable", std::format("{} inputs: {}", count, cause)});
+            }
+            if (inputs.templates.empty()) {
+                return true;
+            }
+            TextureMipReads mips;
+            if (!read_texture_mips(read, graph_scope, textures, std::nullopt, mips, failure)) {
+                return false;
+            }
+            scene.diagnostics.push_back({"terrain_decal_template_instance_sources",
+                std::format("Original terrain decal Set2: {}/{} selected template payloads, {} field declarations, "
+                            "native mip read for {}/{} template texture references",
+                    resolved,
+                    inputs.templates.size(),
+                    declarations,
+                    mips.readable,
+                    textures.size())});
+            for (const auto &[cause, count] : unavailable) {
+                scene.diagnostics.push_back(
+                    {"terrain_decal_template_instance_unavailable", std::format("{} templates: {}", count, cause)});
+            }
+            for (const auto &[cause, count] : mips.unavailable) {
+                scene.diagnostics.push_back(
+                    {"terrain_decal_template_image_unavailable", std::format("{} textures: {}", count, cause)});
+            }
+            return true;
+        }
+
         /** @brief 将真实烘焙记录和初选模板分别与同一 Set2 关联，纹理按原模板组读取。 */
         bool terrain_decal_inputs(ContentRead &read,
             const asset::AssetRef &graph_scope,
@@ -5335,7 +6543,701 @@ namespace qcodex::asset_readers::frostbite {
             asset::SceneGeometry &scene,
             diagnostics::Failure &failure) {
             const auto &layout = layer_inputs.layout;
-            if (!layout.binding) {
+            const auto read_generated_textures = [&](std::map<std::string, std::size_t> &unavailable_projected) {
+                // 17d7d966 %32976、33161、33069、32689 分别取 t27..30。
+                // %35470、35655、35563、35183 分别取 t26..29。Set0 从 t21 开始。
+                for (std::size_t slot = 0; slot < inputs.aligned_generated_textures.size(); ++slot) {
+                    if (!read_projected_texture(read,
+                            graph_scope,
+                            false,
+                            layout.scatter_type_selection ? layer_inputs.scatter_root[27 - 21 + slot]
+                                : layout.compact_layers   ? layer_inputs.compact_textures[26 - 21 + slot]
+                                                          : layer_inputs.aligned_generated_textures[slot],
+                            inputs,
+                            inputs.aligned_generated_textures[slot],
+                            unavailable_projected,
+                            failure)) {
+                        return false;
+                    }
+                }
+                const auto &[direction, mask, variation, height] = inputs.aligned_generated_textures;
+                if (!(direction && direction->complete_array(98, 2) && mask && mask->complete_array(98, 2) &&
+                        variation && variation->complete_2d(98) && height && height->complete_2d(56))) {
+                    ++unavailable_projected[layout.scatter_type_selection
+                            ? "Original scatter generated terrain textures t27–t30 have unverified views"
+                            : layout.compact_layers
+                            ? "Original compact generated terrain textures t26–t29 have unverified views"
+                            : "Original aligned generated terrain textures t28–t31 have unverified views"];
+                    inputs.aligned_generated_textures.fill(nullptr);
+                }
+                return true;
+            };
+            if (layout.scatter_type_selection) {
+                // 17d7d966 各层分别按字段应用根参数和本层覆盖。
+                const auto linear = [](const TerrainProjectedTexture *texture) {
+                    return texture && texture->complete_2d(texture->format()) &&
+                        (texture->format() == 71 || texture->format() == 77 || texture->format() == 98);
+                };
+                std::map<std::string, std::size_t> issues;
+                const auto layer_fields = [&](std::size_t index) -> std::optional<TerrainFieldValues> {
+                    if (!layer_inputs.root || layer_inputs.root->ambiguous || index >= layer_inputs.layers.size() ||
+                        !layer_inputs.layers[index] || layer_inputs.layers[index]->ambiguous) {
+                        ++issues[std::format("Layer {} missing unique source", index)];
+                        return {};
+                    }
+                    auto fields = *layer_inputs.root;
+                    const auto &overrides = layer_inputs.layers[index]->values;
+                    for (std::size_t i = 0; i < overrides.size(); ++i) {
+                        if (overrides[i]) {
+                            fields.values[i] = overrides[i];
+                        }
+                    }
+                    return fields;
+                };
+                // t54..52、51..49、46..44、43..41、40..38 各自按颜色、细节、遮蔽排列。
+                const auto root_detail_slot = [](std::size_t index) -> unsigned {
+                    switch (index) {
+                    case 11:
+                        return 53;
+                    case 12:
+                        return 50;
+                    case 23:
+                        return 45;
+                    case 33:
+                        return 42;
+                    case 35:
+                        return 39;
+                    default:
+                        return 0;
+                    }
+                };
+                std::map<std::string, std::size_t> surface_issues;
+                const auto read_additive_gains = [&](const TerrainFieldValues &fields,
+                                                     float height_gain) -> std::optional<TerrainSurfaceGains> {
+                    const auto rgb = terrain_scalar(layout, fields, 248), smooth = terrain_scalar(layout, fields, 28),
+                               normal = terrain_scalar(layout, fields, 152),
+                               occlusion = terrain_scalar(layout, fields, 232),
+                               alpha = terrain_scalar(layout, fields, 0);
+                    if (!rgb || !smooth || !normal || !occlusion || !alpha) {
+                        return {};
+                    }
+                    return TerrainSurfaceGains{*rgb, *smooth, *normal, height_gain, *occlusion, *alpha};
+                };
+                const auto read_colour =
+                    [&](std::size_t index,
+                        const TerrainFieldValues &fields) -> std::optional<TerrainDecalInputs::ScatterColour> {
+                    TerrainDecalInputs::ScatterColour result;
+                    // 两个叶在这些层读取 +40，其他层不把该字段用作 ColorMap 权重。
+                    if (index <= 11 || index == 13 || index == 15 || index == 16 || index == 18 || index == 21 ||
+                        index == 22 || index == 24 || index == 35) {
+                        const auto weight = terrain_scalar(layout, fields, 40);
+                        if (!weight) {
+                            ++surface_issues[std::format("Layer {} missing ColorMap weight +40", index)];
+                            return {};
+                        }
+                        result.colour_map_weight = *weight;
+                    }
+                    if (index == 4 || index == 9 || index == 10 || index == 13 || index == 15 || index == 16 ||
+                        index == 18 || (index >= 20 && index <= 23)) {
+                        const auto enabled = terrain_field_at(layout, 172, 4, false),
+                                   tint = terrain_field_at(layout, 272, 12, false);
+                        if (!enabled || !tint || !fields.values[*enabled] || !fields.values[*tint]) {
+                            ++surface_issues[std::format("Layer {} missing +172 or +272 tint fields", index)];
+                            return {};
+                        }
+                        if (little<std::uint32_t>(*fields.values[*enabled], 0)) {
+                            const auto desaturation = terrain_scalar(layout, fields, 144);
+                            if (!desaturation) {
+                                ++surface_issues[std::format("Layer {} missing desaturation +144", index)];
+                                return {};
+                            }
+                            result.desaturation = *desaturation;
+                        }
+                        for (unsigned i = 0; i < 3; ++i) {
+                            const auto value =
+                                std::bit_cast<float>(little<std::uint32_t>(*fields.values[*tint], i * 4));
+                            if (!std::isfinite(value)) {
+                                ++surface_issues[std::format("Layer {} invalid tint +272", index)];
+                                return {};
+                            }
+                            result.tint[i] = value;
+                        }
+                    }
+                    return result;
+                };
+                const auto bind_surface = [&](std::size_t index,
+                                              const TerrainFieldValues &fields,
+                                              const TerrainFieldValues *baked,
+                                              std::optional<TerrainLayerSurface> &output) {
+                    const auto slot = root_detail_slot(index);
+                    const auto bind_channel = [&](unsigned offset, unsigned slot_bias, TerrainProjectedTexture *&out) {
+                        if (slot) {
+                            return read_projected_texture(read,
+                                graph_scope,
+                                false,
+                                layer_inputs.scatter_root[slot - slot_bias],
+                                inputs,
+                                out,
+                                surface_issues,
+                                failure);
+                        }
+                        return bind_projected_texture(read,
+                            graph_scope,
+                            decals.owner,
+                            layout,
+                            fields,
+                            baked,
+                            offset,
+                            inputs,
+                            out,
+                            surface_issues,
+                            failure);
+                    };
+                    TerrainLayerSurface surface{};
+                    if (!bind_channel(68, 20, surface.colour) || !bind_channel(124, 21, surface.detail) ||
+                        !bind_channel(index == 4 ? 224 : 72, 22, surface.ao)) {
+                        return false;
+                    }
+                    // %5136、5222、5347 同一采样的 R 写 %207，G 经 %6176..6195 供下一层使用。
+                    if (index == 4) {
+                        inputs.scatter_intermediate = surface.ao;
+                    }
+                    const auto complete = [](const TerrainProjectedTexture *texture) {
+                        return texture && texture->complete_2d(texture->format());
+                    };
+                    if (complete(surface.colour) && complete(surface.ao) && complete(surface.detail)) {
+                        output = surface;
+                    } else {
+                        ++surface_issues[std::format(
+                            "Layer {} incomplete colour / detail / AO mip chains (DXGI {} / {} / {})",
+                            index,
+                            surface.colour ? surface.colour->format() : 0,
+                            surface.detail ? surface.detail->format() : 0,
+                            surface.ao ? surface.ao->format() : 0)];
+                    }
+                    return true;
+                };
+                for (std::size_t index = 0; index < inputs.scatter_layers.size(); ++index) {
+                    if (index == 8 || (index >= 16 && index <= 20) || (index >= 25 && index <= 32)) {
+                        continue;
+                    }
+                    const auto original = layer_fields(index);
+                    if (!original) {
+                        continue;
+                    }
+                    const auto &fields = *original;
+                    inputs.scatter_selection[index] = terrain_blend_selector(layout, fields, nullptr);
+                    const auto slot = root_detail_slot(index);
+                    const View *detail_ref = slot ? &layer_inputs.scatter_root[slot - 21] : nullptr;
+                    inputs.scatter_colours[index] = read_colour(index, fields);
+                    if (index == 21 || index == 22) {
+                        auto &modulation = inputs.scatter_colour_modulation[index];
+                        if (!bind_projected_texture(read,
+                                graph_scope,
+                                decals.owner,
+                                layout,
+                                fields,
+                                nullptr,
+                                116,
+                                inputs,
+                                modulation,
+                                surface_issues,
+                                failure)) {
+                            return false;
+                        }
+                        if (!modulation || !modulation->complete_2d(modulation->format())) {
+                            ++surface_issues[std::format("Layer {} missing complete +116", index)];
+                            modulation = nullptr;
+                        }
+                    }
+                    if ((index >= 11 && index <= 13) || index == 21 || index == 22 || index == 35) {
+                        auto &micro = inputs.scatter_micro_detail[index];
+                        if (!bind_projected_texture(read,
+                                graph_scope,
+                                decals.owner,
+                                layout,
+                                fields,
+                                nullptr,
+                                256,
+                                inputs,
+                                micro,
+                                surface_issues,
+                                failure)) {
+                            return false;
+                        }
+                        if (!micro || !micro->complete_2d(micro->format())) {
+                            ++surface_issues[std::format("Layer {} missing complete +256", index)];
+                            micro = nullptr;
+                        }
+                    }
+                    if (index == 3 || index == 6 || index == 7 || index == 13) {
+                        TerrainLayerSurface far{};
+                        const auto bind_far = [&](unsigned offset, TerrainProjectedTexture *&out) {
+                            return bind_projected_texture(read,
+                                graph_scope,
+                                decals.owner,
+                                layout,
+                                fields,
+                                nullptr,
+                                offset,
+                                inputs,
+                                out,
+                                surface_issues,
+                                failure);
+                        };
+                        if (!bind_far(236, far.colour) || !bind_far(104, far.detail) || !bind_far(240, far.ao)) {
+                            return false;
+                        }
+                        const auto complete = [](const TerrainProjectedTexture *texture) {
+                            return texture && texture->complete_2d(texture->format());
+                        };
+                        if (complete(far.colour) && complete(far.detail) && complete(far.ao)) {
+                            inputs.scatter_distant[index] = far;
+                        } else {
+                            ++surface_issues[std::format("Layer {} missing distant +236 / +104 / +240", index)];
+                        }
+                        if (index == 7) {
+                            auto &modulation = inputs.scatter_colour_modulation[index];
+                            if (!bind_far(116, modulation)) {
+                                return false;
+                            }
+                            if (!modulation || !modulation->complete_2d(modulation->format())) {
+                                ++surface_issues["Layer 7 missing complete +116"];
+                                modulation = nullptr;
+                            }
+                        }
+                    }
+                    if (index == 4) {
+                        const auto exponent = terrain_scalar(layout, fields, 60),
+                                   gain = terrain_scalar(layout, fields, 180);
+                        if (exponent && *exponent > 0 && gain) {
+                            inputs.scatter_fourth = TerrainDecalInputs::HeightCorrection{*exponent, *gain};
+                        } else {
+                            ++surface_issues["Layer 4 missing height response +60 / +180"];
+                        }
+                    }
+                    if (!bind_surface(index, fields, nullptr, inputs.scatter_surfaces[index])) {
+                        return false;
+                    }
+                    if (index == 14) {
+                        const auto field = [&](unsigned offset, unsigned size = 4) {
+                            const auto key = terrain_field_at(layout, offset, size, false);
+                            return key ? fields.values[*key].value_or(View{}) : View{};
+                        };
+                        inputs.scatter_two_tap =
+                            read_baked_texture_transform(field(208, 8), field(32), field(228), field(228));
+                        if (!inputs.scatter_two_tap) {
+                            ++surface_issues["Layer 14 missing +208 / +32 / +228 transform"];
+                        }
+                        continue;
+                    }
+                    if (index == 23) {
+                        // %24724..24725 仅在正宽度时由正无穷截到 0.4。
+                        const auto width = terrain_scalar(layout, fields, 216),
+                                   scale = terrain_scalar(layout, fields, 228),
+                                   center = terrain_scalar(layout, fields, 8),
+                                   gain = terrain_scalar(layout, fields, 176),
+                                   angle = terrain_scalar(layout, fields, 32);
+                        TerrainProjectedTexture *detail = nullptr;
+                        if (!read_projected_texture(
+                                read, graph_scope, false, *detail_ref, inputs, detail, issues, failure)) {
+                            return false;
+                        }
+                        if (width && *width > 0 && scale && center && gain && angle && linear(detail)) {
+                            inputs.scatter_slope = TerrainSlopeDisplacement{detail, *scale, *center, 0.4f, *gain, 0};
+                            const auto radians = *angle * 0x1.1df46ap-6f;
+                            inputs.scatter_slope_rotation = {std::cos(radians), std::sin(radians)};
+                            const auto channels = read_additive_gains(fields, *gain);
+                            if (channels && inputs.scatter_surfaces[index]) {
+                                inputs.scatter_slope->normal_gain = channels->normal;
+                                inputs.scatter_slope->optics = TerrainSlopeOptics{*inputs.scatter_surfaces[index],
+                                    channels->colour,
+                                    channels->smoothness,
+                                    channels->ao,
+                                    channels->colour_alpha};
+                            } else {
+                                ++surface_issues["Layer 23 incomplete t44..46 or +248/+28/+152/+232/+0"];
+                            }
+                        } else {
+                            ++issues["Layer 23 lacks verified width, projection or linear t45"];
+                        }
+                        continue;
+                    }
+                    auto &layer = inputs.scatter_layers[index];
+                    const auto exponent = terrain_scalar(layout, fields, 60);
+                    const auto corrected = index == 10 || index == 12 || index == 13 || index == 15 || index == 21 ||
+                        index == 22 || index == 33 || index == 35;
+                    if (terrain_scalar(layout, fields, 32) == 0.0f &&
+                        ((index != 0 && index != 4 && !corrected) || (exponent && *exponent > 0)) &&
+                        !terrain_height_layer(
+                            read, graph_scope, layout, fields, inputs, layer, issues, failure, detail_ref, 2)) {
+                        return false;
+                    }
+                    if (layer && (index == 33 || index == 34)) {
+                        const auto gain = terrain_scalar(layout, fields, 176);
+                        if (gain) {
+                            inputs.scatter_add_gain[index - 33] = *gain;
+                            inputs.scatter_add_channels[index - 33] = read_additive_gains(fields, *gain);
+                            if (!inputs.scatter_add_channels[index - 33]) {
+                                ++surface_issues[std::format("Layer {} missing +248/+28/+152/+232/+0", index)];
+                            }
+                        } else {
+                            layer.reset();
+                        }
+                    }
+                    if (layer && corrected) {
+                        const auto gain = terrain_scalar(layout, fields, 180);
+                        if (!gain) {
+                            layer.reset();
+                        } else {
+                            inputs.scatter_corrections[index] = TerrainDecalInputs::HeightCorrection{*exponent, *gain};
+                        }
+                    }
+                    if (layer && !linear(layer->height)) {
+                        layer.reset();
+                    }
+                    if (!layer) {
+                        ++issues[std::format("Layer {} lacks verified projection or complete linear detail", index)];
+                        continue;
+                    }
+                    if (index == 4 && !linear(inputs.scatter_intermediate)) {
+                        ++issues[std::format("Layer 4 requires complete linear +224, DXGI {}",
+                            inputs.scatter_intermediate ? inputs.scatter_intermediate->format() : 0)];
+                        inputs.scatter_intermediate = nullptr;
+                    }
+                }
+                inputs.scatter_direct_vertices = decals.direct_clip_vertices;
+                inputs.scatter_projected.resize(decals.projected.size());
+                inputs.scatter_instance_selection.resize(decals.projected.size());
+                inputs.baked_tints.resize(decals.projected.size());
+                inputs.scatter_wetness.resize(decals.projected.size());
+                for (std::size_t index = 0; index < decals.projected.size(); ++index) {
+                    const auto &record = decals.projected[index];
+                    const auto id = record.layer;
+                    if ((id < 16 || id > 20) && id != 39) {
+                        continue;
+                    }
+                    if (read.stop().stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    auto fields = layer_fields(id);
+                    if (!fields) {
+                        continue;
+                    }
+                    std::vector<DepotParameter> params;
+                    if (!record.parameters.empty() && !depot_parameters(record.parameters, params, failure)) {
+                        return false;
+                    }
+                    const auto baked = terrain_field_values(layout, params);
+                    if (baked.ambiguous) {
+                        ++issues[std::format("Layer {} ambiguous projection", id)];
+                        continue;
+                    }
+                    for (std::size_t k = 0; k < baked.values.size(); ++k) {
+                        if (baked.values[k]) {
+                            fields->values[k] = baked.values[k];
+                        }
+                    }
+                    inputs.scatter_instance_selection[index] = terrain_blend_selector(layout, *fields, nullptr);
+                    const auto field = [&](unsigned offset, unsigned size = 4) {
+                        return baked_numeric_field(layout, *fields, baked, offset, size);
+                    };
+                    const auto bind = [&](unsigned offset, TerrainProjectedTexture *&texture) {
+                        return bind_projected_texture(read,
+                            graph_scope,
+                            decals.owner,
+                            layout,
+                            *fields,
+                            &baked,
+                            offset,
+                            inputs,
+                            texture,
+                            issues,
+                            failure);
+                    };
+                    if (id == 20) {
+                        auto &tint = inputs.baked_tints[index];
+                        tint = terrain_baked_tint_surface(layout, *fields, baked);
+                        if (tint &&
+                            !bind_projected_texture(read,
+                                graph_scope,
+                                decals.owner,
+                                layout,
+                                *fields,
+                                &baked,
+                                64,
+                                inputs,
+                                tint->blend.texture,
+                                surface_issues,
+                                failure)) {
+                            return false;
+                        }
+                        if (!tint || !tint->blend.texture ||
+                            !tint->blend.texture->complete_2d(tint->blend.texture->format())) {
+                            tint.reset();
+                            ++surface_issues["Layer 20 missing pigment, transform or +64 mask"];
+                        }
+                        continue;
+                    }
+                    if (id == 39) {
+                        auto &wet = inputs.scatter_wetness[index];
+                        wet = terrain_baked_wetness(layout, *fields, baked);
+                        if (wet && !bind(64, wet->texture)) {
+                            return false;
+                        }
+                        if (!wet || !wet->texture || !wet->texture->complete_2d(wet->texture->format())) {
+                            wet.reset();
+                            ++issues["Layer 39 missing wetness parameters or texture"];
+                        }
+                        continue;
+                    }
+                    const auto transform = id == 16
+                        ? read_baked_texture_transform(field(208, 8), field(32), field(228), field(228))
+                        : read_baked_texture_transform(field(208, 8), field(260), field(264), field(268));
+                    const auto center = terrain_scalar(layout, *fields, 8),
+                               width = terrain_scalar(layout, *fields, 216);
+                    const auto gain = terrain_scalar(layout, *fields, id == 18 ? 180 : 176),
+                               exponent = terrain_scalar(layout, *fields, 60);
+                    if (!transform || !center || !width || (id != 16 && !gain) ||
+                        (id == 18 && (!exponent || *exponent <= 0))) {
+                        ++issues[std::format("Layer {} incomplete projected displacement", id)];
+                        continue;
+                    }
+                    TerrainDecalInputs::ScatterProjection binding;
+                    binding.transform = *transform;
+                    binding.displacement = {*center, *width, gain.value_or(0), exponent.value_or(0)};
+                    if (!bind(124, binding.height) || (id != 16 && !bind(64, binding.opacity))) {
+                        return false;
+                    }
+                    if (!linear(binding.height) ||
+                        (id != 16 && (!binding.opacity || !binding.opacity->complete_2d(binding.opacity->format())))) {
+                        ++issues[std::format("Layer {} missing projected detail or opacity", id)];
+                        continue;
+                    }
+                    binding.colour = read_colour(id, *fields);
+                    if (!bind_surface(id, *fields, &baked, binding.surface)) {
+                        return false;
+                    }
+                    if (id == 16 || id == 18) {
+                        if (!bind_projected_texture(read,
+                                graph_scope,
+                                decals.owner,
+                                layout,
+                                *fields,
+                                &baked,
+                                116,
+                                inputs,
+                                binding.modulation,
+                                surface_issues,
+                                failure)) {
+                            return false;
+                        }
+                        if (!binding.modulation || !binding.modulation->complete_2d(binding.modulation->format())) {
+                            ++surface_issues[std::format("Layer {} missing projected +116", id)];
+                            binding.modulation = nullptr;
+                        }
+                    } else {
+                        const auto smooth = terrain_scalar(layout, *fields, 28),
+                                   normal = terrain_scalar(layout, *fields, 152),
+                                   ao = terrain_scalar(layout, *fields, 232),
+                                   alpha = terrain_scalar(layout, *fields, 0);
+                        if (smooth && normal && ao && alpha) {
+                            binding.gains = TerrainSurfaceGains{0, *smooth, *normal, *gain, *ao, *alpha};
+                        } else {
+                            ++surface_issues[std::format("Layer {} incomplete channel gains", id)];
+                        }
+                    }
+                    inputs.scatter_projected[index] = binding;
+                }
+                if (std::ranges::any_of(inputs.baked_tints, [](const auto &tint) {
+                    return tint.has_value();
+                })) {
+                    if (!read_projected_texture(read,
+                            graph_scope,
+                            false,
+                            layer_inputs.scatter_root[27],
+                            inputs,
+                            inputs.scatter_tint_noise,
+                            surface_issues,
+                            failure)) {
+                        return false;
+                    }
+                    if (!linear(inputs.scatter_tint_noise)) {
+                        ++surface_issues["Layer 20 missing complete linear t48"];
+                        inputs.scatter_tint_noise = nullptr;
+                    }
+                }
+                if (!read_projected_texture(read,
+                        graph_scope,
+                        false,
+                        layer_inputs.scatter_root[1],
+                        inputs,
+                        inputs.scatter_palette_noise,
+                        surface_issues,
+                        failure) ||
+                    !read_projected_texture(read,
+                        graph_scope,
+                        false,
+                        layer_inputs.scatter_root[38],
+                        inputs,
+                        inputs.scatter_palette,
+                        surface_issues,
+                        failure)) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < inputs.scatter_weathering.size(); ++i) {
+                    auto &texture = inputs.scatter_weathering[i];
+                    if (!read_projected_texture(read,
+                            graph_scope,
+                            false,
+                            layer_inputs.scatter_root[10 + i],
+                            inputs,
+                            texture,
+                            surface_issues,
+                            failure)) {
+                        return false;
+                    }
+                    if (!texture || !texture->complete_2d(texture->format())) {
+                        ++surface_issues[std::format("Layers 36..38 incomplete t{}", 31 + i)];
+                        texture = nullptr;
+                    }
+                }
+                for (auto *texture : {inputs.scatter_palette_noise, inputs.scatter_palette}) {
+                    if (!texture || !texture->complete_2d(texture->format())) {
+                        ++surface_issues["Layer 0 incomplete t22 or t59"];
+                        inputs.scatter_palette = nullptr;
+                        break;
+                    }
+                }
+                for (const auto &[reason, count] : surface_issues) {
+                    scene.diagnostics.push_back(
+                        {"terrain_scatter_surface_unavailable", std::format("{} ({})", reason, count)});
+                }
+                if (!read_projected_texture(read,
+                        graph_scope,
+                        false,
+                        layer_inputs.scatter_root[0],
+                        inputs,
+                        inputs.scatter_wetness_noise,
+                        issues,
+                        failure)) {
+                    return false;
+                }
+                if (!linear(inputs.scatter_wetness_noise)) {
+                    ++issues[std::format("Missing complete linear t21, DXGI {}",
+                        inputs.scatter_wetness_noise ? inputs.scatter_wetness_noise->format() : 0)];
+                    inputs.scatter_wetness_noise = nullptr;
+                }
+                // 17d7d966 %34688..35045、%36488..36846。未命中时 %176 为零。
+                // t26.R 和 +128.B 是 UNORM 时，两个高度门限及细节法线的下界均严格为正。
+                // %38345..38463、%39554..39721 从 %176 低半字减非负量。四层均需正的 +60 指数。
+                TerrainProjectedTexture *noise = nullptr;
+                if (!read_projected_texture(
+                        read, graph_scope, false, layer_inputs.scatter_root[5], inputs, noise, issues, failure)) {
+                    return false;
+                }
+                // %40291..40296、%40495..40530。%305 的第二字节初值为零，只有第 40 层能改写。
+                // %38164、39395 为 t25、t23，%38365、38385 和 %39584、39604 共用 t24。
+                for (auto [slot, output] : {std::pair{25u, &inputs.aligned_auxiliary_gradients[0]},
+                         {23u, &inputs.aligned_auxiliary_gradients[1]},
+                         {24u, &inputs.aligned_auxiliary_breakup}}) {
+                    if (!read_projected_texture(read,
+                            graph_scope,
+                            false,
+                            layer_inputs.scatter_root[slot - 21],
+                            inputs,
+                            *output,
+                            issues,
+                            failure)) {
+                        return false;
+                    }
+                    if (!*output || !(*output)->complete_2d(slot == 24 ? 99 : 98)) {
+                        ++issues[std::format("Missing complete generated terrain texture t{}", slot)];
+                        *output = nullptr;
+                    }
+                }
+                inputs.scatter_unprojected_layers = std::uint64_t{1} << 45;
+                for (unsigned id = 41; id <= 44; ++id) {
+                    const auto fields = layer_fields(id);
+                    if (!fields) {
+                        continue;
+                    }
+                    const auto exponent = terrain_scalar(layout, *fields, 60);
+                    if (!exponent || *exponent <= 0.f) {
+                        ++issues[std::format("Layer {} has no positive height exponent", id)];
+                        continue;
+                    }
+                    if (id <= 42) {
+                        TerrainProjectedTexture *detail = nullptr;
+                        if (!bind_projected_texture(read,
+                                graph_scope,
+                                decals.owner,
+                                layout,
+                                *fields,
+                                nullptr,
+                                128,
+                                inputs,
+                                detail,
+                                issues,
+                                failure)) {
+                            return false;
+                        }
+                        inputs.aligned_derived_height[id - 41] = detail;
+                        inputs.aligned_derived_noise = noise;
+                        if (!bind_aligned_crack_surface(
+                                read, graph_scope, decals.owner, layout, *fields, id - 41, inputs, issues, failure)) {
+                            return false;
+                        }
+                        // read_projected_texture 仅接收已核对的 UNORM 格式。
+                        if (!noise || !noise->complete_2d(noise->format()) || !detail ||
+                            !detail->complete_2d(detail->format())) {
+                            ++issues[std::format("Layer {} needs complete normalized t26 and +128 textures", id)];
+                            continue;
+                        }
+                    }
+                    if (id >= 43 &&
+                        !bind_scatter_auxiliary(
+                            read, graph_scope, decals.owner, layout, *fields, id, inputs, issues, failure)) {
+                        return false;
+                    }
+                    inputs.scatter_unprojected_layers |= std::uint64_t{1} << id;
+                }
+                for (std::size_t i = 0; i < inputs.scatter_noise.size(); ++i) {
+                    auto &texture = inputs.scatter_noise[i];
+                    if (!read_projected_texture(read,
+                            graph_scope,
+                            false,
+                            layer_inputs.scatter_root[37 - i],
+                            inputs,
+                            texture,
+                            issues,
+                            failure)) {
+                        return false;
+                    }
+                    if (!linear(texture)) {
+                        ++issues[std::format(
+                            "Missing complete linear t{}, DXGI {}", 58 - i, texture ? texture->format() : 0)];
+                        texture = nullptr;
+                    }
+                }
+                for (const auto &[reason, count] : issues) {
+                    scene.diagnostics.push_back({"terrain_scatter_height_unavailable", reason});
+                }
+                if (generated.empty() || !std::ranges::any_of(generated, [](const auto &placement) {
+                    return (placement.layers & (std::uint64_t{1} << 40)) != 0;
+                })) {
+                    return true;
+                }
+                std::map<std::string, std::size_t> unavailable;
+                if (!read_generated_textures(unavailable) ||
+                    !bind_aligned_debris_surface(read, graph_scope, layer_inputs, inputs, unavailable, failure)) {
+                    return false;
+                }
+                return terrain_template_inputs(
+                    read, graph_scope, layer_inputs, generated, materials, inputs, false, unavailable, scene, failure);
+            }
+            if (!layout.composition_supported && !layout.compact_layers) {
                 return true;
             }
             const auto generated_route = layout.generated_samplers_clamp && !generated.empty() &&
@@ -5344,6 +7246,10 @@ namespace qcodex::asset_readers::frostbite {
                 layer_inputs.layers[53] && !layout.aligned_generated_headers.front().empty() &&
                 std::ranges::any_of(generated, [](const auto &placement) {
                 return (placement.layers & (std::uint64_t{1} << 53)) != 0;
+            });
+            const bool compact_generated_route = layout.compact_layers && layer_inputs.layers.size() > 42 &&
+                layer_inputs.layers[42] && std::ranges::any_of(generated, [](const auto &placement) {
+                return (placement.layers & (std::uint64_t{1} << 42)) != 0;
             });
             const auto fixed_height_program = !layout.fixed_height_headers.front().empty();
             inputs.baked.reserve(decals.projected.size());
@@ -5354,7 +7260,7 @@ namespace qcodex::asset_readers::frostbite {
             if (generated_route || fixed_height_program) {
                 inputs.baked_blends.resize(decals.projected.size());
             }
-            if (fixed_height_program || layout.aligned_clipped_surface) {
+            if (fixed_height_program || layout.aligned_clipped_surface || layout.compact_layers) {
                 inputs.baked_tints.resize(decals.projected.size());
             }
             if (fixed_height_program) {
@@ -5363,26 +7269,302 @@ namespace qcodex::asset_readers::frostbite {
             inputs.baked_displacements.resize(decals.projected.size());
             inputs.baked_displacement_gates.resize(decals.projected.size());
             std::map<std::string, std::size_t> unavailable_projected;
-            if (aligned_generated_route) {
-                for (std::size_t slot = 0; slot < inputs.aligned_generated_textures.size(); ++slot) {
-                    if (!read_projected_texture(read,
+            const auto compact_texture = [&](std::size_t slot, TerrainProjectedTexture *&output) {
+                return read_projected_texture(read,
+                    graph_scope,
+                    false,
+                    layer_inputs.compact_textures[slot - 21],
+                    inputs,
+                    output,
+                    unavailable_projected,
+                    failure);
+            };
+
+            const auto bind_compact = [&](std::size_t i,
+                                          const TerrainFieldValues &base,
+                                          const TerrainFieldValues *baked,
+                                          std::optional<TerrainCompactLayer> &output) {
+                const auto surface = terrain_height_parameters(layout, base);
+                const auto angle = terrain_scalar(layout, base, 40);
+                const auto id = compact_layer_ids[i];
+                const bool direct_weight = (id >= 10 && id <= 12) || id == 23 || id == 26;
+                const auto power = direct_weight ? std::optional{1.0f} : terrain_scalar(layout, base, 64);
+                const auto correction = i && !direct_weight ? terrain_scalar(layout, base, 184) : std::optional{0.0f};
+                const auto selector = terrain_blend_selector(layout, base, nullptr);
+                if (!surface || !angle || !power || *power <= 0 || !correction || !selector) {
+                    return true;
+                }
+                TerrainCompactLayer stage{*surface,
+                    *angle,
+                    *power,
+                    *correction,
+                    *selector,
+                    id == 11 ? std::optional{0.0f} : terrain_scalar(layout, base, 44)};
+                const auto bind = [&](std::uint32_t offset, TerrainProjectedTexture *&target) {
+                    return bind_projected_texture(read,
+                        graph_scope,
+                        decals.owner,
+                        layout,
+                        base,
+                        baked,
+                        offset,
+                        inputs,
+                        target,
+                        unavailable_projected,
+                        failure);
+                };
+                const bool distant = id == 6 || id == 7;
+                if (id == 2 || id == 4 || id == 9 || id == 10 || id == 16 || id == 17 || id == 20 || id == 23 ||
+                    id == 33 || distant) {
+                    const auto flag = terrain_field_at(layout, 176, 4, false);
+                    const auto tint = terrain_field_at(layout, 292, 12, false);
+                    if (!flag || !tint || !base.values[*flag] || !base.values[*tint]) {
+                        return true;
+                    }
+                    const auto factor = little<std::uint32_t>(*base.values[*flag], 0) != 0
+                        ? terrain_scalar(layout, base, 148)
+                        : std::optional{0.0f};
+                    if (!factor) {
+                        return true;
+                    }
+                    asset::Vec3 rgb;
+                    for (std::size_t c = 0; c < rgb.size(); ++c) {
+                        rgb[c] = std::bit_cast<float>(little<std::uint32_t>(*base.values[*tint], c * 4));
+                    }
+                    if (!std::ranges::all_of(rgb, [](float value) {
+                        return std::isfinite(value);
+                    })) {
+                        return true;
+                    }
+                    stage.desaturate = *factor;
+                    stage.tint = rgb;
+                }
+                if (id == 11 || id == 20 || distant || id == 26) {
+                    const auto colour = terrain_scalar(layout, base, 268);
+                    const auto scalar = terrain_scalar(layout, base, 36);
+                    const auto normal = terrain_scalar(layout, base, 156);
+                    const auto height = terrain_scalar(layout, base, 180);
+                    const auto ao = terrain_scalar(layout, base, 248);
+                    const auto alpha = terrain_scalar(layout, base, 0);
+                    if (!colour || !scalar || !normal || !height || !ao || !alpha) {
+                        return true;
+                    }
+                    stage.masked = TerrainMaskedChannels{*colour, *scalar, *normal, *height, *ao, *alpha};
+                }
+                const auto ao_slot = compact_ao_slots[i];
+                if (!ao_slot) {
+                    if (!bind(72, stage.colour) || !bind(128, stage.surface.height) ||
+                        !bind(id == 4 ? 236u : 76u, stage.ao)) {
+                        return false;
+                    }
+                    if (distant) {
+                        if (!bind(256, stage.distant.colour) || !bind(108, stage.distant.detail) ||
+                            !bind(260, stage.distant.ao) || !bind(252, stage.distant_mask)) {
+                            return false;
+                        }
+                        if (!stage.distant.colour || !stage.distant.detail || !stage.distant.ao ||
+                            !stage.distant_mask) {
+                            return true;
+                        }
+                    }
+                    if (id == 17 || id == 18 || id == 20 || id == 23 || distant) {
+                        if (!bind(68, stage.mask)) {
+                            return false;
+                        }
+                        if (!stage.mask) {
+                            return true;
+                        }
+                    }
+                } else if (!compact_texture(ao_slot, stage.ao) || !compact_texture(ao_slot + 1, stage.surface.height) ||
+                    !compact_texture(ao_slot + 2, stage.colour)) {
+                    return false;
+                }
+                if (id == 10 || id == 33) {
+                    if (!bind(120, stage.modulation)) {
+                        return false;
+                    }
+                    if (!stage.modulation) {
+                        return true;
+                    }
+                }
+                if (id == 15 || id == 19 || id == 33) {
+                    if (!compact_texture(ao_slot - 1, stage.overlay)) {
+                        return false;
+                    }
+                    if (!stage.overlay) {
+                        return true;
+                    }
+                }
+                if ((id < 3 || id > 5) && id != 10 && id != 16 && !stage.masked && !bind(276, stage.detail)) {
+                    return false;
+                }
+                if (stage.surface.height &&
+                    (stage.surface.height->complete_2d(77) || stage.surface.height->complete_2d(98))) {
+                    output = stage;
+                }
+
+                return true;
+            };
+            if (layout.compact_layers && layer_inputs.layers.size() > 39 && layer_inputs.layers[0] &&
+                layer_inputs.layers[39]) {
+                const auto &layer = *layer_inputs.layers[39];
+                const auto center = terrain_scalar(layout, layer, 8);
+                const auto width = terrain_scalar(layout, layer, 228);
+                const auto exponent = terrain_scalar(layout, layer, 64);
+                const auto gain = terrain_scalar(layout, layer, 184);
+                const auto mode = terrain_blend_selector(layout, layer, nullptr);
+                if (center && width && exponent && *exponent > 0 && gain && mode && !layer.ambiguous) {
+                    auto &selection = inputs.height_selection.emplace();
+                    selection.center = *center;
+                    selection.width = *width;
+                    selection.exponent = *exponent;
+                    selection.gain = *gain;
+                    selection.layer_mode = *mode;
+                    selection.scalar = terrain_scalar(layout, layer, 188);
+                    selection.scalar_weight = terrain_scalar(layout, layer, 36);
+                    if (!compact_texture(21, selection.water) || !compact_texture(22, selection.wetness_noise) ||
+                        !compact_texture(23, selection.noise) || !compact_texture(39, selection.projected_tint_noise) ||
+                        !compact_texture(41, selection.projected_mask_noise[0]) ||
+                        !compact_texture(40, selection.projected_mask_noise[1]) ||
+                        !compact_texture(48, selection.palette) || !compact_texture(43, selection.finish[0]) ||
+                        !compact_texture(42, selection.finish[1]) || !compact_texture(30, selection.multiply_noise) ||
+                        !compact_texture(31, selection.wear_mask) || !compact_texture(32, selection.wear_noise) ||
+                        !compact_texture(33, selection.tint_noise) || !compact_texture(34, selection.tint_mask)) {
+                        return false;
+                    }
+                    for (const auto id : {34u, 38u}) {
+                        const auto &entry = layer_inputs.layers[id];
+                        if (!entry || entry->ambiguous) {
+                            continue;
+                        }
+                        const auto pigment = terrain_field_at(layout, 88, 12, false);
+                        const auto level = terrain_scalar(layout, *entry, 8);
+                        const auto span = terrain_scalar(layout, *entry, 228);
+                        const auto colour_gain = terrain_scalar(layout, *entry, 268);
+                        const auto scalar = terrain_scalar(layout, *entry, 188);
+                        const auto scalar_gain = terrain_scalar(layout, *entry, 36);
+                        const auto selector = terrain_blend_selector(layout, *entry, nullptr);
+                        if (pigment && entry->values[*pigment] && level && span && colour_gain && scalar &&
+                            scalar_gain && selector) {
+                            asset::Vec3 rgb;
+                            for (std::size_t c = 0; c < rgb.size(); ++c) {
+                                rgb[c] = std::bit_cast<float>(little<std::uint32_t>(*entry->values[*pigment], c * 4));
+                            }
+                            if (std::ranges::all_of(rgb, [](float value) {
+                                return std::isfinite(value);
+                            })) {
+                                const TerrainFinishColour finish{
+                                    rgb, *level, *span, *colour_gain, *scalar, *scalar_gain, *selector};
+                                if (id == 34) {
+                                    selection.slope = finish;
+                                } else {
+                                    const auto power = terrain_scalar(layout, *entry, 64);
+                                    const auto correction = terrain_scalar(layout, *entry, 184);
+                                    if (power && *power > 0 && correction) {
+                                        selection.multiply = finish;
+                                        selection.multiply_exponent = *power;
+                                        selection.multiply_gain = *correction;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (std::size_t i = 0; i < selection.projected_mask_noise.size(); ++i) {
+                        if (!selection.projected_mask_noise[i] &&
+                            std::ranges::any_of(decals.projected, [i](const auto &item) {
+                            return item.layer == i + 27;
+                        })) {
+                            ++unavailable_projected[std::format("Layer {}: missing mask noise at t{}", i + 27, 41 - i)];
+                        }
+                    }
+                    inputs.projected_world.resize(decals.projected.size());
+                    for (std::size_t i = 0; i < compact_layer_ids.size(); ++i) {
+                        const auto id = compact_layer_ids[i];
+                        const auto &candidate = layer_inputs.layers[id];
+                        if (id != 10 && candidate && !candidate->ambiguous &&
+                            !bind_compact(i, *candidate, nullptr, selection.stages[i])) {
+                            return false;
+                        }
+                    }
+                    if (!selection.stages[0]) {
+                        inputs.height_selection.reset();
+                    }
+                }
+                if (!inputs.height_selection) {
+                    scene.diagnostics.push_back({"terrain_height_selection_unavailable",
+                        std::format(
+                            "Original terrain selection: layer 39 interval {}, correction {}, mode {}, t73 present {}",
+                            center && width,
+                            exponent && gain,
+                            mode.has_value(),
+                            !layer_inputs.compact_textures[73 - 21].empty())});
+                }
+            }
+            if (compact_generated_route) {
+                if (!compact_texture(25, inputs.aligned_derived_noise) ||
+                    !compact_texture(24, inputs.aligned_auxiliary_breakup)) {
+                    return false;
+                }
+                for (std::size_t route = 0; route < inputs.aligned_auxiliary_layers.size(); ++route) {
+                    const auto index = static_cast<std::uint32_t>(45 + route);
+                    if (index < layer_inputs.layers.size() && layer_inputs.layers[index] &&
+                        !bind_aligned_layer_surface(read,
                             graph_scope,
-                            false,
-                            layer_inputs.aligned_generated_textures[slot],
+                            graph_scope,
+                            layout,
+                            *layer_inputs.layers[index],
+                            nullptr,
+                            index,
                             inputs,
-                            inputs.aligned_generated_textures[slot],
+                            inputs.aligned_auxiliary_layers[route],
                             unavailable_projected,
                             failure)) {
                         return false;
                     }
                 }
-                const auto &[t28, t29, t30, t31] = inputs.aligned_generated_textures;
-                if (!(t28 && t28->complete_array(98, 2) && t29 && t29->complete_array(98, 2) && t30 &&
-                        t30->complete_2d(98) && t31 && t31->complete_2d(56))) {
-                    ++unavailable_projected
-                        ["Original aligned generated terrain textures t28–t31 have unverified views"];
-                    inputs.aligned_generated_textures.fill(nullptr);
+            }
+            if (aligned_generated_route || compact_generated_route) {
+                for (std::size_t route = 0; route < inputs.aligned_derived_height.size(); ++route) {
+                    if ((compact_generated_route ? 43 : 54) + route >= layer_inputs.layers.size()) {
+                        continue;
+                    }
+                    const auto &layer = layer_inputs.layers[(compact_generated_route ? 43 : 54) + route];
+                    if (layer && !layer->ambiguous &&
+                        !bind_projected_texture(read,
+                            graph_scope,
+                            graph_scope,
+                            layout,
+                            *layer,
+                            nullptr,
+                            compact_generated_route ? 132 : 136,
+                            inputs,
+                            inputs.aligned_derived_height[route],
+                            unavailable_projected,
+                            failure)) {
+                        return false;
+                    }
+                    if (layer && !layer->ambiguous &&
+                        !bind_aligned_crack_surface(read,
+                            graph_scope,
+                            graph_scope,
+                            layout,
+                            *layer,
+                            route,
+                            inputs,
+                            unavailable_projected,
+                            failure)) {
+                        return false;
+                    }
                 }
+                if (!bind_aligned_debris_surface(
+                        read, graph_scope, layer_inputs, inputs, unavailable_projected, failure)) {
+                    return false;
+                }
+                if (!read_generated_textures(unavailable_projected)) {
+                    return false;
+                }
+            }
+            if (aligned_generated_route) {
                 if (!read_projected_texture(read,
                         graph_scope,
                         false,
@@ -5400,30 +7582,6 @@ namespace qcodex::asset_readers::frostbite {
                         unavailable_projected,
                         failure)) {
                     return false;
-                }
-                for (std::size_t route = 0; route < inputs.aligned_derived_height.size(); ++route) {
-                    if (54 + route >= layer_inputs.layers.size()) {
-                        continue;
-                    }
-                    const auto &layer = layer_inputs.layers[54 + route];
-                    if (layer && !layer->ambiguous &&
-                        !bind_projected_texture(read,
-                            graph_scope,
-                            graph_scope,
-                            layout,
-                            *layer,
-                            nullptr,
-                            132,
-                            inputs,
-                            inputs.aligned_derived_height[route],
-                            unavailable_projected,
-                            failure)) {
-                        return false;
-                    }
-                    if (!bind_aligned_crack_surface(
-                            read, graph_scope, layer_inputs, route, inputs, unavailable_projected, failure)) {
-                        return false;
-                    }
                 }
                 for (std::size_t route = 0; route < inputs.aligned_auxiliary_layers.size(); ++route) {
                     const auto index = static_cast<std::uint32_t>(56 + route);
@@ -5452,15 +7610,9 @@ namespace qcodex::asset_readers::frostbite {
                         return false;
                     }
                 }
-                if (!bind_aligned_debris_surface(
-                        read, graph_scope, layer_inputs, inputs, unavailable_projected, failure)) {
-                    return false;
-                }
             }
             if (layout.aligned_clipped_surface) {
-                inputs.aligned_clipped_surfaces.resize(decals.projected.size());
                 inputs.aligned_baked_normal_waves.resize(decals.projected.size());
-                inputs.aligned_baked_wetness.resize(decals.projected.size());
                 if (!read_projected_texture(read,
                         graph_scope,
                         false,
@@ -5565,7 +7717,8 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
             }
-            if (!terrain_height_inputs(read, graph_scope, layer_inputs, inputs, unavailable_projected, failure)) {
+            if (layout.composition_supported &&
+                !terrain_height_inputs(read, graph_scope, layer_inputs, inputs, unavailable_projected, failure)) {
                 return false;
             }
             if (!layout.early_surface_headers.front().front().empty()) {
@@ -5638,6 +7791,10 @@ namespace qcodex::asset_readers::frostbite {
                     failure)) {
                 return false;
             }
+            if (layout.aligned_clipped_surface || layout.compact_layers) {
+                inputs.projected_surfaces.resize(decals.projected.size());
+                inputs.projected_wetness_sources.resize(decals.projected.size());
+            }
             const auto linear_height_layer = fixed_height_program ? 20u : 21u;
             for (const auto &baked : decals.projected) {
                 if (read.stop().stop_requested()) {
@@ -5650,13 +7807,66 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 const auto index = inputs.baked.size();
                 inputs.baked.push_back(terrain_field_values(layout, parameters));
-                if (layout.aligned_clipped_surface && baked.layer == 15 && baked.layer < layer_inputs.layers.size() &&
-                    layer_inputs.layers[baked.layer]) {
-                    inputs.aligned_baked_normal_waves[index] =
-                        aligned_baked_normal_waves(layout, *layer_inputs.layers[baked.layer], inputs.baked.back());
+
+                if (layout.compact_layers && baked.layer == 10 && inputs.height_selection && layer_inputs.layers[10] &&
+                    !layer_inputs.layers[10]->ambiguous && !inputs.baked.back().ambiguous) {
+                    auto base = *layer_inputs.layers[10];
+                    const auto &instance = inputs.baked.back();
+                    for (std::size_t k = 0; k < base.values.size(); ++k) {
+                        if (instance.values[k]) {
+                            base.values[k] = instance.values[k];
+                        }
+                    }
+                    constexpr auto stage_index = std::ranges::find(compact_layer_ids, 10u) - compact_layer_ids.begin();
+                    std::optional<TerrainCompactLayer> stage;
+                    if (!bind_compact(stage_index, base, &instance, stage)) {
+                        return false;
+                    }
+                    if (stage && stage->ao && stage->colour) {
+                        inputs.projected_world[index] = std::make_unique<TerrainCompactLayer>(*stage);
+                    }
                 }
-                if (layout.aligned_clipped_surface && baked.layer == 32 && baked.layer < layer_inputs.layers.size() &&
-                    layer_inputs.layers[baked.layer]) {
+                if (((layout.aligned_clipped_surface && baked.layer == 52) ||
+                        (layout.compact_layers && baked.layer == 40)) &&
+                    baked.layer < layer_inputs.layers.size() && layer_inputs.layers[baked.layer]) {
+                    const auto &original_layer = *layer_inputs.layers[baked.layer];
+                    auto &wetness = inputs.projected_wetness_sources[index];
+                    wetness = terrain_baked_wetness(layout, original_layer, inputs.baked.back());
+                    if (wetness &&
+                        !bind_projected_texture(read,
+                            graph_scope,
+                            decals.owner,
+                            layout,
+                            original_layer,
+                            &inputs.baked.back(),
+                            68,
+                            inputs,
+                            wetness->texture,
+                            unavailable_projected,
+                            failure)) {
+                        return false;
+                    }
+                }
+                if (((layout.compact_layers && baked.layer >= 27 && baked.layer <= 31) ||
+                        (layout.aligned_clipped_surface &&
+                            (baked.layer == 19 || baked.layer == 26 || baked.layer == 27 || baked.layer == 28 ||
+                                baked.layer == 30 || baked.layer == 31))) &&
+                    baked.layer < layer_inputs.layers.size() && layer_inputs.layers[baked.layer] &&
+                    !bind_aligned_layer_surface(read,
+                        graph_scope,
+                        decals.owner,
+                        layout,
+                        *layer_inputs.layers[baked.layer],
+                        &inputs.baked.back(),
+                        baked.layer,
+                        inputs,
+                        inputs.projected_surfaces[index],
+                        unavailable_projected,
+                        failure)) {
+                    return false;
+                }
+                if ((layout.aligned_clipped_surface || layout.compact_layers) && baked.layer == 32 &&
+                    baked.layer < layer_inputs.layers.size() && layer_inputs.layers[baked.layer]) {
                     const auto &original_layer = *layer_inputs.layers[baked.layer];
                     auto &tint = inputs.baked_tints[index];
                     tint = terrain_baked_tint_surface(layout, original_layer, inputs.baked.back());
@@ -5667,7 +7877,7 @@ namespace qcodex::asset_readers::frostbite {
                             layout,
                             original_layer,
                             &inputs.baked.back(),
-                            64,
+                            68,
                             inputs,
                             tint->blend.texture,
                             unavailable_projected,
@@ -5675,42 +7885,13 @@ namespace qcodex::asset_readers::frostbite {
                         return false;
                     }
                 }
-                if (layout.aligned_clipped_surface &&
-                    (baked.layer == 19 || baked.layer == 26 || baked.layer == 27 || baked.layer == 28 ||
-                        baked.layer == 30 || baked.layer == 31) &&
-                    baked.layer < layer_inputs.layers.size() && layer_inputs.layers[baked.layer] &&
-                    !bind_aligned_layer_surface(read,
-                        graph_scope,
-                        decals.owner,
-                        layout,
-                        *layer_inputs.layers[baked.layer],
-                        &inputs.baked.back(),
-                        baked.layer,
-                        inputs,
-                        inputs.aligned_clipped_surfaces[index],
-                        unavailable_projected,
-                        failure)) {
-                    return false;
+                if (layout.compact_layers) {
+                    continue;
                 }
-                if (layout.aligned_clipped_surface && baked.layer == 52 && baked.layer < layer_inputs.layers.size() &&
+                if (layout.aligned_clipped_surface && baked.layer == 15 && baked.layer < layer_inputs.layers.size() &&
                     layer_inputs.layers[baked.layer]) {
-                    const auto &original_layer = *layer_inputs.layers[baked.layer];
-                    auto &wetness = inputs.aligned_baked_wetness[index];
-                    wetness = terrain_baked_wetness(layout, original_layer, inputs.baked.back());
-                    if (wetness &&
-                        !bind_projected_texture(read,
-                            graph_scope,
-                            decals.owner,
-                            layout,
-                            original_layer,
-                            &inputs.baked.back(),
-                            64,
-                            inputs,
-                            wetness->texture,
-                            unavailable_projected,
-                            failure)) {
-                        return false;
-                    }
+                    inputs.aligned_baked_normal_waves[index] =
+                        aligned_baked_normal_waves(layout, *layer_inputs.layers[baked.layer], inputs.baked.back());
                 }
                 const auto dynamic_tint = layout.generated_samplers_clamp && (baked.layer == 26 || baked.layer == 28);
                 const auto baked_blend_layer = fixed_height_program ? baked.layer == 34 : dynamic_tint;
@@ -5729,7 +7910,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layout,
                                 layer,
                                 &declaration,
-                                60,
+                                64,
                                 inputs,
                                 source->texture,
                                 unavailable_projected,
@@ -5763,7 +7944,7 @@ namespace qcodex::asset_readers::frostbite {
                             layout,
                             layer,
                             &declaration,
-                            60,
+                            64,
                             inputs,
                             gate->texture,
                             unavailable_projected,
@@ -5785,7 +7966,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layout,
                                 layer,
                                 &declaration,
-                                fixed_height_program ? 116u : 120u,
+                                fixed_height_program ? 120u : 124u,
                                 inputs,
                                 surface->height,
                                 unavailable_projected,
@@ -5812,7 +7993,7 @@ namespace qcodex::asset_readers::frostbite {
                         texture.displacement = baked_displacement(layout, layer, declaration, baked.layer);
                     }
                     if (!fixed_height_program && (baked.layer == 24 || baked.layer == 29)) {
-                        const auto field = baked_numeric_field(layout, layer, declaration, 148, 4);
+                        const auto field = baked_numeric_field(layout, layer, declaration, 152, 4);
                         if (field.size() == 4) {
                             const auto gain = std::bit_cast<float>(little<std::uint32_t>(field, 0));
                             if (std::isfinite(gain)) {
@@ -5827,7 +8008,7 @@ namespace qcodex::asset_readers::frostbite {
                              layout,
                              layer,
                              &declaration,
-                             60,
+                             64,
                              inputs,
                              texture.opacity,
                              unavailable_projected,
@@ -5838,7 +8019,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layout,
                                 layer,
                                 &declaration,
-                                fixed_height_program ? 116u : 120u,
+                                fixed_height_program ? 120u : 124u,
                                 inputs,
                                 texture.height,
                                 unavailable_projected,
@@ -5895,7 +8076,7 @@ namespace qcodex::asset_readers::frostbite {
                         };
                         const auto additive = baked.layer == 27;
                         if (additive) {
-                            const auto smoothness = scalar(28), normal = scalar(144), ao = scalar(224),
+                            const auto smoothness = scalar(28), normal = scalar(148), ao = scalar(228),
                                        colour_alpha = scalar(0);
                             if (!smoothness || !normal || !ao || !colour_alpha) {
                                 continue;
@@ -5907,14 +8088,14 @@ namespace qcodex::asset_readers::frostbite {
                                 .ao = *ao,
                                 .colour_alpha = *colour_alpha};
                         } else {
-                            const auto colour_map_weight = scalar(36);
-                            const auto grey = baked_numeric_field(layout, layer, declaration, 164, 4);
-                            const auto tint = baked_numeric_field(layout, layer, declaration, 260, 12);
+                            const auto colour_map_weight = scalar(40);
+                            const auto grey = baked_numeric_field(layout, layer, declaration, 168, 4);
+                            const auto tint = baked_numeric_field(layout, layer, declaration, 264, 12);
                             if (!colour_map_weight || grey.size() != 4 || tint.size() != 12) {
                                 continue;
                             }
                             if (little<std::uint32_t>(grey, 0)) {
-                                const auto desaturation = scalar(136);
+                                const auto desaturation = scalar(140);
                                 if (!desaturation) {
                                     continue;
                                 }
@@ -5935,7 +8116,7 @@ namespace qcodex::asset_readers::frostbite {
                                     layout,
                                     layer,
                                     &declaration,
-                                    112,
+                                    116,
                                     inputs,
                                     source.noise,
                                     unavailable_projected,
@@ -5952,7 +8133,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layout,
                                 layer,
                                 &declaration,
-                                64,
+                                68,
                                 inputs,
                                 source.textures.colour,
                                 unavailable_projected,
@@ -5963,7 +8144,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layout,
                                 layer,
                                 &declaration,
-                                68,
+                                72,
                                 inputs,
                                 source.textures.ao,
                                 unavailable_projected,
@@ -5977,9 +8158,22 @@ namespace qcodex::asset_readers::frostbite {
                             (source.textures.ao->complete_2d(80) ||
                                 (!additive && source.textures.ao->complete_2d(71))) &&
                             (!source.opacity || source.opacity->complete_2d(98) ||
-                                (!additive && source.opacity->complete_2d(71))) &&
+                                (!additive && source.opacity->complete_2d(71)) ||
+                                // 固定第 31 层的字段 64 也可来自图层自身的 BC3 sRGB。
+                                // 与位移分支共用线性化后的红通道和原始梯度。
+                                (baked.layer == 31 && source.opacity->complete_2d(78))) &&
                             source.textures.detail->complete_2d(98)) {
                             inputs.fixed_baked_surfaces[index] = source;
+                        } else {
+                            const auto format = [](const TerrainProjectedTexture *texture) {
+                                return texture ? texture->format() : 0u;
+                            };
+                            inputs.fixed_texture_failures.emplace(index,
+                                std::format("texture layout (DXGI colour {}, AO {}, opacity {}, detail {})",
+                                    format(source.textures.colour),
+                                    format(source.textures.ao),
+                                    format(source.opacity),
+                                    format(source.textures.detail)));
                         }
                     }
                 }
@@ -6025,112 +8219,16 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
 
-            TextureReferences textures;
-            std::map<std::string, std::size_t> unavailable;
-            std::size_t resolved = 0, declarations = 0;
-            for (const auto &placement : generated) {
-                if (read.stop().stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                auto [it, inserted] = inputs.templates.try_emplace(placement.material);
-                if (!inserted) {
-                    continue;
-                }
-                std::vector<DepotParameter> parameters;
-                diagnostics::Failure issue;
-                if (!materials.parameters(graph_scope, placement.material, parameters, issue)) {
-                    if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
-                        issue.code != "ambiguous_dependency") {
-                        failure = std::move(issue);
-                        return false;
-                    }
-                    ++unavailable[localization::render(issue.message)];
-                    continue;
-                }
-                auto &fields = it->second.emplace(terrain_field_values(layout, parameters));
-                resolved += fields.ambiguous == 0;
-                if (generated_route && (placement.layers & (std::uint64_t{1} << 43))) {
-                    const auto &layer = *layer_inputs.layers[43];
-                    auto prepared = generated_terrain_parameters(layout, layer, fields);
-                    if (prepared &&
-                        !bind_projected_texture(read,
-                            graph_scope,
-                            graph_scope,
-                            layout,
-                            layer,
-                            &fields,
-                            200,
-                            inputs,
-                            prepared->height,
-                            unavailable_projected,
-                            failure)) {
-                        return false;
-                    }
-                    if (prepared && prepared->height) {
-                        inputs.generated_inputs.emplace(placement.material, *prepared);
-                    }
-                }
-                if (aligned_generated_route && inputs.aligned_generated_textures.front() &&
-                    (placement.layers & (std::uint64_t{1} << 53))) {
-                    const auto &layer = *layer_inputs.layers[53];
-                    auto prepared = aligned_generated_terrain_parameters(layout, layer, fields);
-                    if (prepared &&
-                        !bind_projected_texture(read,
-                            graph_scope,
-                            graph_scope,
-                            layout,
-                            layer,
-                            &fields,
-                            212,
-                            inputs,
-                            prepared->height_shift,
-                            unavailable_projected,
-                            failure)) {
-                        return false;
-                    }
-                    if (prepared && prepared->height_shift && prepared->height_shift->complete_2d(61)) {
-                        inputs.aligned_generated_inputs.emplace(placement.material, *prepared);
-                    }
-                }
-                for (std::size_t index = 0; index < fields.values.size(); ++index) {
-                    const auto value = fields.values[index];
-                    declarations += value.has_value();
-                    if (layout.fields[index].texture && value && !value->empty()) {
-                        std::array<std::uint8_t, 32> ids;
-                        std::ranges::copy(*value, ids.begin());
-                        textures.insert(ids);
-                    }
-                }
-            }
-            for (const auto &[cause, count] : unavailable_projected) {
-                scene.diagnostics.push_back(
-                    {"terrain_projected_texture_unavailable", std::format("{} textures: {}", count, cause)});
-            }
-            if (inputs.templates.empty()) {
-                return true;
-            }
-            TextureMipReads mips;
-            if (!read_texture_mips(read, graph_scope, textures, std::nullopt, mips, failure)) {
-                return false;
-            }
-            scene.diagnostics.push_back({"terrain_decal_template_instance_sources",
-                std::format("Original terrain decal Set2: {}/{} selected template payloads, {} field declarations, "
-                            "native mip read for {}/{} template texture references",
-                    resolved,
-                    inputs.templates.size(),
-                    declarations,
-                    mips.readable,
-                    textures.size())});
-            for (const auto &[cause, count] : unavailable) {
-                scene.diagnostics.push_back(
-                    {"terrain_decal_template_instance_unavailable", std::format("{} templates: {}", count, cause)});
-            }
-            for (const auto &[cause, count] : mips.unavailable) {
-                scene.diagnostics.push_back(
-                    {"terrain_decal_template_image_unavailable", std::format("{} textures: {}", count, cause)});
-            }
-            return true;
+            return terrain_template_inputs(read,
+                graph_scope,
+                layer_inputs,
+                generated,
+                materials,
+                inputs,
+                generated_route,
+                unavailable_projected,
+                scene,
+                failure);
         }
 
         /** @brief 对原始模板首选结果应用文件高度和量化门限，核对模板与派生图层的原始关系。 */
@@ -6214,7 +8312,8 @@ namespace qcodex::asset_readers::frostbite {
                 if (aliases && (culling.decal_layers & root_bit)) {
                     ++layer_bindings;
                     if (heights.intersects(quad.query_bounds)) {
-                        generated.push_back({std::move(quad), aliases | root_bit, entry.material_key});
+                        generated.push_back(
+                            {std::move(quad), aliases | root_bit, entry.height_decal, entry.material_key});
                     }
                 }
             }
@@ -6236,14 +8335,88 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
+        /** @brief 只从选定的原始色页读取四个真实样本，不用相邻虚拟页的未验证内容补齐。 */
+        struct TerrainCompositorColourPage {
+            TerrainProjectedTexture texture;
+            ColourPages::Rect bounds;
+            float side, border;
+
+            std::optional<asset::Vec3> sample(asset::Vec2 world, bool clamp_edges = false) {
+                asset::Vec2 uv;
+                for (std::size_t axis = 0; axis < uv.size(); ++axis) {
+                    const auto texel = border +
+                        (side - 2.0f * border) * (world[axis] - bounds[axis]) / (bounds[axis + 2] - bounds[axis]);
+                    if (!std::isfinite(texel) || (!clamp_edges && (texel < 0.5f || texel > side - 0.5f))) {
+                        return {};
+                    }
+                    uv[axis] = texel / side;
+                }
+                const auto r = texture.sample(uv, {}, {}, 0, TerrainTextureAddress::clamp);
+                const auto g = texture.sample(uv, {}, {}, 1, TerrainTextureAddress::clamp);
+                const auto b = texture.sample(uv, {}, {}, 2, TerrainTextureAddress::clamp);
+                if (r && g && b) {
+                    return asset::Vec3{*r, *g, *b};
+                }
+                return {};
+            }
+        };
+
+        TerrainCompositorColourPage terrain_colour_page(
+            const ColourPages &layout, ColourPages::Rect bounds, View bytes) {
+            const auto side = layout.side;
+            asset::ImageData image;
+            image.width = image.height = side;
+            image.dxgi_format = layout.dxgi;
+            image.mip_count = 1;
+            image.selected_mip = 0;
+            image.append_native_mip({0, side, side, 1, 1, Bytes(bytes.begin(), bytes.end())});
+            return TerrainCompositorColourPage{TerrainProjectedTexture(std::move(image)),
+                bounds,
+                static_cast<float>(side),
+                static_cast<float>(layout.border)};
+        }
+
+        /** @brief 组件 5 的文件常驻叶。只使用完整、居中且没有更细后代的原始色页。 */
+        struct TerrainAdditionalColour {
+            ColourPages layout;
+            std::map<std::string, TerrainCompositorColourPage> leaves;
+
+            std::optional<float> red(asset::Vec2 world) {
+                if (leaves.empty()) {
+                    return {};
+                }
+                auto bounds = layout.root_bounds;
+                if (world[0] < bounds[0] || world[1] < bounds[1] || world[0] >= bounds[2] || world[1] >= bounds[3]) {
+                    return {};
+                }
+                std::string key = "3";
+                while (layout.subdivided.contains(key)) {
+                    const auto x = std::midpoint(bounds[0], bounds[2]);
+                    const auto z = std::midpoint(bounds[1], bounds[3]);
+                    const bool right = world[0] >= x, bottom = world[1] >= z;
+                    key.push_back(bottom ? (right ? '2' : '3') : (right ? '1' : '0'));
+                    bounds[right ? 0 : 2] = x;
+                    bounds[bottom ? 1 : 3] = z;
+                }
+                const auto found = leaves.find(key);
+                if (found == leaves.end()) {
+                    return {};
+                }
+                const auto sample = found->second.sample(world);
+                return sample ? std::optional{(*sample)[0]} : std::nullopt;
+            }
+        };
+
         /** @brief 回读组件 5 的全部原生颜色页，保留独立于 ColorMap 的实际来源。 */
         bool read_additional_colour_sources(ContentRead &read,
             const ColourPlan &plan,
             View component,
             Pages &pages,
+            TerrainAdditionalColour *source,
             asset::SceneGeometry &scene,
             diagnostics::Failure &failure) {
-            ColourPages additional;
+            ColourPages scratch;
+            auto &additional = source ? source->layout : scratch;
             diagnostics::Failure issue;
             if (!additional.parse(component, issue)) {
                 if (issue.code != "unsupported_content") {
@@ -6272,6 +8445,12 @@ namespace qcodex::asset_readers::frostbite {
                     continue;
                 }
                 ++readable;
+                const auto &bounds = additional.root_bounds;
+                if (source && additional.dxgi == 98 && additional.side == 132 && additional.border == 2 &&
+                    bounds[0] == -bounds[2] && bounds[1] == -bounds[3] && bounds[0] == bounds[1] &&
+                    !additional.subdivided.contains(key)) {
+                    source->leaves.emplace(key, terrain_colour_page(additional, additional.pages.at(key), payload));
+                }
             }
             scene.diagnostics.push_back({"terrain_additional_color_sources",
                 std::format("Original terrain color component 5: {}/{} pages, {} by {} pixels, DXGI format {}",
@@ -6322,7 +8501,7 @@ namespace qcodex::asset_readers::frostbite {
                 readable_pages += payload.size() / masks.page_bytes;
             }
             scene.diagnostics.push_back({"terrain_mask_sources",
-                std::format("Original mask tree: {} layers; {}/{} explicit BC4 pages read; {} implicit sections",
+                std::format("Original mask tree: {} layers; {}/{} explicit mask pages read; {} implicit sections",
                     masks.sections.size(),
                     readable_pages,
                     explicit_pages,
@@ -6388,37 +8567,287 @@ namespace qcodex::asset_readers::frostbite {
 
         constexpr std::uint32_t terrain_tile_side = 256, terrain_tile_border = 4, terrain_group_side = 8;
         constexpr std::array terrain_atlas_bindings{"atlas_color", "atlas_surface", "atlas_normal_xz"};
-        constexpr std::array terrain_coarse_atlas_bindings{
-            "coarse_atlas_color", "coarse_atlas_surface", "coarse_atlas_normal_xz"};
         constexpr std::uint32_t terrain_atlas_colour_dxgi_format = 29;
 
-        /** @brief 同一合成页的严格光栅覆盖纹理及其扩展 XZ 边界，单位与原始高度网格相同。 */
+        /** @brief 原始地表页的合成范围。实际纹理在收集全部常驻页后统一绑定。 */
         struct TerrainRasterAppearance {
-            std::uint32_t image;
-            ColourPages::Rect bounds;
             std::string_view page;
             std::size_t normal_texels = 0;
-            std::optional<std::array<std::uint32_t, terrain_atlas_bindings.size()>> surface_atlas;
+            bool surface_atlas = false;
             bool retain_color_map = false;
-            /// @brief 完整表面足迹之外可独立使用的原生半精度覆盖与法线。
-            std::optional<std::uint32_t> authored_normal_image;
         };
 
         struct TerrainBindings {
+            TerrainInspection inspection;
+            std::map<std::string, Bytes> heights;
+            std::set<std::string> ground;
             std::map<std::string, std::size_t> colors;
             std::map<std::pair<std::string, std::uint16_t>, std::uint32_t> hole_images;
             std::map<std::tuple<std::string, std::string, std::uint16_t>, std::size_t> hole_materials;
-            std::map<std::tuple<std::size_t, std::optional<std::uint32_t>, std::optional<std::uint32_t>, bool>,
-                std::size_t>
-                prepared_surfaces;
+            bool geometry_programs = false;
+            std::optional<float> surface_coefficient;
+            std::optional<TerrainEmission> emission;
+            /// @brief 9d0dafe2 读取原始高度，分量选择器 2 从扩展图集 B 取得发光遮罩。
+            bool extended_surface = false;
+            std::map<std::pair<std::size_t, std::string>, std::size_t> surfaces;
         };
+
+        /** @brief 将原始象限路径转换为页表上的正方形区域。 */
+        bool mesh_page_bounds(
+            std::uint32_t grid, std::string_view key, std::uint32_t &left, std::uint32_t &top, std::uint32_t &extent) {
+            if (key.empty() || key.front() != '3') {
+                return false;
+            }
+            left = 0;
+            top = 0;
+            extent = grid;
+            for (const auto child : key.substr(1)) {
+                extent /= 2;
+                if (!extent || child < '0' || child > '3') {
+                    return false;
+                }
+                if (child == '1' || child == '2') {
+                    left += extent;
+                }
+                if (child == '2' || child == '3') {
+                    top += extent;
+                }
+            }
+            return true;
+        }
+
+        /** @brief 将同一原生四叉树的叶投影到常驻页表，拒绝父子重叠及超出表分辨率的叶。 */
+        bool write_mesh_page(Bytes &table,
+            std::uint32_t grid,
+            std::string_view key,
+            std::uint32_t col,
+            std::uint32_t row,
+            std::size_t &covered,
+            std::uint8_t level_bias = 0,
+            std::optional<std::size_t> replaced_level = std::nullopt) {
+            std::uint32_t left, top, extent;
+            if (col > 255 || row > 255 || !mesh_page_bounds(grid, key, left, top, extent)) {
+                return false;
+            }
+            for (auto y = top; y < top + extent; ++y) {
+                for (auto x = left; x < left + extent; ++x) {
+                    auto *entry = table.data() + (y * grid + x) * 4;
+                    const auto level = level_bias + key.size() - 1;
+                    if (entry[3]) {
+                        if (!replaced_level || entry[2] != *replaced_level || *replaced_level >= level) {
+                            return false;
+                        }
+                    } else {
+                        ++covered;
+                    }
+                    entry[0] = static_cast<std::uint8_t>(col);
+                    entry[1] = static_cast<std::uint8_t>(row);
+                    entry[2] = static_cast<std::uint8_t>(level);
+                    entry[3] = 255;
+                }
+            }
+            return true;
+        }
+
+        /** @brief 为混合水面 t21/t22 重排组件 5 的完整 BC7 叶，页表 B 存层号。 */
+        void prepare_ocean_colour(const TerrainAdditionalColour &source, asset::SceneGeometry &scene) {
+            constexpr unsigned side = 132, blocks = side / 4, stride = blocks * 16;
+            const auto count = source.leaves.size();
+            if (!count || count > (16384 / side) * (16384 / side)) {
+                return;
+            }
+            const auto &bounds = source.layout.root_bounds;
+            const float span = bounds[2] - bounds[0];
+            if (!std::isfinite(span) || span <= 0 || span != bounds[3] - bounds[1]) {
+                return;
+            }
+            unsigned grid = 1;
+            for (const auto &[key, page] : source.leaves) {
+                if (key.empty() || key.size() > 13 || page.texture.single_level_bytes().size() != stride * blocks) {
+                    return;
+                }
+                grid = std::max(grid, 1u << (key.size() - 1));
+            }
+            const auto columns = static_cast<unsigned>(std::ceil(std::sqrt(count)));
+            const auto rows = static_cast<unsigned>((count + columns - 1) / columns);
+            const std::array header{columns * side, rows * side, grid, std::bit_cast<unsigned>(span)};
+            Bytes table(std::size_t{grid} * grid * 4);
+            asset::ProviderPayload packet{"native", "bf.ocean_colour", 1, {}};
+            packet.bytes.resize(sizeof(header) + table.size() + std::size_t{columns} * rows * stride * blocks);
+            auto *atlas = packet.bytes.data() + sizeof(header) + table.size();
+            std::size_t covered = 0;
+            unsigned index = 0;
+            for (const auto &[key, page] : source.leaves) {
+                const auto col = index % columns, row = index / columns;
+                if (!write_mesh_page(table, grid, key, col, row, covered)) {
+                    return;
+                }
+                const auto bytes = page.texture.single_level_bytes();
+                for (unsigned y = 0; y < blocks; ++y) {
+                    std::memcpy(
+                        atlas + ((row * blocks + y) * columns + col) * stride, bytes.data() + y * stride, stride);
+                }
+                ++index;
+            }
+            if (covered != std::size_t{grid} * grid) {
+                scene.diagnostics.push_back({"bf_ocean_colour_incomplete",
+                    std::format("Component 5 covers {} of {} cells in the ocean colour table", covered, grid * grid)});
+                return;
+            }
+            std::memcpy(packet.bytes.data(), header.data(), sizeof(header));
+            std::memcpy(packet.bytes.data() + sizeof(header), table.data(), table.size());
+            scene.effect_sources.push_back(std::move(packet));
+        }
+
+        /** @brief 用互不重叠的原生 ColorMap 叶构造网格颜色图集。保留块压缩和边框，仅重排物理页。
+         * @note 对应 5a5c636、5a5c716 和 5a5c7f6..5a5ca40。没有完整覆盖时，不发布间接表。
+         */
+        bool bind_mesh_colour(const Body &terrain,
+            const ColourPages &colour,
+            const TerrainBindings &bindings,
+            const asset::SceneTransform &transform,
+            asset::SceneGeometry &scene,
+            asset::AppearanceData &appearance,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::vector<material::InstanceDesc *> consumers;
+            for (auto &data : appearance.materials) {
+                if (data.adaptation) {
+                    for (auto &resolution : data.adaptation->candidates) {
+                        if (resolution.instance && requires_terrain_colour(resolution.instance->algorithm)) {
+                            consumers.push_back(&*resolution.instance);
+                        }
+                    }
+                }
+            }
+            if (consumers.empty()) {
+                return true;
+            }
+            const auto gap = [&](std::string message) {
+                scene.diagnostics.push_back({"bf_terrain_colour_unavailable", std::move(message)});
+                return true;
+            };
+            const auto &[x0, z0, x1, z1] = colour.root_bounds;
+            const float span = x1 - x0;
+            if (bindings.colors.empty() || !std::isfinite(span) || span <= 0 || span != z1 - z0 ||
+                x0 + transform[12] != -span * 0.5f || z0 + transform[14] != -span * 0.5f) {
+                return gap(std::format(
+                    "ColorMap [{},{}]..[{},{}] offset [{},{}] with {} bound pages has no verified centered coverage",
+                    x0,
+                    z0,
+                    x1,
+                    z1,
+                    transform[12],
+                    transform[14],
+                    bindings.colors.size()));
+            }
+            std::size_t levels = 0;
+            for (const auto &[key, slot] : bindings.colors) {
+                if (key.empty() || key.front() != '3' || key.size() > 13) {
+                    return gap("ColorMap tree is outside the supported indirection extent");
+                }
+                levels = std::max(levels, key.size() - 1);
+            }
+            const auto grid = 1u << levels;
+            const auto columns = static_cast<std::uint32_t>(std::ceil(std::sqrt(bindings.colors.size())));
+            const auto rows = static_cast<std::uint32_t>((bindings.colors.size() + columns - 1) / columns);
+            const auto side = colour.side;
+            if (columns > 256 || columns * side > 16384 || rows * side > 16384) {
+                return gap("ColorMap exceeds the supported physical atlas extent");
+            }
+            const auto width = columns * side;
+            const auto height = rows * side;
+            Bytes table(std::size_t{grid} * grid * 4);
+            Bytes atlas(colour.bytes * columns * rows);
+            const auto block_rows = side / 4;
+            const auto stride = colour.bytes / block_rows;
+            std::size_t covered = 0;
+            std::uint32_t ordinal = 0;
+            for (const auto &[key, slot] : bindings.colors) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto &binding = appearance.model_slots.at(slot);
+                const auto &material_data = appearance.materials.at(*binding.material);
+                const auto &source = appearance.images.at(*material_data.base_color).description;
+                const auto &bytes = source.native_payload();
+                if (bytes.size() != colour.bytes || source.dxgi_format != colour.dxgi) {
+                    return gap("ColorMap physical page has an inconsistent source layout");
+                }
+                const auto col = ordinal % columns;
+                const auto row = ordinal / columns;
+                ++ordinal;
+                for (std::size_t y = 0; y < block_rows; ++y) {
+                    const auto offset = ((row * block_rows + y) * columns + col) * stride;
+                    std::memcpy(atlas.data() + offset, bytes.data() + y * stride, stride);
+                }
+                if (!write_mesh_page(table, grid, key, col, row, covered)) {
+                    return gap("ColorMap includes overlapping or invalid physical page levels");
+                }
+            }
+            if (covered != std::size_t{grid} * grid) {
+                return gap("ColorMap has holes in the selected source pages");
+            }
+            asset::MaterialImage lookup, physical;
+            const auto prepare = [&](asset::MaterialImage &image,
+                                     std::string_view suffix,
+                                     std::uint32_t w,
+                                     std::uint32_t h,
+                                     std::uint32_t format,
+                                     Bytes &bytes) {
+                auto &desc = image.description;
+                desc.logical_key =
+                    std::format("{}/ColorMap/{}", terrain.ref.native_key.value_or(terrain.ref.asset_id), suffix);
+                desc.source = "frostbite-terrain-color-atlas";
+                desc.width = w;
+                desc.height = h;
+                desc.dxgi_format = format;
+                desc.mip_count = 1;
+                if (!crypto::sha256(std::as_bytes(View(bytes)), desc.source_sha256, failure, stop)) {
+                    return false;
+                }
+                desc.set_native_payload(std::move(bytes));
+                return true;
+            };
+            if (!prepare(lookup, "Indirection", grid, grid, 28, table) ||
+                !prepare(physical, "Atlas", width, height, colour.dxgi, atlas)) {
+                return false;
+            }
+            physical.description.internal_format = colour.native;
+            physical.description.srgb = colour.srgb;
+            const auto first = static_cast<std::uint32_t>(appearance.images.size());
+            appearance.images.push_back(std::move(lookup));
+            appearance.images.push_back(std::move(physical));
+            const float core = static_cast<float>(side - 2 * colour.border);
+            const float inv_width = 1.0f / width;
+            const float inv_height = 1.0f / height;
+            for (auto *instance : consumers) {
+                instance->textures.emplace("t70", material::TextureRef{first});
+                instance->textures.emplace("t72", material::TextureRef{first + 1});
+                instance->params.emplace("colour_page",
+                    std::vector<float>{core / width, core / height, static_cast<float>(grid), 1.0f / span});
+                instance->params.emplace("colour_border",
+                    std::vector<float>{
+                        colour.border * inv_width, colour.border * inv_height, side * inv_width, side * inv_height});
+            }
+            scene.diagnostics.push_back({"bf_terrain_colour_atlas",
+                std::format(
+                    "{} source pages in {}x{} ColorMap, {}x{} indirection, {} material bindings; fixed page residency",
+                    ordinal,
+                    width,
+                    height,
+                    grid,
+                    grid,
+                    consumers.size())});
+            return true;
+        }
 
         /** @brief 与原色页共用图像及 UV，遮罩页按照选定区段的原始矩形投影。 */
         bool bind_holes(const Body &terrain,
             const ColourPlan &plan,
             Pages &pages,
             const std::string &color_key,
-            const std::array<float, 4> &color_rect,
             const MaskSection &section,
             TerrainBindings &bindings,
             asset::SceneGeometry &scene,
@@ -6445,8 +8874,8 @@ namespace qcodex::asset_readers::frostbite {
                     section.key,
                     *section.page);
                 image.source = "frostbite-terrain-hole-page";
-                image.internal_format = 62;
-                image.dxgi_format = 80;
+                image.internal_format = plan.masks.native;
+                image.dxgi_format = plan.masks.dxgi;
                 image.width = image.height = plan.masks.side;
                 image.mip_count = 1;
                 if (!crypto::sha256(std::as_bytes(bytes), image.source_sha256, failure, stop)) {
@@ -6465,25 +8894,20 @@ namespace qcodex::asset_readers::frostbite {
             data.logical_key += std::format("/HoleMask/{}/{}", section.key, *section.page);
             data.name = "Frostbite terrain ColorMap and hole mask";
             data.texture_slots.push_back({1, mask->second});
-            auto &instance = *data.adaptation->candidates.front().instance;
-            instance.algorithm = holes_algorithm;
-            instance.label = *data.name;
-            instance.textures.emplace("hole_mask", material::TextureRef{mask->second});
-            std::array<float, 4> affine;
-            const auto color_edge = static_cast<float>(plan.colour.side);
-            const auto color_core = static_cast<float>(plan.colour.side - 2 * plan.colour.border);
-            const auto mask_edge = static_cast<float>(plan.masks.side);
-            const auto mask_core = static_cast<float>(plan.masks.core);
-            for (std::size_t axis = 0; axis < 2; ++axis) {
-                const auto color_extent = color_rect[axis + 2] - color_rect[axis];
-                const auto mask_extent = section.rect[axis + 2] - section.rect[axis];
-                const auto mask_step = mask_core / (mask_extent * mask_edge);
-                affine[axis] = mask_step * color_extent * color_edge / color_core;
-                affine[axis + 2] = mask_step *
-                        (color_rect[axis] - section.rect[axis] - plan.colour.border * color_extent / color_core) +
-                    plan.masks.border / mask_edge;
+            if (auto &instance = data.adaptation->candidates.front().instance) {
+                data.inspection_json = bindings.inspection.depth[1];
+                instance->algorithm = "bf.terrain_holes";
+                instance->label = *data.name;
+                instance->textures.emplace("hole_mask", material::TextureRef{mask->second});
+                std::vector<float> affine(4);
+                const auto edge = static_cast<float>(plan.masks.side);
+                const auto core = edge - 2 * plan.masks.border;
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    affine[axis] = core / ((section.rect[axis + 2] - section.rect[axis]) * edge);
+                    affine[axis + 2] = plan.masks.border / edge - affine[axis] * section.rect[axis];
+                }
+                instance->params.emplace("mask_xz", std::move(affine));
             }
-            instance.params.emplace("mask_uv", std::vector<float>(affine.begin(), affine.end()));
             const auto material_slot = static_cast<std::uint32_t>(scene.material_keys.size());
             const auto material_index = static_cast<std::uint32_t>(appearance.materials.size());
             scene.material_keys.push_back(data.logical_key);
@@ -6493,17 +8917,80 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
-        /** @brief 为高度网格的一部分绑定原始 ColorMap 及已准备的表面，细页可带同一高度页的后备表面。 */
+        /** @brief 合成图集和孔洞页分别寻址。相同原色页下的细分块可能使用不同图集。 */
+        std::size_t bind_terrain_surface(std::size_t base,
+            const TerrainRasterAppearance &page,
+            TerrainBindings &bindings,
+            asset::SceneGeometry &scene,
+            asset::AppearanceData &appearance) {
+            const auto key = std::pair{base, std::string(page.page)};
+            const auto [cached, inserted] = bindings.surfaces.try_emplace(key, appearance.model_slots.size());
+            if (!inserted) {
+                return cached->second;
+            }
+            auto data = appearance.materials[*appearance.model_slots[base].material];
+            data.logical_key += std::format("/ComposedSurface/{}", page.page);
+            data.name = "Frostbite terrain composed surface";
+            auto &resolution = data.adaptation->candidates.front();
+            auto &instance = *resolution.instance;
+            const bool masked = instance.textures.contains("hole_mask");
+            data.inspection_json = bindings.inspection.surface[masked];
+            instance.algorithm = bindings.extended_surface
+                ? (masked ? "bf.terrain_extended_holes" : "bf.terrain_extended")
+                : masked ? "bf.terrain_surface_holes"
+                         : "bf.terrain_surface";
+            instance.label = *data.name;
+            instance.params["draw_flags"] = std::vector<std::uint32_t>{0x301cu};
+            instance.params.emplace("surface_coefficient", std::vector<float>{*bindings.surface_coefficient});
+            if (bindings.extended_surface) {
+                const auto &emission = *bindings.emission;
+                instance.params.emplace(
+                    "emission_motion", std::vector<float>(emission.motion.begin(), emission.motion.end()));
+                instance.params.emplace("emission_palette_v", std::vector<float>{emission.palette_v});
+                instance.params.emplace("emission_intensity", std::vector<float>{emission.intensity});
+                instance.params.emplace("pooled_occlusion", std::vector<float>{emission.pooled_occlusion});
+                if (emission.ripples) {
+                    instance.algorithm = masked ? "bf.terrain_ripples_holes" : "bf.terrain_ripples";
+                    const auto &water = *emission.ripples;
+                    instance.params.emplace(
+                        "ripple_directions", std::vector<float>(water.directions.begin(), water.directions.end()));
+                    instance.params.emplace("ripple_distance_scale_speed",
+                        std::vector<float>(water.distance_scale_speed.begin(), water.distance_scale_speed.end()));
+                    instance.params.emplace(
+                        "ripple_strength", std::vector<float>(water.strength.begin(), water.strength.end()));
+                    data.texture_slots.push_back({static_cast<std::uint32_t>(data.texture_slots.size()), water.image});
+                    instance.textures.emplace("ripple_normal", material::TextureRef{water.image});
+                }
+                for (std::size_t i = 0; i < emission.images.size(); ++i) {
+                    const auto index = emission.images[i];
+                    data.texture_slots.push_back({static_cast<std::uint32_t>(data.texture_slots.size()), index});
+                    instance.textures.emplace(
+                        i == 0 ? "emission_volume" : "emission_palette", material::TextureRef{index});
+                }
+            }
+            resolution.support = {true,
+                material::SupportLevel::partial_previewable,
+                {{material::IssueSeverity::warning,
+                    "algorithm",
+                    "bf_terrain_resident_pages",
+                    "surface",
+                    "Composed surface samples use resident pages and their complete bilinear footprints. View-driven residency and displacement are unavailable."}}};
+            const auto material_slot = static_cast<std::uint32_t>(scene.material_keys.size());
+            const auto material_index = static_cast<std::uint32_t>(appearance.materials.size());
+            scene.material_keys.push_back(data.logical_key);
+            appearance.materials.push_back(std::move(data));
+            appearance.model_slots.push_back({material_slot, material_index, {}, {}});
+            return cached->second;
+        }
+
+        /** @brief 为高度网格的一部分绑定原始 ColorMap 及已准备的表面。 */
         bool bind_colour(const Body &terrain,
             const ColourPlan &plan,
             Pages &pages,
             const std::string &key,
             const ColourPages::Rect &color_rect,
             const MaskSection *hole,
-            std::span<const float> displacement,
-            const asset::Vec2 &fade,
-            const TerrainRasterAppearance *raster,
-            const TerrainRasterAppearance *coarse,
+            const TerrainRasterAppearance *surface,
             TerrainBindings &bindings,
             asset::SceneGeometry &scene,
             asset::AppearanceData &appearance,
@@ -6540,18 +9027,27 @@ namespace qcodex::asset_readers::frostbite {
                 material_data.texture_slots.push_back({0, image_index});
 
                 asset::MaterialResolution resolution;
-                auto &instance = resolution.instance.emplace();
-                instance.algorithm = color_map_algorithm;
-                instance.label = *material_data.name;
-                instance.textures.emplace("color", material::TextureRef{image_index});
-                resolution.source_preparation = asset::MaterialSourcePreparation::ready;
-                resolution.support = {true,
-                    material::SupportLevel::partial_previewable,
-                    {{material::IssueSeverity::warning,
-                        "algorithm",
-                        "unsupported_terrain_layers",
-                        "surface",
-                        "The original ColorMap is projected in file space. The final terrain composition is unresolved."}}};
+                if (bindings.geometry_programs) {
+                    auto &instance = resolution.instance.emplace();
+                    material_data.inspection_json = bindings.inspection.depth[0];
+                    instance.algorithm = "bf.terrain_depth";
+                    instance.label = *material_data.name;
+                    instance.state.two_sided = false;
+                    instance.params.emplace("draw_flags", std::vector<std::uint32_t>{0x101cu});
+                    resolution.source_preparation = asset::MaterialSourcePreparation::ready;
+                    resolution.support = {true,
+                        material::SupportLevel::partial_previewable,
+                        {{material::IssueSeverity::warning,
+                            "algorithm",
+                            "bf_terrain_surface_unavailable",
+                            "surface",
+                            "BF terrain provides motion vectors, camera and shadow depth from the primary height grid. Layer shading and displacement are unavailable."}}};
+                } else {
+                    resolution.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                    resolution.support = {true, material::SupportLevel::unresolved, {}};
+                    resolution.diagnostic = asset::DataDiagnostic{"bf_terrain_depth_unavailable",
+                        "VisualTerrain camera, shadow and velocity programs could not be verified"};
+                }
                 material_data.adaptation = asset::MaterialAdaptation{0, {std::move(resolution)}};
                 const auto material_slot = static_cast<std::uint32_t>(scene.material_keys.size());
                 const auto material_index = static_cast<std::uint32_t>(appearance.materials.size());
@@ -6566,7 +9062,7 @@ namespace qcodex::asset_readers::frostbite {
             const auto edge = static_cast<float>(colour.side);
             const auto core = static_cast<float>(colour.side - colour.border * 2);
             const auto border = static_cast<float>(colour.border);
-            auto &uv = mesh.uvs.emplace();
+            auto &uv = mesh.uv_layers.emplace_back();
             uv.reserve(mesh.positions.size());
             for (const auto &position : mesh.positions) {
                 uv.push_back({(border + (position[0] - x0) / (x1 - x0) * core) / edge,
@@ -6574,131 +9070,29 @@ namespace qcodex::asset_readers::frostbite {
             }
             auto slot = binding_index->second;
             if (hole &&
-                !bind_holes(
-                    terrain, plan, pages, key, color_rect, *hole, bindings, scene, appearance, slot, failure, stop)) {
+                !bind_holes(terrain, plan, pages, key, *hole, bindings, scene, appearance, slot, failure, stop)) {
                 return false;
             }
-            const auto displaced = !displacement.empty();
-            const auto composed_static = !displaced && raster && raster->surface_atlas;
-            if (displaced || composed_static) {
-                const auto raster_image = raster ? std::optional{raster->image} : std::nullopt;
-                const auto coarse_image = coarse ? std::optional{coarse->image} : std::nullopt;
-                const auto [source, inserted] =
-                    bindings.prepared_surfaces.try_emplace({slot, raster_image, coarse_image, displaced});
-                if (inserted) {
-                    const auto &base = appearance.model_slots[slot];
-                    auto material_data = appearance.materials[*base.material];
-                    auto &instance = *material_data.adaptation->candidates.front().instance;
-                    if (displaced) {
-                        material_data.logical_key += "/Displacement";
-                        material_data.name = hole ? "Frostbite terrain ColorMap, holes and base displacement"
-                                                  : "Frostbite terrain ColorMap and base displacement";
-                        instance.algorithm = displacement_algorithm;
-                        instance.label = *material_data.name;
-                        instance.params.emplace("distance_fade", std::vector<float>(fade.begin(), fade.end()));
-                    }
-                    if (raster) {
-                        material_data.logical_key += std::format("/{}/{}",
-                            raster->surface_atlas          ? "ComposedSurface"
-                                : raster->retain_color_map ? "SurfaceNormal"
-                                                           : "RasterCoverage",
-                            raster->page);
-                        instance.textures.emplace("raster_coverage", material::TextureRef{raster->image});
-                        if (raster->surface_atlas) {
-                            for (std::size_t i = 0; i < terrain_atlas_bindings.size(); ++i) {
-                                instance.textures.emplace(
-                                    terrain_atlas_bindings[i], material::TextureRef{(*raster->surface_atlas)[i]});
-                            }
-                            if (displaced) {
-                                instance.params.emplace("composed_atlas", std::vector<float>{1.0f});
-                            }
-                            if (raster->authored_normal_image) {
-                                instance.textures.emplace(
-                                    "authored_normal", material::TextureRef{*raster->authored_normal_image});
-                            }
-                        }
-                        if (raster->retain_color_map) {
-                            instance.params.emplace("retain_color_map", std::vector<float>{1.0f});
-                        }
-                        const auto coverage_uv = [&](const ColourPages::Rect &bounds) {
-                            std::vector<float> affine(4);
-                            for (std::size_t axis = 0; axis < 2; ++axis) {
-                                const auto color_extent = color_rect[axis + 2] - color_rect[axis];
-                                const auto coverage_extent = bounds[axis + 2] - bounds[axis];
-                                affine[axis] = color_extent * edge / (core * coverage_extent);
-                                affine[axis + 2] =
-                                    (color_rect[axis] - bounds[axis] - border * color_extent / core) / coverage_extent;
-                            }
-                            return affine;
-                        };
-                        instance.params.emplace("raster_uv", coverage_uv(raster->bounds));
-                        if (coarse) {
-                            instance.params.emplace("coarse_uv", coverage_uv(coarse->bounds));
-                            instance.textures.emplace("coarse_coverage", material::TextureRef{coarse->image});
-                            for (std::size_t i = 0; i < terrain_coarse_atlas_bindings.size(); ++i) {
-                                instance.textures.emplace(terrain_coarse_atlas_bindings[i],
-                                    material::TextureRef{(*coarse->surface_atlas)[i]});
-                            }
-                            if (coarse->authored_normal_image) {
-                                instance.textures.emplace(
-                                    "coarse_authored_normal", material::TextureRef{*coarse->authored_normal_image});
-                            }
-                        }
-                        // 已核验的原始 Target0 中不依赖下方图层的线性 RGB，作为静态文件参考。
-                        if (!composed_static) {
-                            instance.params.emplace("raster_color", std::vector<float>{0.5f});
-                        }
-                        if (raster->normal_texels) {
-                            instance.algorithm = composed_static ? composed_atlas_algorithm : ordinary_raster_algorithm;
-                            material_data.name = raster->surface_atlas ? "Frostbite terrain composed layer surface"
-                                : raster->retain_color_map             ? "Frostbite terrain authored layer normals"
-                                                                       : "Frostbite terrain ordinary raster surface";
-                            instance.label = *material_data.name;
-                            auto &support = material_data.adaptation->candidates.front().support;
-                            support.issues.push_back({material::IssueSeverity::warning,
-                                "algorithm",
-                                raster->surface_atlas          ? "partial_terrain_composed_surface"
-                                    : raster->retain_color_map ? "partial_terrain_authored_layer_normals"
-                                                               : "unsupported_terrain_raster_response",
-                                "surface",
-                                raster->surface_atlas
-                                    ? "Complete source footprints use locally composed atlas color, normal, occlusion and smoothness under workbench lighting. "
-                                      "Native page selection, receiver remapping and other layer combinations remain unresolved."
-                                    : raster->retain_color_map
-                                    ? "Verified layer normals and the original ColorMap contribute under workbench lighting. Composed color, occlusion, remaining layer combinations and virtual-atlas response are unresolved."
-                                    : "Covered ordinary raster texels use the source color and height-derived normal under "
-                                      "workbench lighting. Native virtual atlas placement, filtering and material response "
-                                      "are unresolved."});
-                        }
-                    }
-                    const auto material_slot = static_cast<std::uint32_t>(scene.material_keys.size());
-                    const auto material_index = static_cast<std::uint32_t>(appearance.materials.size());
-                    scene.material_keys.push_back(material_data.logical_key);
-                    appearance.materials.push_back(std::move(material_data));
-                    source->second = appearance.model_slots.size();
-                    appearance.model_slots.push_back({material_slot, material_index, {}, {}});
-                }
-                slot = source->second;
+            if (surface && surface->surface_atlas && bindings.surface_coefficient) {
+                slot = bind_terrain_surface(slot, *surface, bindings, scene, appearance);
             }
             auto &binding = appearance.model_slots[slot];
-            asset::MaterialVertexPreparation vertex;
-            vertex.mesh_index = static_cast<std::uint32_t>(scene.meshes.size());
-            vertex.algorithm = hole ? holes_algorithm : color_map_algorithm;
-            material::VertexMaterialInputs inputs;
-            if (composed_static) {
-                vertex.algorithm = composed_atlas_algorithm;
-            } else if (displaced) {
-                vertex.algorithm = displacement_algorithm;
-                if (raster && raster->normal_texels) {
-                    vertex.algorithm = ordinary_raster_algorithm;
-                }
+            if (bindings.geometry_programs) {
+                asset::MaterialVertexPreparation vertex;
+                vertex.mesh_index = static_cast<std::uint32_t>(scene.meshes.size());
+                vertex.algorithm =
+                    appearance.materials[*binding.material].adaptation->candidates.front().instance->algorithm;
+                material::VertexMaterialInputs inputs;
                 auto &source = inputs.source_buffer;
-                source.resize(displacement.size_bytes());
-                std::memcpy(source.data(), displacement.data(), source.size());
+                static_assert(sizeof(asset::Vec3) == 12);
+                constexpr std::uint32_t origin = 64;
+                source.resize(origin + mesh.positions.size() * sizeof(asset::Vec3));
+                std::memcpy(source.data(), &origin, sizeof(origin));
+                std::memcpy(source.data() + origin, mesh.positions.data(), source.size() - origin);
+                vertex.inputs = material::retain_vertex_inputs(std::move(inputs));
+                vertex.selected = true;
+                binding.vertex_candidates.push_back(std::move(vertex));
             }
-            vertex.inputs = material::retain_vertex_inputs(std::move(inputs));
-            vertex.selected = true;
-            binding.vertex_candidates.push_back(std::move(vertex));
             mesh.material_slot = binding.slot;
             return true;
         }
@@ -6758,7 +9152,7 @@ namespace qcodex::asset_readers::frostbite {
             return bounds;
         }
 
-        /** @brief 读取对齐 FF 文件参考所选的原始遮罩。准备阶段保持图层存在位，与别名采样来源分别核对。 */
+        /** @brief 读取对齐地形文件参考所选的原始遮罩。准备阶段保持图层存在位，与别名采样来源分别核对。 */
         bool read_initial_layer_masks(ContentRead &read,
             const HeightTree &tree,
             const ColourPlan &colours,
@@ -6768,10 +9162,11 @@ namespace qcodex::asset_readers::frostbite {
             TerrainMaskPreparation &prepared,
             diagnostics::Failure &failure) {
             const auto &masks = colours.masks;
-            if (masks.core != 64 || masks.border != 4 || masks.source_scale != 2 || masks.sections.empty() ||
-                visual.mask_sources.empty() || visual.mask_sources.size() > 64 || colours.colour.pages.empty()) {
+            if (masks.core != 64 || masks.border != (masks.native == 6 ? 1u : 4u) || masks.source_scale != 2 ||
+                masks.sections.empty() || visual.mask_sources.empty() || visual.mask_sources.size() > 64 ||
+                colours.colour.pages.empty()) {
                 scene.diagnostics.push_back({"terrain_initial_mask_layout_unavailable",
-                    "Original terrain does not expose the verified aligned FF mask footprint"});
+                    "Original terrain does not expose the verified aligned terrain mask footprint"});
                 return true;
             }
             std::size_t ready = 0, unresolved = 0, explicit_slots = 0, implicit_slots = 0, empty_slots = 0;
@@ -6826,7 +9221,7 @@ namespace qcodex::asset_readers::frostbite {
             }
             scene.diagnostics.push_back({"terrain_initial_mask_sources",
                 std::format(
-                    "Aligned FF file reference at initial mask depth 0: {}/{} height leaves, {} sampled BC4 slots, {} implicit slots, {} absent alias sources",
+                    "Aligned terrain file reference at initial mask depth 0: {}/{} height leaves, {} sampled mask slots, {} implicit slots, {} absent alias sources",
                     ready,
                     ready + unresolved,
                     explicit_slots,
@@ -6946,6 +9341,9 @@ namespace qcodex::asset_readers::frostbite {
                 {"native:frostbite:res:250047b2",
                     "expressionshader/permutationshareddata/6445739215116836095",
                     "9243b4cc5c1508aa8416863cf9986234b43b9f6dff9c4bb3ed3d7de898d8f416"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/7303458768069752529",
+                    "6d03f353727ff3882cfcadaa8a3e21c2bf2d00ce0db5293252f2b556dfdfa160"},
                 {"native:frostbite:res:7d98f632",
                     "expressionshader/inputlayout/8493279085352238486",
                     "47ed92441fc56c807f5e1a60799abc864405b9b88c4f8cf2355730131b94436b"},
@@ -7010,7 +9408,7 @@ namespace qcodex::asset_readers::frostbite {
             scene.diagnostics.push_back({"terrain_raster_file_sources",
                 std::format("Original TerrainDecals raster sources: {} decoded negative-slot records, {} triangles, "
                             "{}/{} ordinary source-program bindings, {} / {} / {} declarations for modes 0 / 1 / 2, "
-                            "{} unreadable raster records; active raster output unresolved",
+                            "{} unreadable raster records. Live activation is unknown.",
                     decals.raster.size(),
                     triangles,
                     bound,
@@ -7028,10 +9426,62 @@ namespace qcodex::asset_readers::frostbite {
             return std::int64_t{b[0] - a[0]} * (p[1] - a[1]) - std::int64_t{b[1] - a[1]} * (p[0] - a[0]);
         }
 
-        /** @brief 标记原程序 Target0 与 Target4 均可确定的严格三角形内部像素。 */
+        /** @brief 原始组内线程到 8×8 纹素的交错排列。 */
+        constexpr std::array<std::uint32_t, 2> terrain_lane_texel(std::uint32_t lane) {
+            return {(lane & 1) | ((lane >> 2) & 6), ((lane >> 1) & 3) | ((lane >> 3) & 4)};
+        }
+
+        /** @brief 标记与未解三角形包围盒相交的纹素，保留一圈边界。 */
+        void mark_raster_bins(const TerrainDecalRasterRecord &record,
+            const ColourPages::Rect &expanded,
+            std::array<std::uint64_t, terrain_bins_per_tile> &pending) {
+            for (const auto &triangle : record.triangles) {
+                const auto range = [&](std::size_t axis) {
+                    const auto [lo, hi] = std::minmax({triangle[0][axis], triangle[1][axis], triangle[2][axis]});
+                    const double scale = terrain_tile_side / (double(expanded[axis + 2]) - expanded[axis]);
+                    const auto texel = [&](float value, double margin) {
+                        return static_cast<int>(
+                            std::clamp(std::floor((double(value) - expanded[axis]) * scale + margin),
+                                -1.0,
+                                double(terrain_tile_side)));
+                    };
+                    return std::pair{texel(lo, -1), texel(hi, 1)};
+                };
+                const auto [x0, x1] = range(0);
+                const auto [z0, z1] = range(1);
+                if (x1 < 0 || z1 < 0) {
+                    continue;
+                }
+                constexpr int side = terrain_group_side;
+                for (int z = std::max(0, z0) / side; z <= z1 / side && z < int(terrain_bins_per_side); ++z) {
+                    for (int x = std::max(0, x0) / side; x <= x1 / side && x < int(terrain_bins_per_side); ++x) {
+                        auto &bits = pending[z * terrain_bins_per_side + x];
+                        for (std::uint32_t lane = 0; lane < terrain_group_side * terrain_group_side; ++lane) {
+                            const auto [u, v] = terrain_lane_texel(lane);
+                            const auto px = x * side + static_cast<int>(u);
+                            const auto pz = z * side + static_cast<int>(v);
+                            if (x0 <= px && px <= x1 && z0 <= pz && pz <= z1) {
+                                bits |= std::uint64_t{1} << lane;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /** @brief 84440b89 先投影视口，再以坐标的相邻两个 1/256 像素格点包围实际顶点。
+         * @param[out] mask 原程序 Target0 与 Target4 均可确定的严格内部点。
+         * @param[in,out] pending 非空时仅当全部三角形均可判定，才将待定范围缩小到未能确认内外的边界。
+         */
         void terrain_ordinary_raster_mask(std::span<const TerrainDecalRasterRecord *const> records,
             const ColourPages::Rect &expanded,
-            std::vector<std::uint8_t> &mask) {
+            std::vector<std::uint8_t> &mask,
+            std::array<std::uint64_t, terrain_bins_per_tile> *pending = nullptr) {
+            bool bounded = true;
+            std::vector<std::uint8_t> possible;
+            if (pending) {
+                possible.resize(std::size_t{terrain_tile_side} * terrain_tile_side);
+            }
             constexpr std::int32_t subpixel = 256, side = terrain_tile_side, fixed_side = side * subpixel;
             const asset::Vec2 scale{2.0f / (expanded[2] - expanded[0]), -2.0f / (expanded[3] - expanded[1])};
             const asset::Vec2 bias{-(expanded[0] * scale[0]) - 1.0f, -(expanded[1] * scale[1]) + 1.0f};
@@ -7064,6 +9514,7 @@ namespace qcodex::asset_readers::frostbite {
                         upper = {std::max(upper[0], hi[0]), std::max(upper[1], hi[1])};
                     }
                     if (!inside_view) {
+                        bounded = false;
                         continue;
                     }
                     const auto strictly_inside_edges = [](const auto &from, const auto &to, const auto &points) {
@@ -7079,12 +9530,19 @@ namespace qcodex::asset_readers::frostbite {
                         return true;
                     };
                     if (!strictly_inside_edges(snapped[0], snapped[1], snapped[2])) {
+                        bounded = false;
                         continue;
                     }
                     for (auto z = lower[1] / subpixel; z <= std::min(upper[1] / subpixel, side - 1); ++z) {
                         for (auto x = lower[0] / subpixel; x <= std::min(upper[0] / subpixel, side - 1); ++x) {
                             const std::array<TerrainRasterPoint, 1> centre{
                                 TerrainRasterPoint{x * subpixel + subpixel / 2, z * subpixel + subpixel / 2}};
+                            // 对反向边的所有端点组合均严格在内，才可证明该点在原边外。
+                            if (pending && !strictly_inside_edges(snapped[1], snapped[0], centre) &&
+                                !strictly_inside_edges(snapped[2], snapped[1], centre) &&
+                                !strictly_inside_edges(snapped[0], snapped[2], centre)) {
+                                possible[std::size_t{static_cast<std::uint32_t>(z)} * side + x] = 1;
+                            }
                             if (strictly_inside_edges(snapped[0], snapped[1], centre) &&
                                 strictly_inside_edges(snapped[1], snapped[2], centre) &&
                                 strictly_inside_edges(snapped[2], snapped[0], centre)) {
@@ -7093,6 +9551,25 @@ namespace qcodex::asset_readers::frostbite {
                                 }
                                 mask[std::size_t{static_cast<std::uint32_t>(z)} * side + x] = 1;
                             }
+                        }
+                    }
+                }
+            }
+            if (pending && !bounded) {
+                mask.clear();
+                return;
+            }
+            if (pending) {
+                for (std::size_t bin = 0; bin < pending->size(); ++bin) {
+                    auto &bits = (*pending)[bin];
+                    for (auto remaining = bits; remaining; remaining &= remaining - 1) {
+                        const auto lane = std::countr_zero(remaining);
+                        const auto [u, v] = terrain_lane_texel(lane);
+                        const auto x = (bin % terrain_bins_per_side) * terrain_group_side + u;
+                        const auto z = (bin / terrain_bins_per_side) * terrain_group_side + v;
+                        const auto texel = z * side + x;
+                        if (!possible[texel] || (!mask.empty() && mask[texel])) {
+                            bits &= ~(std::uint64_t{1} << lane);
                         }
                     }
                 }
@@ -7106,12 +9583,16 @@ namespace qcodex::asset_readers::frostbite {
             std::uint64_t material;
         };
 
-        /** @brief 原始排序程序的单区段容量。超容量时文件参考无法确定原子写入前缀。 */
+        /** @brief 按来源实例、图元线程号递增串行执行页内原子分配。保留实际计数和已获槽位的记录。 */
         struct TerrainClipPrefix {
             static constexpr std::size_t capacity = 2048;
             std::vector<TerrainClipPair> entries;
             std::optional<std::uint64_t> generated_material;
-            std::size_t overflow_pairs = 0;
+            std::size_t candidates = 0;
+            bool overflowed() const {
+                return candidates > capacity;
+            }
+
             bool mixed_generated_materials = false;
 
             void append(std::uint32_t layer,
@@ -7119,11 +9600,10 @@ namespace qcodex::asset_readers::frostbite {
                 std::uint32_t first_vertex,
                 const std::array<asset::Vec2, 3> &triangle,
                 std::uint64_t material = 0) {
-                if (entries.size() == capacity) {
-                    ++overflow_pairs;
-                    return;
+                // 194fce3f %128..140 先递增计数，仅旧值小于上限时才写入。927224b1 %9..11 在排序前截断。
+                if (candidates++ < capacity) {
+                    entries.push_back({layer, instance, first_vertex, triangle, material});
                 }
-                entries.push_back({layer, instance, first_vertex, triangle, material});
             }
         };
 
@@ -7134,9 +9614,16 @@ namespace qcodex::asset_readers::frostbite {
             return {expanded[0] + x * dx, expanded[1] + z * dz, expanded[0] + (x + 1) * dx, expanded[1] + (z + 1) * dz};
         }
 
-        /** @brief 原始 BC4 UNORM 的线性数值，保留插值分量，供原始接近零、一的比较使用。 */
-        std::vector<float> terrain_bc4_values(View encoded, std::uint32_t side) {
+        /** @brief 原始 R8 或 BC4 UNORM 的线性数值，保留插值分量供接近零、一的比较使用。 */
+        std::vector<float> terrain_mask_values(View encoded, const MaskExtents &masks) {
+            const auto side = masks.side;
             std::vector<float> values(std::size_t{side} * side);
+            if (masks.dxgi == 61) {
+                std::ranges::transform(encoded, values.begin(), [](std::uint8_t value) {
+                    return value / 255.0f;
+                });
+                return values;
+            }
             std::size_t at = 0;
             for (std::uint32_t z = 0; z < side; z += 4) {
                 for (std::uint32_t x = 0; x < side; x += 4) {
@@ -7344,7 +9831,6 @@ namespace qcodex::asset_readers::frostbite {
         /** @brief 文件参考中使原始分箱无法准备的首个来源缺口。 */
         enum class TerrainInitialBinGap : std::uint8_t {
             none,
-            clip_prefix,
             template_order,
             mask_footprint
         };
@@ -7356,6 +9842,7 @@ namespace qcodex::asset_readers::frostbite {
             std::size_t size = 0;
             std::uint32_t variant_bits = UINT32_MAX;
             TerrainInitialBinGap gap = TerrainInitialBinGap::none;
+            bool check_generated_order = false;
         };
 
         /** @brief 原程序以 v2 为原点，返回与文件顶点 v0、v1、v2 依次对应的重心分量。 */
@@ -7378,8 +9865,7 @@ namespace qcodex::asset_readers::frostbite {
         /** @brief 将原始组内线程映射到本地页的采样中心，包含扩边。 */
         asset::Vec2 terrain_lane_position(
             const ColourPages::Rect &expanded, std::uint32_t bin_x, std::uint32_t bin_z, std::uint32_t lane) {
-            const auto x = (lane & 1) | ((lane >> 2) & 6);
-            const auto z = ((lane >> 1) & 3) | ((lane >> 3) & 4);
+            const auto [x, z] = terrain_lane_texel(lane);
             const auto nx = (bin_x * terrain_group_side + x + 0.5f) / terrain_tile_side;
             const auto nz = (bin_z * terrain_group_side + z + 0.5f) / terrain_tile_side;
             const auto width = expanded[2] - expanded[0];
@@ -7403,6 +9889,17 @@ namespace qcodex::asset_readers::frostbite {
             std::optional<asset::Vec2> first_scale;
             bool axis_aligned_first = false;
         };
+
+        constexpr TerrainProjectionScales scatter_projection_scales(std::size_t i) {
+            return TerrainProjectionScales{i == 21 ? 0x1.d6a676p-1f : 0x1.fadaa8p-1f,
+                i == 21 ? 0.65f : 0.7f,
+                1.2f,
+                0x1.77777cp-2f,
+                1.1f,
+                0x1.86fb6p-3f,
+                1.0f,
+                asset::Vec2{1.1f, 0x1.86fb6p-3f}};
+        }
 
         constexpr TerrainProjectionScales base_projection_scales{
             0x1.d6a676p+0f, 0x1.4cccccp+0f, 0x1.0cccccp+0f, 0x1.8fd8ep-4f, 0x1.0cccccp+0f, 0x1.8fd8ep-4f};
@@ -7496,14 +9993,8 @@ namespace qcodex::asset_readers::frostbite {
             return value - std::floor(value);
         }
 
-        /** @brief 原始扰动取样根据网格种子计算角度、平移及缩放。 */
-        asset::Vec2 terrain_perturbed_uv(asset::Vec2 base,
-            asset::Vec2 grid,
-            float outer,
-            float spread,
-            float translation,
-            asset::Vec2 *rotation = nullptr,
-            float *sample_scale = nullptr) {
+        /** @brief 按网格向上取整，得到旋转和两个平移通道共用的随机种子。 */
+        asset::Vec3 terrain_projection_seed(asset::Vec2 grid) {
             constexpr std::array denominators{std::bit_cast<float>(0x42e2c0c6u), std::bit_cast<float>(0x42eba7c3u)};
             constexpr std::array<asset::Vec2, 3> hashes{
                 {{std::bit_cast<float>(0x42fe39bbu), std::bit_cast<float>(0x439be4d2u)},
@@ -7520,10 +10011,25 @@ namespace qcodex::asset_readers::frostbite {
                 const auto angle = cells[0] * hashes[index][0] + cells[1] * hashes[index][1];
                 seed[index] = terrain_fraction(std::sin(angle) * std::bit_cast<float>(0x472aed8cu));
             }
+            return seed;
+        }
+
+        /** @brief 原始扰动取样根据网格种子计算角度、平移及缩放。 */
+        asset::Vec2 terrain_perturbed_uv(asset::Vec2 base,
+            asset::Vec2 grid,
+            float outer,
+            float spread,
+            float translation,
+            asset::Vec2 *rotation = nullptr,
+            float *sample_scale = nullptr,
+            float normal_angle = 0.0f) {
+            const auto seed = terrain_projection_seed(grid);
             const auto angle = (seed[0] - 0.5f) * std::bit_cast<float>(0x40c90fdbu);
             const auto cosine = std::cos(angle), sine = std::sin(angle);
             if (rotation) {
-                *rotation = {cosine, sine};
+                *rotation = normal_angle == 0.0f
+                    ? asset::Vec2{cosine, sine}
+                    : asset::Vec2{std::cos(normal_angle + angle), std::sin(normal_angle + angle)};
             }
             const auto u = base[0] + seed[1] * translation, v = base[1] + seed[2] * translation;
             const auto scale = outer - seed[1] * spread;
@@ -7547,7 +10053,8 @@ namespace qcodex::asset_readers::frostbite {
         }
 
         /** @brief 按三组世界 XZ 网格偏移角度及缩放，显式梯度另行计算。 */
-        TerrainStochasticProjection terrain_stochastic_projection(asset::Vec2 base, const TerrainProjectionScales &s) {
+        TerrainStochasticProjection terrain_stochastic_projection(
+            asset::Vec2 base, const TerrainProjectionScales &s, float normal_angle = 0.0f) {
             constexpr auto diagonal = std::bit_cast<float>(0x3f3504f3u);
             const auto a = base[0] * diagonal, b = base[1] * diagonal;
             const asset::Vec2 axis{base[0] * s.axis_grid, base[1] * s.axis_grid};
@@ -7566,7 +10073,8 @@ namespace qcodex::asset_readers::frostbite {
                     scale[1],
                     sample == 2 ? s.last_translation : 1.0f,
                     &value.rotations[sample],
-                    &value.scales[sample]);
+                    &value.scales[sample],
+                    normal_angle);
             }
             constexpr std::array lower{std::bit_cast<float>(0xbe3851ecu), std::bit_cast<float>(0xbe4ccccdu)};
             constexpr std::array width{std::bit_cast<float>(0xbda3d70bu), std::bit_cast<float>(0xbd4cccccu)};
@@ -7921,13 +10429,15 @@ namespace qcodex::asset_readers::frostbite {
             ColourPages::Rect core;
             /// @brief 细页表面所用的物理高度叶键。普通合成页使用自己的高度叶。
             std::optional<std::string> refinement_height_page;
+            /// @brief 部分表面仍有未解纹素，只用于地表覆盖核验，不写接地网格页表。
+            bool partial_surface = false;
             std::vector<std::optional<std::uint16_t>> pixels;
+            /// @brief 已核验的普通贴花严格内部，按物理页行优先排列。紧凑布局在合成终端直接读取。
             std::vector<std::uint8_t> raster_mask;
+            std::size_t compact_raster_texels = 0;
             std::optional<ColourPages::Rect> raster_color_bounds;
             std::optional<ColourPages::Rect> surface_bounds;
             std::array<Bytes, 1 + terrain_atlas_bindings.size()> surface_images;
-            /// @brief 以原精度保存法线足迹，与完整表面通道的 R8 覆盖独立。
-            Bytes authored_normals;
             /// @brief 原生合成器 u4 的 RGBA8 暂存页，覆盖取同一 surface_images[0]。
             Bytes extended_surface;
             std::size_t surface_texels = 0;
@@ -8069,30 +10579,364 @@ namespace qcodex::asset_readers::frostbite {
 
         using TerrainDisplacementSlices = std::map<std::string, TerrainDisplacementSlice>;
 
-        /** @brief 核对原始设置包，并将使用的位移比例与偏置纳入最终来源租约。 */
-        bool terrain_displacement_settings(ContentRead &read,
-            std::optional<asset::Vec2> &scale_bias,
+        /** @brief 为地形及接地网格重排原始高度与已合成表面。无覆盖的页和像素由页表与覆盖纹理共同标记。 */
+        bool bind_mesh_ground(const Body &terrain,
+            const HeightTree &tree,
+            const TerrainBindings &bindings,
+            const TerrainDisplacementSlices &slices,
+            bool extended,
+            const asset::SceneTransform &transform,
             asset::SceneGeometry &scene,
-            diagnostics::Failure &failure) {
-            std::string digest;
-            diagnostics::Failure issue;
-            if (!read.installation_file_digest(L"Data/initfs_Win32", digest, issue)) {
-                if (read.stop().stop_requested() || issue.code == "source_changed") {
-                    failure = std::move(issue);
+            asset::AppearanceData &appearance,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::vector<material::InstanceDesc *> receivers;
+            for (auto &material_data : appearance.materials) {
+                if (material_data.adaptation) {
+                    for (auto &resolution : material_data.adaptation->candidates) {
+                        if (resolution.instance &&
+                            (requires_ground_surface(resolution.instance->algorithm) ||
+                                requires_ground_height_only(resolution.instance->algorithm)) &&
+                            (!requires_terrain_colour(resolution.instance->algorithm) ||
+                                resolution.instance->textures.contains("t70"))) {
+                            receivers.push_back(&*resolution.instance);
+                        }
+                    }
+                }
+            }
+            if (receivers.empty() && bindings.surfaces.empty()) {
+                return true;
+            }
+            const auto gap = [&](std::string message) {
+                for (const auto &[key, slot] : bindings.surfaces) {
+                    auto &data = appearance.materials.at(*appearance.model_slots.at(slot).material);
+                    auto &resolution = data.adaptation->candidates.front();
+                    resolution.support = {true,
+                        material::SupportLevel::partial_blocked,
+                        {{material::IssueSeverity::error, "algorithm", "bf_ground_unavailable", "surface", message}}};
+                }
+                scene.diagnostics.push_back({"bf_ground_unavailable", std::move(message)});
+                return true;
+            };
+            const auto &bounds = tree.nodes.at("3").bounds;
+            const float span = bounds[3] - bounds[0];
+            if (!std::isfinite(span) || span <= 0 || bounds[5] - bounds[2] != span) {
+                return gap("Ground surface needs a square terrain tree with a finite positive span");
+            }
+            if ((!receivers.empty() || bindings.extended_surface) &&
+                (tree.side != 265 || tree.border != 4 || !std::isfinite(tree.scale) || tree.scale <= 0 ||
+                    bounds[0] + transform[12] != -0.5f * span || bounds[2] + transform[14] != -0.5f * span ||
+                    bindings.heights.empty())) {
+                scene.diagnostics.push_back(
+                    {"bf_ground_unavailable", "Missing centered 265-sample height tree for ground receivers"});
+                if (bindings.extended_surface) {
+                    return gap("Extended terrain requires the original primary height tree");
+                }
+                receivers.clear();
+            }
+            const bool height_only = bindings.ground.empty();
+            if (height_only) {
+                std::erase_if(receivers, [](const auto *instance) {
+                    return !requires_ground_height_only(instance->algorithm);
+                });
+                if (receivers.empty()) {
+                    return gap("No composed ground pages for the world surface atlas");
+                }
+            }
+            constexpr std::uint32_t grid = 256;
+            constexpr std::array names{"height_indirection",
+                "height_atlas",
+                "ground_indirection",
+                "ground_detail_coverage",
+                "t81",
+                "t80",
+                "t83"};
+            constexpr std::array formats{28u, 56u, 28u, 28u, terrain_atlas_colour_dxgi_format, 28u, 49u};
+            constexpr std::array strides{4u, 2u, 4u, 4u, 4u, 4u, 2u};
+            const auto atlas_dimensions = [](std::size_t count, std::uint32_t side) {
+                const auto columns = static_cast<std::uint32_t>(std::ceil(std::sqrt(count)));
+                return std::array{columns * side, static_cast<std::uint32_t>((count + columns - 1) / columns) * side};
+            };
+            auto height_size =
+                bindings.heights.empty() ? std::array{0u, 0u} : atlas_dimensions(bindings.heights.size(), tree.side);
+            // 5a3586d..8c2 按 256 个有效区间整除图集尺寸。保留 265 宽物理页，末端补齐整除边界。
+            for (auto &dimension : height_size) {
+                dimension = (dimension + grid - 1) / grid * grid;
+            }
+            constexpr std::array surface_size{terrain_tile_side, terrain_tile_side};
+            if (height_size[0] > 16384 || bindings.ground.size() > 65536) {
+                return gap("Ground atlas exceeds supported image dimensions");
+            }
+            // 首平面供接地物使用。其后两组六层分别存放虚拟层级 6..11 的常驻结果和部分页候选。
+            constexpr std::size_t ground_levels = 6;
+            constexpr std::size_t plane_bytes = grid * grid * 4;
+            const std::array dimensions{std::array{grid, grid},
+                height_size,
+                std::array{grid, grid * (1u + 2u * static_cast<std::uint32_t>(ground_levels))},
+                surface_size,
+                surface_size,
+                surface_size,
+                surface_size};
+            std::array<Bytes, names.size()> images;
+            for (std::size_t i = 0; i < images.size(); ++i) {
+                const auto layers = i < 3 ? 1u : bindings.ground.size();
+                images[i].resize(std::size_t{dimensions[i][0]} * dimensions[i][1] * strides[i] * layers);
+            }
+            const auto copy =
+                [&](std::size_t i, View source, std::uint32_t side, std::uint32_t col, std::uint32_t row) {
+                const auto pitch = side * strides[i];
+                for (std::uint32_t y = 0; y < side; ++y) {
+                    const auto offset = ((row * side + y) * dimensions[i][0] + col * side) * strides[i];
+                    std::memcpy(images[i].data() + offset, source.data() + y * pitch, pitch);
+                }
+            };
+            std::size_t heights = 0, surfaces = 0;
+            std::uint32_t ordinal = 0;
+            std::map<std::string, asset::Vec4> height_transforms;
+            const auto columns = bindings.heights.empty() ? 0u : height_size[0] / tree.side;
+            for (const auto &[key, page] : bindings.heights) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                scene.diagnostics.push_back({"terrain_displacement_profile_unavailable", std::move(issue.message)});
-                return true;
+                const auto x = ordinal % columns, y = ordinal / columns;
+                // 5a3595a..97b 给出解包尺度 2 * 256 * 255。指数 127 + 深度恰好寻址 2^深度 块。
+                if (page.size() != tree.side * tree.side * 2 ||
+                    !write_mesh_page(images[0], grid, key, x, y, heights, 127)) {
+                    return gap("Inconsistent primary height pages");
+                }
+                if (bindings.extended_surface) {
+                    const auto &rect = tree.nodes.at(key).bounds;
+                    const float sx = 256.0f / (rect[3] - rect[0]);
+                    const float sz = 256.0f / (rect[5] - rect[2]);
+                    height_transforms.emplace(key,
+                        asset::Vec4{sx,
+                            sz,
+                            static_cast<float>(x * tree.side + tree.border) - rect[0] * sx,
+                            static_cast<float>(y * tree.side + tree.border) - rect[2] * sz});
+                }
+                copy(1, page, tree.side, x, y);
+                ++ordinal;
             }
-            if (digest != "800ecc7faa7b1085ec198c48be30914583ca19192c4ae0b230bf0c6f9fb426ad" &&
-                digest != "2b6522958858a75b0627718c1b63c48be8271752dfb42961de90144b78ac1229") {
-                scene.diagnostics.push_back({"terrain_displacement_profile_unavailable",
-                    "Frostbite installed Game.cfg has no verified original displacement parameters"});
-                return true;
+            ordinal = 0;
+            // 物理页独立成层，防止各向异性采样越过页边界进入无关地表。
+            const auto copy_layer = [&](std::size_t i, View source) {
+                std::memcpy(images[i].data() + ordinal * source.size(), source.data(), source.size());
+            };
+            for (const auto &key : bindings.ground) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto x = ordinal & 255u, y = ordinal >> 8;
+                // 按路径字典序先写父页，细页只能替换同一高度来源下最近的完整祖先。
+                const auto &parent = slices.at(key).refinement_height_page;
+                std::optional<std::size_t> replace_parent;
+                if (parent && key.starts_with(*parent)) {
+                    for (auto length = key.size(); length > parent->size(); --length) {
+                        const auto ancestor = key.substr(0, length - 1);
+                        if (bindings.ground.contains(ancestor) && !slices.at(ancestor).partial_surface &&
+                            (ancestor == *parent || slices.at(ancestor).refinement_height_page == parent)) {
+                            replace_parent = ancestor.size() - 1;
+                            break;
+                        }
+                    }
+                }
+                if (!slices.at(key).partial_surface &&
+                    !write_mesh_page(images[2], grid, key, x, y, surfaces, 0, replace_parent)) {
+                    return gap("Overlapping or unsupported ground page levels");
+                }
+                const auto &surface = slices.at(key).surface_images;
+                const auto &coverage = surface[0];
+                const auto &detail = slices.at(key).extended_surface;
+                if (coverage.size() != terrain_tile_side * terrain_tile_side ||
+                    (extended && detail.size() != coverage.size() * 4)) {
+                    return gap("Missing ground coverage or extended virtual texture data");
+                }
+                // 字典序先写较粗页，后续页仅在有完整覆盖的单元内替换。部分页保留四格采样边框。
+                std::uint32_t left, top, extent;
+                if (!mesh_page_bounds(grid, key, left, top, extent)) {
+                    return gap("Invalid ground surface extent");
+                }
+                constexpr auto core = terrain_tile_side - 2 * terrain_tile_border;
+                const bool full = slices.at(key).surface_texels == coverage.size();
+                const auto covered_cell = [&](std::uint32_t col, std::uint32_t row) {
+                    if (full) {
+                        return true;
+                    }
+                    const auto x0 = col * core / extent, z0 = row * core / extent;
+                    const auto x1 = ((col + 1) * core + extent - 1) / extent + 2 * terrain_tile_border;
+                    const auto z1 = ((row + 1) * core + extent - 1) / extent + 2 * terrain_tile_border;
+                    for (auto z = z0; z < z1; ++z) {
+                        const auto start = coverage.begin() + z * terrain_tile_side;
+                        if (std::find(start + x0, start + x1, 0) != start + x1) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+                const auto depth = key.size() - 1;
+                for (std::uint32_t row = 0; row < extent; ++row) {
+                    for (std::uint32_t col = 0; col < extent; ++col) {
+                        const auto offset = ((top + row) * grid + left + col) * 4;
+                        if (!covered_cell(col, row)) {
+                            // 后六个平面按精确层级保留部分页。像素着色器核验采样覆盖后才可采用。
+                            if (slices.at(key).partial_surface && depth >= 3 && depth <= 8) {
+                                auto *entry = images[2].data() + plane_bytes * (ground_levels + 1 + 8 - depth) + offset;
+                                entry[0] = static_cast<std::uint8_t>(x);
+                                entry[1] = static_cast<std::uint8_t>(y);
+                                entry[2] = static_cast<std::uint8_t>(depth);
+                                entry[3] = 255;
+                            }
+                            continue;
+                        }
+                        for (std::size_t level = 0; level < ground_levels && level + depth <= 8; ++level) {
+                            auto *entry = images[2].data() + plane_bytes * (level + 1) + offset;
+                            entry[0] = static_cast<std::uint8_t>(x);
+                            entry[1] = static_cast<std::uint8_t>(y);
+                            entry[2] = static_cast<std::uint8_t>(depth);
+                            entry[3] = 255;
+                        }
+                    }
+                }
+                // t82 原生 A 固定为零。借此字节携带覆盖，判定原始非零样本时仅使用 RGB。
+                Bytes packed(coverage.size() * 4);
+                if (extended) {
+                    std::memcpy(packed.data(), detail.data(), packed.size());
+                }
+                for (std::size_t pixel = 0; pixel < coverage.size(); ++pixel) {
+                    packed[4 * pixel + 3] = coverage[pixel];
+                }
+                copy_layer(3, packed);
+                for (std::size_t i = 4; i < images.size(); ++i) {
+                    const auto &data = surface[i - 3];
+                    if (data.size() != terrain_tile_side * terrain_tile_side * strides[i]) {
+                        return gap("Inconsistent composed ground page layout");
+                    }
+                    copy_layer(i, data);
+                }
+                ++ordinal;
             }
-            scale_bias = asset::Vec2{1.0f, 0.0f};
-            scene.diagnostics.push_back({"terrain_displacement_settings",
-                std::format("Original packaged VisualTerrain: displacement scale 1, bias 0, SHA256 {}", digest)});
+            if (!height_only) {
+                std::array<std::size_t, ground_levels> transitions{};
+                std::size_t multiple = 0;
+                for (std::size_t offset = 0; offset < plane_bytes; offset += 4) {
+                    std::size_t changes = 0;
+                    for (std::size_t level = 1; level < ground_levels; ++level) {
+                        const auto *fine = images[2].data() + level * plane_bytes + offset;
+                        const auto *coarse = fine + plane_bytes;
+                        if (fine[3] && coarse[3] && coarse[2] + 1 == fine[2]) {
+                            ++transitions[level];
+                            ++changes;
+                        }
+                    }
+                    multiple += changes > 1;
+                }
+                scene.diagnostics.push_back({"bf_ground_resident_levels",
+                    std::format(
+                        "Consecutive resident cells from virtual levels 6..10: {}, {}, {}, {}, {}; {} cells span multiple transitions",
+                        transitions[1],
+                        transitions[2],
+                        transitions[3],
+                        transitions[4],
+                        transitions[5],
+                        multiple)});
+            }
+            const auto start = receivers.empty() && !bindings.extended_surface ? 2u : 0u;
+            const auto base = static_cast<std::uint32_t>(appearance.images.size());
+            const auto image_count = height_only ? 2u : images.size();
+            for (std::size_t i = start; i < image_count; ++i) {
+                auto &desc = appearance.images.emplace_back().description;
+                desc.logical_key =
+                    std::format("{}/Ground/{}", terrain.ref.native_key.value_or(terrain.ref.asset_id), names[i]);
+                desc.source = "frostbite-terrain-ground-atlas";
+                desc.width = dimensions[i][0];
+                desc.height = dimensions[i][1];
+                desc.dxgi_format = formats[i];
+                desc.srgb = formats[i] == terrain_atlas_colour_dxgi_format;
+                desc.mip_count = 1;
+                desc.mip_selectable = false;
+                if (!crypto::sha256(std::as_bytes(View(images[i])), desc.source_sha256, failure, stop)) {
+                    return false;
+                }
+                if (i >= 3) {
+                    desc.dimension = asset::ImageDimension::d2_array;
+                    desc.array_layers = static_cast<std::uint32_t>(bindings.ground.size());
+                    desc.selected_mip = 0;
+                    desc.append_native_mip({0, desc.width, desc.height, 1, desc.array_layers, std::move(images[i])});
+                } else {
+                    desc.set_native_payload(std::move(images[i]));
+                }
+            }
+            for (auto *instance : receivers) {
+                if (requires_ground_height_only(instance->algorithm)) {
+                    instance->textures.emplace(names[0], material::TextureRef{base});
+                    instance->textures.emplace(names[1], material::TextureRef{base + 1});
+                    instance->params.emplace(
+                        "ground_page", std::vector<float>{1.0f / span, tree.scale, transform[13], 0});
+                }
+            }
+            if (height_only) {
+                scene.diagnostics.push_back({"bf_height_atlas",
+                    std::format("{} primary height pages ({} cells)", bindings.heights.size(), heights)});
+                return bindings.surfaces.empty() || gap("No composed ground pages for the world surface atlas");
+            }
+            // 578232af 用未位移的局部 XZ 查页。接地网格使用世界坐标，二者共享同一物理图集。
+            for (const auto &[key, slot] : bindings.surfaces) {
+                auto &data = appearance.materials.at(*appearance.model_slots.at(slot).material);
+                auto &instance = *data.adaptation->candidates.front().instance;
+                instance.params.emplace(
+                    "page_grid", std::vector<float>{1.f / span, 1.f / span, -bounds[0] / span, -bounds[2] / span});
+                const auto bind = [&](const char *name, std::uint32_t image) {
+                    instance.textures.emplace(name, material::TextureRef{image});
+                    data.texture_slots.push_back({static_cast<std::uint32_t>(data.texture_slots.size()), image});
+                };
+                if (bindings.extended_surface) {
+                    const auto &height = slices.at(key.second).refinement_height_page;
+                    const auto found = height_transforms.find(height ? *height : key.second);
+                    if (found == height_transforms.end()) {
+                        return gap("Extended terrain page has no primary height source");
+                    }
+                    const auto &affine = found->second;
+                    instance.params.emplace("height_transform", std::vector<float>(affine.begin(), affine.end()));
+                    instance.params.emplace("height_range", std::vector<float>{tree.scale});
+                    bind("terrain_height", base);
+                }
+                bind("ground_indirection", base + (2 - start));
+                bind("coverage", base + (3 - start));
+                for (std::uint32_t i = 0; i < terrain_atlas_bindings.size(); ++i) {
+                    bind(terrain_atlas_bindings[i], base + (4 - start) + i);
+                }
+            }
+            for (auto *instance : receivers) {
+                if (requires_ground_height_only(instance->algorithm)) {
+                    continue;
+                }
+                const bool tint = instance->algorithm == "bf.compact_ground_tint" ||
+                    instance->algorithm == "bf.ground_tint" || instance->algorithm == "bf.ground_tint_detail";
+                const auto end = tint ? names.size() - 1 : names.size();
+                for (std::uint32_t i =
+                         (instance->algorithm == "bf.ground_decal" || instance->algorithm == "bf.ground_local_mask" ||
+                             instance->algorithm == "bf.ground_colour_mask_uv2" ||
+                             instance->algorithm == "bf.ground_masked_detail" ||
+                             instance->algorithm == "bf.ground_dual_mask" || instance->algorithm == "bf.ground_grass" ||
+                             instance->algorithm == "bf.ground_mask" || tint)
+                        ? 2u
+                        : 0u;
+                    i < end;
+                    ++i) {
+                    instance->textures.emplace(names[i], material::TextureRef{base + i});
+                }
+                instance->params.emplace("ground_page", std::vector<float>{1.0f / span, tree.scale, transform[13], 0});
+            }
+            scene.diagnostics.push_back({"bf_ground_atlas",
+                std::format(
+                    "{} height pages ({} cells), {} composed pages ({} cells), {} receivers; fixed residency, incomplete bilinear footprints excluded",
+                    bindings.heights.size(),
+                    heights,
+                    bindings.ground.size(),
+                    surfaces,
+                    receivers.size())});
             return true;
         }
 
@@ -8100,22 +10944,10 @@ namespace qcodex::asset_readers::frostbite {
         bool terrain_displacement_profile(ContentRead &read,
             const asset::AssetRef &shader_scope,
             const VisualLayers &visual,
-            const TerrainLayerInputs &inputs,
+            asset::Vec2 scale_bias,
             std::optional<TerrainDisplacementProfile> &profile,
             asset::SceneGeometry &scene,
             diagnostics::Failure &failure) {
-            const auto verified_layout =
-                inputs.layout.projected_texture_layer == 29 || !inputs.layout.fixed_height_headers.front().empty();
-            if (!visual.r16_displacement || !inputs.layout.height_sampler_clamp || !verified_layout) {
-                return true;
-            }
-            std::optional<asset::Vec2> scale_bias;
-            if (!terrain_displacement_settings(read, scale_bias, scene, failure)) {
-                return false;
-            }
-            if (!scale_bias) {
-                return true;
-            }
             // 通过原始目录发生项回读已核验的下采样和两种细分消费者。
             constexpr std::pair<std::string_view, std::string_view> programs[]{
                 {"shaders/bytecode/0be70232-137a-9ce3-6a23-bdde2a9204b1",
@@ -8142,7 +10974,7 @@ namespace qcodex::asset_readers::frostbite {
                     return true;
                 }
             }
-            profile = TerrainDisplacementProfile{(*scale_bias)[0], (*scale_bias)[1], {}};
+            profile = TerrainDisplacementProfile{scale_bias[0], scale_bias[1], {}};
             if (visual.displacement_distance) {
                 constexpr auto width = 5.0f;
                 const auto [low_distance, map_scale] = *visual.displacement_distance;
@@ -8313,15 +11145,50 @@ namespace qcodex::asset_readers::frostbite {
         struct TerrainDynamicPageCoverage {
             std::size_t selected = 0, prepared = 0;
             std::size_t height = 0, colour = 0, occurrences = 0, normals = 0, raster = 0, optical_source = 0;
-            std::size_t clip_prefix = 0, template_order = 0, mask_footprint = 0;
+            std::size_t template_order = 0, mask_footprint = 0;
             std::array<std::size_t, 64> missing_layers{};
+        };
+
+        /** @brief 生成图元的逐次采样统计，重叠图元分别计数。 */
+        struct TerrainGeneratedSamples {
+            std::size_t updates = 0, changes = 0, covered = 0, unavailable = 0;
+
+            void merge(const TerrainGeneratedSamples &other) {
+                updates += other.updates;
+                changes += other.changes;
+                covered += other.covered;
+                unavailable += other.unavailable;
+            }
         };
 
         /** @brief 已消费裁剪范围中的原始记录身份和仍缺少的文件输入。 */
         struct TerrainCompositionCoverage {
+            std::size_t scalar_lanes = 0, scalar_changes = 0, corrected_weights = 0;
+            std::size_t compact_optical_lanes = 0, compact_normal_lanes = 0;
+            std::string compact_witness;
+            std::array<std::size_t, compact_layer_ids.size()> compact_stage_lanes{};
+            std::size_t compact_colour_samples = 0, compact_colour_gated = 0;
+            std::array<std::size_t, 2> compact_weathering{};
+            std::size_t compact_auxiliary = 0;
+            std::size_t compact_finish_bins = 0;
+            std::size_t compact_without_finish = 0;
+            std::size_t compact_wetness_finished = 0, compact_pooled = 0;
+            std::size_t compact_wetness_lanes = 0, compact_wetness_nonzero = 0, compact_wetness_pairs = 0;
+            std::size_t compact_clipped = 0;
+            std::array<std::size_t, 64> compact_missing_pairs{};
+            std::array<std::size_t, 6> compact_projected_pairs{}, compact_projected_lanes{},
+                compact_projected_weighted{};
+            std::size_t compact_finish_lanes = 0, compact_slope_lanes = 0, compact_multiply_lanes = 0;
+            std::size_t compact_height_pairs = 0, compact_dry_lanes = 0, compact_noise_samples = 0;
+            std::size_t compact_submerged_lanes = 0, compact_height_intervals = 0, compact_transition_lanes = 0;
+            float compact_min_relative = std::numeric_limits<float>::infinity();
+            float compact_max_relative = -std::numeric_limits<float>::infinity();
+            std::size_t height_selection_bins = 0, height_selection_lanes = 0, height_selection_changed = 0;
             std::size_t ready_bins = 0, missing_bins = 0;
             std::size_t ordinary = 0, baked = 0, templates = 0, derived = 0;
             // 原始裁剪列表中的图层集合，记录输入准备，不表示程序或像素已经执行。
+            std::map<std::string, std::size_t> compact_missing_order;
+            std::map<std::uint64_t, std::size_t> compact_missing_layers;
             std::map<std::uint64_t, std::size_t> layer_sets;
             std::size_t surface_normal_bins = 0, surface_normal_lanes = 0;
             std::size_t dynamic_surface_bins = 0, dynamic_base_surface_lanes = 0;
@@ -8355,8 +11222,10 @@ namespace qcodex::asset_readers::frostbite {
             std::size_t generated_gate_updates = 0, missing_generated_gate_updates = 0;
             std::size_t generated_inner_coverage_changes = 0, generated_ambient_changes = 0;
             std::size_t generated_normal_updates = 0, generated_normal_changes = 0;
-            std::size_t aligned_generated_updates = 0, aligned_generated_changes = 0;
-            std::size_t aligned_generated_covered = 0, aligned_generated_unavailable = 0;
+            TerrainGeneratedSamples generated_samples;
+            std::size_t compact_generated_stored = 0, compact_generated_positive = 0;
+            std::size_t compact_derived_bins = 0, compact_derived_active = 0, compact_derived_inactive = 0;
+            std::array<std::size_t, 5> compact_derived_missing{}, compact_derived_changes{}, compact_derived_selected{};
             std::array<std::size_t, 2> aligned_derived_updates{}, aligned_derived_changes{}, aligned_derived_missing{};
             std::array<std::size_t, 2> aligned_derived_coverage{}, aligned_derived_fine_coverage{};
             struct DerivedUnavailable {
@@ -8574,7 +11443,7 @@ namespace qcodex::asset_readers::frostbite {
             return static_cast<float>(value) * 0x1p-32f;
         }
 
-        /** @brief c9938466 第 53 层写回的逐采样值，保留各共享字的真实量化。 */
+        /** @brief 生成四边形主层写回的逐采样值，保留各共享字的真实量化。 */
         struct TerrainAlignedGeneratedState {
             std::uint8_t coverage = 0;
             asset::Vec2 height_and_inner{};
@@ -8588,7 +11457,7 @@ namespace qcodex::asset_readers::frostbite {
         using TerrainAlignedGeneratedLanes =
             std::array<std::optional<TerrainAlignedGeneratedState>, terrain_group_side * terrain_group_side>;
 
-        /** @brief 原始投影和采样器准备出的本次第 53 层实际图像分量。 */
+        /** @brief 原始投影和采样器准备出的第 40、42 或 53 层实际图像分量。 */
         struct TerrainAlignedGeneratedSamples {
             float height, shift;
             asset::Vec3 direction, variation;
@@ -8597,7 +11466,7 @@ namespace qcodex::asset_readers::frostbite {
             float height_resolution;
         };
 
-        /** @brief 回放第 53 层在生成 t15 顶点路径上的五次共享值写入。 */
+        /** @brief 第 42 或 53 层按原始生成顶点路径更新五个共享值。 */
         void terrain_aligned_generated_state(const AlignedGeneratedTerrainInputs &inputs,
             const TerrainAlignedGeneratedSamples &images,
             std::uint32_t seed,
@@ -8638,7 +11507,7 @@ namespace qcodex::asset_readers::frostbite {
             const auto mask = previous + (std::max(previous, inputs.coverage_gain * curve * 0.5f) - previous);
             state.coverage = static_cast<std::uint8_t>(sat(mask) * 255.0f);
 
-            const auto edge_bias = terrain_generated_noise(seed, 235557522u) * 0.02f + 0.07f;
+            const auto edge_bias = terrain_generated_noise(seed, inputs.edge_seed) * 0.02f + 0.07f;
             const auto inner_low = edge_bias + 0.3f, inner_high = edge_bias + 0.7f;
             const auto initial_inner = sat((height - inner_low) / (inner_high - inner_low));
             const auto inverse = 1.0f / width;
@@ -8658,7 +11527,7 @@ namespace qcodex::asset_readers::frostbite {
             const auto radius2 = radius * radius;
             const auto radial = sat((radius * 0x1.3ff99ep-21f - (radius * radius2) * 0x1.fffffp-1f) + 1.0f);
             const auto weight = sat((sat((width - 2.0f) / 6.0f) * 0.25f + 0.15f) * inputs.radial_gain);
-            const auto random = sat(terrain_generated_noise(seed, static_cast<std::uint32_t>(-1149248519)));
+            const auto random = sat(terrain_generated_noise(seed, inputs.variation_seed));
             const auto material_mix = random * 0.3f + 0.2f;
             const auto channel1 = std::max(read(state.material_mask[1]),
                 sat(blend(images.variation[0], images.variation[1], material_mix)) * inputs.material_weight);
@@ -8703,7 +11572,117 @@ namespace qcodex::asset_readers::frostbite {
             state.direction_and_normal[3] = store(normal[1] * 0.5f + 0.5f);
         }
 
-        /** @brief 在原始生成三角形的覆盖和导数内准备第 53 层，供之后的派生层读取。 */
+        /** @brief 混合模板只保留此次分箱的实际命中。借用的源和输入在行求值期间保持有效。 */
+        struct TerrainGeneratedHit {
+            const FileTerrainDecal *source;
+            const AlignedGeneratedTerrainInputs *inputs;
+            TerrainAlignedGeneratedSamples samples;
+            std::uint32_t seed;
+            float width, gain;
+            asset::Vec2 uv, orientation;
+            unsigned lane;
+        };
+
+        /** @brief 仅比较第 40 层之后会被激活光学路径读取的通道。位移仍须独立求值。 */
+        bool same_scatter_optics(
+            const TerrainAlignedGeneratedState &a, const TerrainAlignedGeneratedState &b, std::uint64_t derived) {
+            // 终端法线、湿度和积水后遮蔽分别使用方向 XY、内侧权重和遮罩 B。
+            if (a.direction_and_normal[0] != b.direction_and_normal[0] ||
+                a.direction_and_normal[1] != b.direction_and_normal[1] ||
+                a.height_and_inner[1] != b.height_and_inner[1] || a.material_mask[2] != b.material_mask[2]) {
+                return false;
+            }
+            if (derived & (std::uint64_t{3} << 41)) {
+                if (a.coverage != b.coverage ||
+                    ((a.coverage || a.height_and_inner[1] > 0.f) && a.direction_and_normal != b.direction_and_normal)) {
+                    return false;
+                }
+            }
+            if (derived & (std::uint64_t{3} << 43)) {
+                if (a.height_and_inner[0] != b.height_and_inner[0] ||
+                    (a.height_and_inner[0] > 0.f && a.material_mask[3] != b.material_mask[3])) {
+                    return false;
+                }
+            }
+            if (derived & (std::uint64_t{1} << 45)) {
+                return a.material_mask[1] == b.material_mask[1] &&
+                    (!a.material_mask[1] || a.material_mask[0] == b.material_mask[0]);
+            }
+            return true;
+        }
+
+        /** @brief 05A8C14A..157 对同序号的非负组按原始引用排序。离线没有地址，逐组换序核对光学输入及终端图集字节。 */
+        std::uint64_t terrain_unordered_lanes(std::span<const TerrainGeneratedHit> hits,
+            TerrainAlignedGeneratedLanes &stamps,
+            std::uint64_t derived,
+            const auto &same_output) {
+            std::uint64_t visited = 0, overlap = 0, pending = 0;
+            for (const auto &hit : hits) {
+                const auto bit = std::uint64_t{1} << hit.lane;
+                overlap |= visited & bit;
+                visited |= bit;
+            }
+            for (; overlap; overlap &= overlap - 1) {
+                const auto lane = static_cast<unsigned>(std::countr_zero(overlap));
+                const auto bit = std::uint64_t{1} << lane;
+                // 限制阶乘开销。超过五个独立引用或缺少分组依据的重叠仍交给缺口诊断。
+                std::array<const FileTerrainDecal *, 5> groups{};
+                std::size_t count = 0;
+                for (const auto &hit : hits) {
+                    if (hit.lane != lane) {
+                        continue;
+                    }
+                    const auto &key = hit.source->height_decal;
+                    if (std::ranges::any_of(std::span(groups).first(count), [&](const auto *group) {
+                        return group->height_decal == key;
+                    })) {
+                        continue;
+                    }
+                    if (count == groups.size() || key == decltype(FileTerrainDecal::height_decal){}) {
+                        pending |= bit;
+                        break;
+                    }
+                    groups[count++] = hit.source;
+                }
+                if (count < 2 || (pending & bit) || !stamps[lane]) {
+                    continue;
+                }
+                std::array<unsigned, 5> order{0, 1, 2, 3, 4};
+                auto indices = std::span(order).first(count);
+                // 文件中的不同模板可能交错出现。比较连续分组的排列，不把交错顺序当作基准。
+                std::optional<TerrainAlignedGeneratedState> reference;
+                do {
+                    TerrainAlignedGeneratedState state;
+                    for (const auto index : indices) {
+                        for (const auto &hit : hits) {
+                            if (hit.lane == lane && hit.source->height_decal == groups[index]->height_decal) {
+                                terrain_aligned_generated_state(*hit.inputs,
+                                    hit.samples,
+                                    hit.seed,
+                                    hit.width,
+                                    hit.gain,
+                                    hit.uv,
+                                    hit.orientation,
+                                    state);
+                            }
+                        }
+                    }
+                    if (!reference) {
+                        reference = state;
+                    } else if (!same_scatter_optics(*reference, state, derived) &&
+                        !same_output(lane, *reference, state)) {
+                        pending |= bit;
+                        break;
+                    }
+                } while (std::ranges::next_permutation(indices).found);
+                if (!(pending & bit)) {
+                    stamps[lane] = reference;
+                }
+            }
+            return pending;
+        }
+
+        /** @brief 在原始生成三角形的覆盖和导数内准备共享通道，供派生层和终端读取。 */
         void terrain_aligned_generated_bin(const AlignedGeneratedTerrainInputs &inputs,
             const std::array<TerrainProjectedTexture *, 4> &textures,
             const FileTerrainDecal &source,
@@ -8713,7 +11692,8 @@ namespace qcodex::asset_readers::frostbite {
             std::uint32_t z,
             std::uint64_t covered,
             TerrainAlignedGeneratedLanes &state,
-            TerrainCompositionCoverage &stats) {
+            TerrainGeneratedSamples &stats,
+            std::vector<TerrainGeneratedHit> *hits = nullptr) {
             const auto &corners = source.quad.corners;
             const auto &indices = FileTerrainDecal::triangles[pair.first_vertex / 3];
             const auto gain = model::half_float(static_cast<std::uint16_t>(corners[0].gain_and_width));
@@ -8724,7 +11704,7 @@ namespace qcodex::asset_readers::frostbite {
             if (!(width > 0.0f) || !(scale > 0.0f) || !(length > 0.0f)) {
                 for (; covered; covered &= covered - 1) {
                     state[std::countr_zero(covered)].reset();
-                    ++stats.aligned_generated_unavailable;
+                    ++stats.unavailable;
                 }
                 return;
             }
@@ -8733,8 +11713,8 @@ namespace qcodex::asset_readers::frostbite {
             std::array<BakedTextureSample, terrain_group_side * terrain_group_side> samples;
             baked_texture_samples(pair.triangle, vertices, {{1.0f, 1.0f}, {}, 0.0f}, expanded, x, z, samples);
             const auto seed = terrain_generated_seed(corners[0].xz);
-            const auto &[t28, t29, t30, t31] = textures;
-            const auto dimensions = t31->dimensions();
+            const auto &[direction_map, mask_map, variation_map, height_map] = textures;
+            const auto dimensions = height_map->dimensions();
             const asset::Vec2 pixel{1.0f / static_cast<float>(dimensions[0]), 1.0f / static_cast<float>(dimensions[1])};
             const auto mapped = [&](std::uint32_t lane, float factor) {
                 const auto &uv = samples[lane].uv;
@@ -8774,19 +11754,20 @@ namespace qcodex::asset_readers::frostbite {
                 const auto array_uv = inner_uv(lane);
                 const auto array_dx = derivative(lane, 1, inner_uv), array_dz = derivative(lane, 2, inner_uv);
                 bool ready = old &&
-                    read(sampled.height, t31->sample(projection.uv, projection.dx, projection.dz, 0, clamp)) &&
+                    read(sampled.height, height_map->sample(projection.uv, projection.dx, projection.dz, 0, clamp)) &&
                     read(sampled.shift,
                         inputs.height_shift->sample(
                             shift_uv(lane), derivative(lane, 1, shift_uv), derivative(lane, 2, shift_uv), 0, clamp));
                 for (std::uint32_t channel = 0; channel < 3 && ready; ++channel) {
-                    ready = read(sampled.direction[channel],
-                                t28->sample(array_uv, array_dx, array_dz, channel, clamp, inputs.array_layer)) &&
+                    ready =
+                        read(sampled.direction[channel],
+                            direction_map->sample(array_uv, array_dx, array_dz, channel, clamp, inputs.array_layer)) &&
                         read(sampled.variation[channel],
-                            t30->sample(projection.uv, projection.dx, projection.dz, channel, clamp));
+                            variation_map->sample(projection.uv, projection.dx, projection.dz, channel, clamp));
                 }
                 for (std::uint32_t channel = 0; channel < 2 && ready; ++channel) {
                     ready = read(sampled.material_mask[channel],
-                        t29->sample(array_uv, array_dx, array_dz, channel, clamp, inputs.array_layer));
+                        mask_map->sample(array_uv, array_dx, array_dz, channel, clamp, inputs.array_layer));
                 }
                 const std::array<asset::Vec2, 4> samples_at{
                     {{pixel[0] * 0.5f, 0}, {-pixel[0] * 0.5f, 0}, {0, -pixel[1] * 0.5f}, {0, pixel[1] * 0.5f}}};
@@ -8795,15 +11776,26 @@ namespace qcodex::asset_readers::frostbite {
                         return centered(at, samples_at[index]);
                     };
                     ready = read(sampled.neighboring_heights[index],
-                        t31->sample(uv(lane), derivative(lane, 1, uv), derivative(lane, 2, uv), 0, clamp));
+                        height_map->sample(uv(lane), derivative(lane, 1, uv), derivative(lane, 2, uv), 0, clamp));
                 }
                 if (!ready) {
                     old.reset();
-                    ++stats.aligned_generated_unavailable;
+                    ++stats.unavailable;
                     continue;
                 }
                 sampled.height_resolution = static_cast<float>(std::max(dimensions[0], dimensions[1]));
                 const auto before = *old;
+                if (hits) {
+                    hits->push_back({&source,
+                        &inputs,
+                        sampled,
+                        seed,
+                        width,
+                        gain,
+                        projection.uv,
+                        {orientation[0] / length, orientation[1] / length},
+                        lane});
+                }
                 terrain_aligned_generated_state(inputs,
                     sampled,
                     seed,
@@ -8812,9 +11804,9 @@ namespace qcodex::asset_readers::frostbite {
                     projection.uv,
                     {orientation[0] / length, orientation[1] / length},
                     *old);
-                ++stats.aligned_generated_updates;
-                stats.aligned_generated_changes += *old != before;
-                stats.aligned_generated_covered += old->coverage != 0;
+                ++stats.updates;
+                stats.changes += *old != before;
+                stats.covered += old->coverage != 0;
             }
         }
 
@@ -9229,7 +12221,7 @@ namespace qcodex::asset_readers::frostbite {
                 old.upper + weight * (amplitude - old.upper)});
         }
 
-        /** @brief 同一合成页使用的原始遮罩变换和 BC4 像素。 */
+        /** @brief 同一合成页使用的原始遮罩变换和归一化像素。 */
         struct TerrainCompositionMasks {
             const TerrainMaskPatch &patch;
             const MaskExtents &layout;
@@ -9242,6 +12234,46 @@ namespace qcodex::asset_readers::frostbite {
             asset::Vec2 origin, pitch;
             std::uint32_t side, border;
             float height_range;
+            std::uint32_t range_levels;
+
+            /** @brief 27309814 05a6d5f1..05a6d682。按页内行列取瓦片所在层的原始高度区间中心。 */
+            std::optional<float> tile_center_height(const ColourPages::Rect &core) const {
+                if (!range_levels) {
+                    return {};
+                }
+                const auto cells = side - 2 * border - 1;
+                const auto width = cells * pitch[0];
+                const auto span = core[2] - core[0];
+                if (width != cells * pitch[1] || span <= 0 || span != core[3] - core[1] || span > width) {
+                    return {};
+                }
+                unsigned n = 1;
+                while (n < (1u << (range_levels - 1)) && span * n < width) {
+                    n *= 2;
+                }
+                if (span * n > width) {
+                    return {};
+                }
+                const auto step = width / n;
+                const auto x = (core[0] - origin[0]) / step, z = (core[1] - origin[1]) / step;
+                if (!(x >= 0 && x < n && z >= 0 && z < n)) {
+                    return {};
+                }
+                const auto col = static_cast<unsigned>(x), row = static_cast<unsigned>(z);
+                if (core[2] > origin[0] + (col + 1) * step || core[3] > origin[1] + (row + 1) * step) {
+                    return {};
+                }
+                const auto pair = (n * n - 1) / 3 + row * n + col;
+                const auto offset = 2u * side * side + 4u * pair;
+                if (!contains(samples, offset, 4)) {
+                    return {};
+                }
+                const auto lo = little<std::uint16_t>(samples, offset), hi = little<std::uint16_t>(samples, offset + 2);
+                if (lo > hi) {
+                    return {};
+                }
+                return (lo + hi) * (height_range * (1.0f / 65535.0f)) * 0.5f;
+            }
 
             std::optional<asset::Vec2> gather(asset::Vec2 position, int offset_x, int offset_z) const {
                 const auto s = (static_cast<double>(position[0]) - origin[0]) / pitch[0] + border + offset_x;
@@ -9306,17 +12338,20 @@ namespace qcodex::asset_readers::frostbite {
             const std::array<asset::Vec2, 3> &triangle,
             asset::Vec2 world,
             float angle,
-            bool swap_projected_basis = false) {
-            const auto tangent =
+            bool swap_projected_basis = false,
+            asset::Vec2 detail = {}) {
+            auto tangent =
                 terrain_texture_normal(texture, sample.uv, sample.dx, sample.dz, {std::cos(angle), std::sin(angle)});
             auto basis = terrain_baked_normal_basis(vertices, terrain_barycentric(triangle, world));
             if (!tangent || !basis) {
                 return {};
             }
             if (swap_projected_basis) {
-                // 9d6fabd8 的 %25489/%25508 和 c9938466 第 31 层的 %27821/%27840 使用这个分量次序。
+                // 9d6fabd8 的 %25489/%25508 、c9938466 第 31 层和 83ee2324 %30107..30112 使用这个分量次序。
                 std::swap((*basis)[0], (*basis)[1]);
             }
+            (*tangent)[0] += detail[0];
+            (*tangent)[2] += detail[1];
             const auto [normal_x, normal_y, normal_z] = *tangent;
             return asset::Vec3{normal_x * (*basis)[0] + normal_z * (*basis)[1],
                 normal_y,
@@ -9367,53 +12402,74 @@ namespace qcodex::asset_readers::frostbite {
             return terrain_blend_normal(previous, sample, weight);
         }
 
-        /** @brief 准备原始 265×265 R16 高度图和带边采样，两轴间距单位为源世界米。 */
+        /** @brief 准备原始 R16 主高度图或组件 2 高度图和带边采样，两轴间距单位为源世界米。 */
         std::optional<TerrainCompositionHeightPage> terrain_height_page(
-            const HeightTree &tree, const std::array<float, 7> &bounds, View samples) {
-            if (tree.side != 265 || tree.border != 4 || !std::isfinite(tree.scale) || tree.scale <= 0.0f ||
-                samples.size() < 2u * tree.side * tree.side) {
+            const HeightTree &tree, const std::array<float, 7> &bounds, View samples, bool auxiliary = false) {
+            if ((tree.side != 265 && !(auxiliary && tree.side == 73)) || tree.border != 4 ||
+                !std::isfinite(tree.scale) || tree.scale <= 0.0f || samples.size() < 2u * tree.side * tree.side) {
                 return {};
             }
-            const asset::Vec2 pitch{(bounds[3] - bounds[0]) / 256.0f, (bounds[5] - bounds[2]) / 256.0f};
+            // 两侧各保留四个边缘样本。相邻页共用一个端点，73 和 265 分别覆盖 64 和 256 格。
+            const auto cells = static_cast<float>(tree.side - 2 * tree.border - 1);
+            const asset::Vec2 pitch{(bounds[3] - bounds[0]) / cells, (bounds[5] - bounds[2]) / cells};
             if (pitch[0] <= 0.0f || pitch[1] <= 0.0f || !std::isfinite(pitch[0]) || !std::isfinite(pitch[1])) {
                 return {};
             }
             return TerrainCompositionHeightPage{
-                samples, {bounds[0], bounds[2]}, pitch, tree.side, tree.border, tree.scale};
+                samples, {bounds[0], bounds[2]}, pitch, tree.side, tree.border, tree.scale, tree.range_levels};
         }
 
-        /** @brief 准备在整个请求页内由同一原始文件页覆盖的组件 2 高度。 */
+        /** @brief 组件 2 的常驻高度页。借用 Pages 的原始样本，按世界 XZ 选取最细声明。 */
+        struct TerrainWaterHeight {
+            struct Entry {
+                ColourPages::Rect bounds;
+                std::size_t level;
+                std::optional<TerrainCompositionHeightPage> page;
+            };
+            std::vector<Entry> entries;
+
+            /** @brief 返回量程换算后的水位，缺失的子页不得使用祖先数据填补。 */
+            std::optional<float> sample(asset::Vec2 world) const {
+                for (const auto &entry : entries) {
+                    const auto &area = entry.bounds;
+                    if (world[0] >= area[0] && world[1] >= area[1] && world[0] < area[2] && world[1] < area[3]) {
+                        if (entry.page) {
+                            if (const auto value = entry.page->sample(world, 0, 0)) {
+                                return *value * entry.page->height_range;
+                            }
+                        }
+                        return {};
+                    }
+                }
+                return {};
+            }
+        };
+
+        /** @brief 取与四格扩边相交的所有水位页，保留每页自己的采样间距与边缘样本。 */
         bool prepare_wetness_height(const ColourPlan &plan,
             Pages &pages,
-            const std::string &request,
-            std::optional<TerrainCompositionHeightPage> &result,
+            const ColourPages::Rect &request,
+            TerrainWaterHeight &result,
             diagnostics::Failure &failure) {
-            const auto &nodes = plan.secondary.nodes;
-            for (auto descendant = nodes.upper_bound(request);
-                descendant != nodes.end() && descendant->first.starts_with(request);
-                ++descendant) {
-                if (descendant->second.external || !descendant->second.inline_page.empty()) {
-                    return true;
-                }
-            }
-            for (auto key = request; !key.empty(); key.pop_back()) {
-                const auto source = nodes.find(key);
-                if (source == nodes.end() || (!source->second.external && source->second.inline_page.empty())) {
+            for (const auto &[key, node] : plan.secondary.nodes) {
+                const auto &bounds = node.bounds;
+                if ((!node.external && node.inline_page.empty()) || bounds[0] >= request[2] ||
+                    bounds[2] >= request[3] || bounds[3] <= request[0] || bounds[5] <= request[1]) {
                     continue;
                 }
+                auto &entry = result.entries.emplace_back(
+                    TerrainWaterHeight::Entry{{bounds[0], bounds[2], bounds[3], bounds[5]}, key.size(), {}});
                 View samples;
                 diagnostics::Failure issue;
-                if (!pages.secondary_height(plan, key, source->second, samples, issue)) {
-                    if (issue.code != "missing_dependency" && issue.code != "unsupported_content" &&
-                        issue.code != "ambiguous_dependency") {
-                        failure = std::move(issue);
-                        return false;
-                    }
-                    return true;
+                if (pages.secondary_height(plan, key, node, samples, issue)) {
+                    entry.page = terrain_height_page(plan.secondary, bounds, samples, true);
+                } else if (issue.code != "missing_dependency" && issue.code != "unsupported_content" &&
+                    issue.code != "ambiguous_dependency") {
+                    failure = std::move(issue);
+                    return false;
                 }
-                result = terrain_height_page(plan.secondary, source->second.bounds, samples);
-                return true;
             }
+            std::ranges::sort(result.entries, std::greater{}, &TerrainWaterHeight::Entry::level);
             return true;
         }
 
@@ -9472,7 +12528,9 @@ namespace qcodex::asset_readers::frostbite {
             const std::array<asset::Vec2, 3> &triangle,
             asset::Vec2 world,
             float &weight,
-            bool swap_projected_basis = false) {
+            bool swap_projected_basis = false,
+            const BakedTextureSample *opacity_sample = nullptr,
+            asset::Vec2 detail = {}) {
             const std::array coordinates{projected.uv[0],
                 projected.uv[1],
                 projected.dx[0],
@@ -9488,7 +12546,8 @@ namespace qcodex::asset_readers::frostbite {
             const auto sample = [&](TerrainProjectedTexture &texture, std::uint32_t channel) {
                 return texture.sample(projected.uv, projected.dx, projected.dz, channel);
             };
-            const auto opacity = sample(*source.opacity, 0);
+            const auto &mask = opacity_sample ? *opacity_sample : projected;
+            const auto opacity = source.opacity->sample(mask.uv, mask.dx, mask.dz, 0);
             if (!opacity) {
                 return {};
             }
@@ -9501,7 +12560,8 @@ namespace qcodex::asset_readers::frostbite {
                     triangle,
                     world,
                     source.projected_uv->angle,
-                    swap_projected_basis));
+                    swap_projected_basis,
+                    detail));
         }
 
         /** @brief 第 25 层用高度门控分别写入五个原生表面通道。 */
@@ -9539,11 +12599,11 @@ namespace qcodex::asset_readers::frostbite {
             const auto uniform_overlay = raw_colour || no_colour_map || index == 3 || index == 5 || index == 18 ||
                 index == 25 || index == 28 || index == 30 || index == 33 || index == 36;
             const auto min_weight =
-                no_colour_map ? std::optional{0.0f} : terrain_scalar(layout, layer, uniform_overlay ? 36 : 208);
-            const auto max_weight = uniform_overlay ? min_weight : terrain_scalar(layout, layer, 212);
+                no_colour_map ? std::optional{0.0f} : terrain_scalar(layout, layer, uniform_overlay ? 40 : 212);
+            const auto max_weight = uniform_overlay ? min_weight : terrain_scalar(layout, layer, 216);
             if (raw_colour) {
                 if (index == 45) {
-                    const auto selector = terrain_field_at(layout, 184, 4, false);
+                    const auto selector = terrain_field_at(layout, 188, 4, false);
                     // 该分支仅在 b184 < 4 时写入有效的独立辅助混合。
                     if (!selector || !layer.values[*selector] ||
                         little<std::uint32_t>(*layer.values[*selector], 0) < 4) {
@@ -9553,14 +12613,14 @@ namespace qcodex::asset_readers::frostbite {
                 // 这些分支以 sRGB 纹理颜色直接叠加 ColorMap。
                 return min_weight ? std::optional{TerrainLocalSurfaceOverlay{*min_weight, *min_weight}} : std::nullopt;
             }
-            const auto grayscale = terrain_field_at(layout, 164, 4, false);
-            const auto tint = terrain_field_at(layout, 260, 12, false);
+            const auto grayscale = terrain_field_at(layout, 168, 4, false);
+            const auto tint = terrain_field_at(layout, 264, 12, false);
             if (layer.ambiguous || !min_weight || !max_weight || !grayscale || !layer.values[*grayscale] || !tint ||
                 !layer.values[*tint]) {
                 return {};
             }
             const auto desaturation = little<std::uint32_t>(*layer.values[*grayscale], 0) != 0
-                ? terrain_scalar(layout, layer, 136)
+                ? terrain_scalar(layout, layer, 140)
                 : std::optional{0.0f};
             if (!desaturation) {
                 return {};
@@ -9576,10 +12636,10 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             if (index == 25) {
-                const auto colour = terrain_scalar(layout, layer, 236);
+                const auto colour = terrain_scalar(layout, layer, 240);
                 const auto smoothness = terrain_scalar(layout, layer, 28);
-                const auto normal = terrain_scalar(layout, layer, 144);
-                const auto ao = terrain_scalar(layout, layer, 224);
+                const auto normal = terrain_scalar(layout, layer, 148);
+                const auto ao = terrain_scalar(layout, layer, 228);
                 const auto colour_alpha = terrain_scalar(layout, layer, 0);
                 if (!colour || !smoothness || !normal || !ao || !colour_alpha) {
                     return {};
@@ -9607,15 +12667,15 @@ namespace qcodex::asset_readers::frostbite {
             if (base.ambiguous || rock.ambiguous || mud.ambiguous || finish.ambiguous) {
                 return {};
             }
-            const auto base_overlay = terrain_scalar(source.layout, base, 36);
-            const auto rock_min = terrain_scalar(source.layout, rock, 208);
-            const auto rock_max = terrain_scalar(source.layout, rock, 212);
-            const auto mud_overlay = terrain_scalar(source.layout, mud, 36);
-            const auto mud_grayscale = terrain_field_at(source.layout, 164, 4, false);
-            const auto tint = terrain_field_at(source.layout, 260, 12, false);
-            const auto final_scalar = terrain_scalar(source.layout, finish, 176);
+            const auto base_overlay = terrain_scalar(source.layout, base, 40);
+            const auto rock_min = terrain_scalar(source.layout, rock, 212);
+            const auto rock_max = terrain_scalar(source.layout, rock, 216);
+            const auto mud_overlay = terrain_scalar(source.layout, mud, 40);
+            const auto mud_grayscale = terrain_field_at(source.layout, 168, 4, false);
+            const auto tint = terrain_field_at(source.layout, 264, 12, false);
+            const auto final_scalar = terrain_scalar(source.layout, finish, 180);
             const auto final_weight = terrain_scalar(source.layout, finish, 28);
-            const auto final_colour_weight = terrain_scalar(source.layout, finish, 236);
+            const auto final_colour_weight = terrain_scalar(source.layout, finish, 240);
             if (!base_overlay || !rock_min || !rock_max || !mud_overlay || !mud_grayscale ||
                 !mud.values[*mud_grayscale] || little<std::uint32_t>(*mud.values[*mud_grayscale], 0) != 0 || !tint ||
                 !mud.values[*tint] || !final_scalar || !final_weight || final_colour_weight != 0.0f) {
@@ -9672,6 +12732,7 @@ namespace qcodex::asset_readers::frostbite {
             float water_coverage = 0.0f;
             std::uint64_t active_fixed_projected_layers = 0;
             std::optional<std::uint8_t> extended_auxiliary = 0;
+            bool operator==(const TerrainFirstSurfaceSample &) const = default;
         };
 
         constexpr TerrainFirstSurfaceSample terrain_initial_surface{
@@ -9738,8 +12799,16 @@ namespace qcodex::asset_readers::frostbite {
             std::array<float, terrain_group_side * terrain_group_side> weights{};
         };
 
+        /** @brief 区分各计算程序的高度修正、乘色与滤色行为，层号仅在所属程序内有效。 */
+        enum class TerrainAdditiveMode {
+            projected,
+            tinted,
+            corrected,
+            screen
+        };
+
         float apply_terrain_additive_surface(const TerrainAlignedLayerSurface &source,
-            unsigned layer,
+            TerrainAdditiveMode mode,
             const TerrainLayerSample &texture,
             float projection_scale,
             float mask,
@@ -9902,8 +12971,13 @@ namespace qcodex::asset_readers::frostbite {
                             continue;
                         }
                         const auto applied = surface.layer == 27
-                            ? apply_terrain_additive_surface(
-                                  *surface.source, 27, surface.samples[lane], 1.0f, weight, result, height)
+                            ? apply_terrain_additive_surface(*surface.source,
+                                  TerrainAdditiveMode::projected,
+                                  surface.samples[lane],
+                                  1.0f,
+                                  weight,
+                                  result,
+                                  height)
                             : apply_fixed_projected_surface(
                                   *surface.source, surface.samples[lane], colour_map, weight, result, height);
                         if (applied > 0.0f) {
@@ -9956,8 +13030,13 @@ namespace qcodex::asset_readers::frostbite {
                                     sample.colour[axis], colour_map[axis], source.color_map_weight);
                             }
                         }
-                        apply_terrain_additive_surface(
-                            source, layer, sample, sample.projection_scale, mask[index], result, height);
+                        apply_terrain_additive_surface(source,
+                            layer == 42 ? TerrainAdditiveMode::corrected : TerrainAdditiveMode::screen,
+                            sample,
+                            sample.projection_scale,
+                            mask[index],
+                            result,
+                            height);
                         continue;
                     }
                     const auto &surface = *recipe.transitions[index - local_surface_base_layers];
@@ -10061,7 +13140,8 @@ namespace qcodex::asset_readers::frostbite {
             asset::Vec2 world,
             bool corrected_displacement = false,
             TerrainSecondaryNormal secondary = neutral_secondary_normal,
-            asset::Vec2 *local_detail = nullptr) {
+            asset::Vec2 *local_detail = nullptr,
+            float *ground_vertical = nullptr) {
             const auto sampled = terrain_height_normal(height, world);
             if (!sampled) {
                 return {};
@@ -10089,17 +13169,49 @@ namespace qcodex::asset_readers::frostbite {
             for (std::size_t i = 0; i < result.size(); ++i) {
                 result[i] = std::fma(vertical[i], detail_y, std::fma(bitangent[i], detail_z, tangent[i] * detail_x));
             }
-            if (!std::ranges::all_of(result,
-                    [](float v) {
+            // bb9a9011 %49034..49041、%49094 将有符号 Y 映射到 u2.g。
+            // 朝下的合成法线也有定义，不能据此清空地表覆盖。
+            if (!std::ranges::all_of(result, [](float v) {
                 return std::isfinite(v);
-            }) ||
-                result[1] <= 0.0f) {
+            })) {
                 return {};
             }
             if (local_detail) {
                 *local_detail = {detail_x, detail_z};
             }
+            if (ground_vertical) {
+                *ground_vertical = y;
+            }
             return result;
+        }
+
+        /** @brief 共用图集写出的量化与通道排列，换序核对须包含全部四个输出。 */
+        auto terrain_surface_bytes(
+            const asset::Vec3 &normal, const TerrainFirstSurfaceSample &sample, const asset::Vec2 &local_detail) {
+            const auto unorm = [](float value) {
+                return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+            };
+            const auto srgb = [&](float value) {
+                const auto encoded = value <= 0x1.9a5c38p-9f
+                    ? value * 0x1.9d70a4p+3f
+                    : std::pow(value, 0x1.aaaaaap-2f) * 0x1.0e147ap+0f - 0x1.c28f5cp-5f;
+                return unorm(encoded);
+            };
+            // bb9a9011 %49085–49122 的无栅格叠加路径。u1 写 sRGB 和独立 A，
+            // u2 写覆盖作用量、法线 Y、AO、光滑度，u3 写法线 XZ。
+            const std::array color{
+                srgb(sample.colour[0]), srgb(sample.colour[1]), srgb(sample.colour[2]), unorm(sample.colour_alpha)};
+            const std::array surface{unorm(sample.water_coverage),
+                unorm(normal[1] * 0.5f + 0.5f),
+                unorm(sample.ao),
+                unorm(sample.normal_alpha)};
+            const std::array normal_xz{unorm(normal[0] * 0.5f + 0.5f), unorm(normal[2] * 0.5f + 0.5f)};
+            // u4.RG 写入局部 RNM 的 XZ，B 由原生共享遮罩提供，A 为零。
+            const std::array auxiliary{unorm(local_detail[0] * 0.5f + 0.5f),
+                unorm(local_detail[1] * 0.5f + 0.5f),
+                sample.extended_auxiliary.value_or(0),
+                std::uint8_t{0}};
+            return std::tuple{color, surface, normal_xz, auxiliary};
         }
 
         /** @brief 生成页局部预览纹理，未齐备的 lane 保留明确的零覆盖。 */
@@ -10112,12 +13224,12 @@ namespace qcodex::asset_readers::frostbite {
             const TerrainFirstSurfaceSample *sample = nullptr,
             const asset::Vec2 *local_detail = nullptr) {
             constexpr auto texels = std::size_t{terrain_tile_side} * terrain_tile_side;
-            constexpr auto normal_bytes = sizeof(std::array<std::uint16_t, 4>);
             if (!slice.surface_bounds) {
                 slice.surface_bounds = expanded;
             }
-            const auto x = bin_x * terrain_group_side + ((lane & 1) | ((lane >> 2) & 6));
-            const auto z = bin_z * terrain_group_side + (((lane >> 1) & 3) | ((lane >> 3) & 4));
+            const auto [u, v] = terrain_lane_texel(lane);
+            const auto x = bin_x * terrain_group_side + u;
+            const auto z = bin_z * terrain_group_side + v;
             const auto texel = std::size_t{z} * terrain_tile_side + x;
             if (sample) {
                 if (slice.surface_images.front().empty()) {
@@ -10126,26 +13238,8 @@ namespace qcodex::asset_readers::frostbite {
                     slice.surface_images[2].resize(texels * 4);
                     slice.surface_images[3].resize(texels * 2);
                 }
-                const auto unorm = [](float value) {
-                    return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
-                };
-                const auto srgb = [&](float value) {
-                    const auto encoded = value <= 0x1.9a5c38p-9f
-                        ? value * 0x1.9d70a4p+3f
-                        : std::pow(value, 0x1.aaaaaap-2f) * 0x1.0e147ap+0f - 0x1.c28f5cp-5f;
-                    return unorm(encoded);
-                };
-                // 原 ComputeLayer 9d6fabd8 的无栅格叠加路径。u1 写 sRGB 和独立 A，
-                // u2 写覆盖作用量、法线 Y、AO、光滑度，u3 写法线 XZ。
-                const std::array color{srgb(sample->colour[0]),
-                    srgb(sample->colour[1]),
-                    srgb(sample->colour[2]),
-                    unorm(sample->colour_alpha)};
-                const std::array surface{unorm(sample->water_coverage),
-                    unorm(normal[1] * 0.5f + 0.5f),
-                    unorm(sample->ao),
-                    unorm(sample->normal_alpha)};
-                const std::array normal_xz{unorm(normal[0] * 0.5f + 0.5f), unorm(normal[2] * 0.5f + 0.5f)};
+                const auto [color, surface, normal_xz, auxiliary] =
+                    terrain_surface_bytes(normal, *sample, local_detail ? *local_detail : asset::Vec2{});
                 slice.surface_images[0][texel] = 255;
                 std::memcpy(slice.surface_images[1].data() + texel * color.size(), color.data(), color.size());
                 std::memcpy(slice.surface_images[2].data() + texel * surface.size(), surface.data(), surface.size());
@@ -10155,969 +13249,21 @@ namespace qcodex::asset_readers::frostbite {
                     if (slice.extended_surface.empty()) {
                         slice.extended_surface.resize(texels * 4);
                     }
-                    // u4.RG 写入局部 RNM 的 XZ，B 由原生共享遮罩提供，A 为零。
-                    const std::array auxiliary{unorm((*local_detail)[0] * 0.5f + 0.5f),
-                        unorm((*local_detail)[1] * 0.5f + 0.5f),
-                        sample->extended_auxiliary.value_or(0),
-                        std::uint8_t{0}};
                     std::memcpy(
                         slice.extended_surface.data() + texel * auxiliary.size(), auxiliary.data(), auxiliary.size());
                 }
                 ++slice.surface_texels;
             } else {
-                if (slice.authored_normals.empty()) {
-                    slice.authored_normals.resize(texels * normal_bytes);
-                }
-                const std::array coverage{model::float_half(1.0f),
-                    model::float_half(normal[0]),
-                    model::float_half(normal[2]),
-                    model::float_half(normal[1])};
-                std::memcpy(slice.authored_normals.data() + texel * normal_bytes, coverage.data(), normal_bytes);
                 ++slice.authored_normal_texels;
             }
         }
 
-        /** @brief 同一文件页中共享的生成纹理只发布一次。 */
-        bool prepare_terrain_composed_appearance(const Body &terrain,
-            std::string_view key,
-            TerrainDisplacementSlice &slice,
-            asset::AppearanceData &appearance,
-            TerrainRasterAppearance &result,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            const auto first = static_cast<std::uint32_t>(appearance.images.size());
-            constexpr std::array labels{"Coverage", "AtlasColor", "AtlasSurface", "AtlasNormalXZ"};
-            constexpr std::array<std::uint32_t, labels.size()> formats{61, terrain_atlas_colour_dxgi_format, 28, 49};
-            const auto normal_only = slice.surface_images[1].empty();
-            const auto append = [&](Bytes &bytes,
-                                    std::uint32_t format,
-                                    std::string_view group,
-                                    std::string_view label,
-                                    std::string_view source) {
-                asset::MaterialImage entry;
-                auto &image = entry.description;
-                image.logical_key = std::format(
-                    "{}/{}/{}/{}", terrain.ref.native_key.value_or(terrain.ref.asset_id), group, key, label);
-                image.source = source;
-                image.dxgi_format = format;
-                image.srgb = format == terrain_atlas_colour_dxgi_format;
-                image.width = image.height = terrain_tile_side;
-                image.mip_count = 1;
-                image.mip_selectable = false;
-                if (!crypto::sha256(std::as_bytes(std::span(bytes)), image.source_sha256, failure, stop)) {
-                    return false;
-                }
-                image.set_native_payload(std::move(bytes));
-                appearance.images.push_back(std::move(entry));
-                return true;
-            };
-            if (!normal_only) {
-                for (std::size_t i = 0; i < labels.size(); ++i) {
-                    if (!append(slice.surface_images[i],
-                            formats[i],
-                            "ComposedSurface",
-                            labels[i],
-                            "frostbite-terrain-composed-file-reference")) {
-                        return false;
-                    }
-                }
-            }
-            std::optional<std::uint32_t> authored_normal_image;
-            if (!slice.authored_normals.empty()) {
-                if (!normal_only) {
-                    authored_normal_image = static_cast<std::uint32_t>(appearance.images.size());
-                }
-                if (!append(slice.authored_normals,
-                        10,
-                        "SurfaceNormal",
-                        "CoverageNormal",
-                        "frostbite-terrain-authored-layer-normals")) {
-                    return false;
-                }
-            }
-            result = {first,
-                *slice.surface_bounds,
-                key,
-                normal_only ? slice.authored_normal_texels : slice.surface_texels,
-                normal_only ? std::nullopt : std::optional{std::array{first + 1, first + 2, first + 3}},
-                normal_only,
-                authored_normal_image};
-            return true;
+        /** @brief 完整表面在所有常驻页选定后打包。仅有法线的页只计入覆盖诊断。 */
+        TerrainRasterAppearance terrain_composed_appearance(
+            std::string_view key, const TerrainDisplacementSlice &slice) {
+            const bool normal_only = slice.surface_images[1].empty();
+            return {key, normal_only ? slice.authored_normal_texels : slice.surface_texels, !normal_only, normal_only};
         }
-
-        /** @brief 地形图集中的双线性区域按四个源样本是否齐备判断。 */
-        enum class TerrainFootprintCoverage { complete, incomplete };
-
-        /** @brief 查找放置三角形与指定双线性区域的交集，包括竖直表面投影的线段。 */
-        bool terrain_receiver_intersects(const asset::MeshData &mesh,
-            std::span<const asset::Vec2> positions,
-            const TerrainDisplacementSlice &slice,
-            TerrainFootprintCoverage requested = TerrainFootprintCoverage::complete) {
-            if (slice.surface_images[1].empty() || !slice.surface_bounds) {
-                return false;
-            }
-            const auto &bounds = *slice.surface_bounds;
-            constexpr auto side = terrain_tile_side;
-            const asset::Vec2 spacing{(bounds[2] - bounds[0]) / side, (bounds[3] - bounds[1]) / side};
-            const auto &coverage = slice.surface_images[0];
-            for (const auto &face : mesh.triangles) {
-                const std::array triangle{positions[face[0]], positions[face[1]], positions[face[2]]};
-                const auto axis_range = [&](std::size_t axis) {
-                    const auto low = std::min({triangle[0][axis], triangle[1][axis], triangle[2][axis]});
-                    const auto high = std::max({triangle[0][axis], triangle[1][axis], triangle[2][axis]});
-                    return std::pair{std::max(0.0f, std::ceil((low - bounds[axis]) / spacing[axis] - 1.5f)),
-                        std::min(
-                            static_cast<float>(side - 2), std::floor((high - bounds[axis]) / spacing[axis] - 0.5f))};
-                };
-                const auto [first_x, last_x] = axis_range(0);
-                const auto [first_z, last_z] = axis_range(1);
-                if (!(first_x <= last_x && first_z <= last_z)) {
-                    continue;
-                }
-                const auto dot = [](asset::Vec2 a, asset::Vec2 b) {
-                    return a[0] * b[0] + a[1] * b[1];
-                };
-                struct EdgeProjection {
-                    asset::Vec2 direction;
-                    float low, high, half_cell;
-                };
-                std::array<EdgeProjection, 3> edges;
-                for (std::size_t n = 0; n < edges.size(); ++n) {
-                    const auto &a = triangle[n];
-                    const auto &b = triangle[(n + 1) % triangle.size()];
-                    const asset::Vec2 axis{a[1] - b[1], b[0] - a[0]};
-                    const auto vertices = {dot(triangle[0], axis), dot(triangle[1], axis), dot(triangle[2], axis)};
-                    const auto [low, high] = std::ranges::minmax(vertices);
-                    edges[n] = {
-                        axis, low, high, (std::abs(axis[0]) * spacing[0] + std::abs(axis[1]) * spacing[1]) * 0.5f};
-                }
-                for (auto z = static_cast<std::uint32_t>(first_z); z <= static_cast<std::uint32_t>(last_z); ++z) {
-                    for (auto x = static_cast<std::uint32_t>(first_x); x <= static_cast<std::uint32_t>(last_x); ++x) {
-                        const auto at = std::size_t{z} * side + x;
-                        const bool complete = coverage[at] == 255 && coverage[at + 1] == 255 &&
-                            coverage[at + side] == 255 && coverage[at + side + 1] == 255;
-                        if (complete != (requested == TerrainFootprintCoverage::complete)) {
-                            continue;
-                        }
-                        const asset::Vec2 position{
-                            bounds[0] + (x + 1.0f) * spacing[0], bounds[1] + (z + 1.0f) * spacing[1]};
-                        if (std::ranges::none_of(edges, [&](const auto &edge) {
-                            const auto projection = dot(position, edge.direction);
-                            return projection + edge.half_cell < edge.low || projection - edge.half_cell > edge.high;
-                        })) {
-                            return true;
-                        }
-                    }
-                }
-            }
-            return false;
-        }
-
-        /** @brief 未命中放置及其地形局部 XZ 范围，供补读源页及定位原始接收面。 */
-        struct UncoveredTerrainReceiver {
-            std::size_t instance, binding, overlapping_pages;
-            ColourPages::Rect bounds;
-        };
-
-        /** @brief 接收面按页集绑定。放置计数只记录是否与完整采样区域相交。 */
-        struct TerrainReceiverGroups {
-            std::map<std::vector<std::string>, std::vector<std::size_t>> bindings;
-            std::vector<UncoveredTerrainReceiver> uncovered;
-            /// @brief 与不完整父页足迹相交的放置范围，用于选择该页的原始子页。
-            std::map<std::string, std::vector<ColourPages::Rect>> refinement_footprints;
-            std::size_t placements = 0;
-        };
-
-        /** @brief 按原始放置收集每个接收材质实际相交的完整采样页，相同页集复用绑定。 */
-        TerrainReceiverGroups terrain_receiver_pages(const asset::SceneGeometry &scene,
-            const asset::AppearanceData &appearance,
-            const TerrainDisplacementSlices &slices,
-            const asset::SceneTransform &terrain_transform,
-            std::string_view algorithm,
-            bool require_extended,
-            const std::set<std::string> *refinement_pages = nullptr) {
-            const bool height_receiver = algorithm == terrain_receiver_algorithm;
-            std::map<std::uint32_t, std::size_t> candidates;
-            for (std::size_t index = 0; index < appearance.model_slots.size(); ++index) {
-                const auto &binding = appearance.model_slots[index];
-                if (!binding.material) {
-                    continue;
-                }
-                const auto &adaptation = appearance.materials[*binding.material].adaptation;
-                if (!adaptation || !adaptation->candidates[adaptation->selected].instance) {
-                    continue;
-                }
-                const auto &selected = adaptation->candidates[adaptation->selected].instance->algorithm;
-                if (selected == algorithm || (height_receiver && selected == terrain_detail_receiver_algorithm)) {
-                    candidates.emplace(binding.slot, index);
-                }
-            }
-            std::map<std::size_t, std::set<std::string>> matched;
-            TerrainReceiverGroups selected;
-            for (std::size_t instance = 0; instance < scene.instances.size(); ++instance) {
-                const auto &placement = scene.instances[instance];
-                const auto &mesh = scene.meshes[placement.mesh_index];
-                const auto binding = candidates.find(mesh.material_slot);
-                if (binding == candidates.end() || !mesh.normals || mesh.positions.empty()) {
-                    continue;
-                }
-                ++selected.placements;
-                const auto &m = placement.transform;
-                std::vector<asset::Vec2> positions;
-                positions.reserve(mesh.positions.size());
-                for (const auto &p : mesh.positions) {
-                    positions.push_back({m[12] - terrain_transform[12] + m[0] * p[0] + m[4] * p[1] + m[8] * p[2],
-                        m[14] - terrain_transform[14] + m[2] * p[0] + m[6] * p[1] + m[10] * p[2]});
-                }
-                const auto [left, right] = std::ranges::minmax(positions, {}, [](asset::Vec2 p) {
-                    return p[0];
-                });
-                const auto [top, bottom] = std::ranges::minmax(positions, {}, [](asset::Vec2 p) {
-                    return p[1];
-                });
-                const ColourPages::Rect placement_bounds{left[0], top[1], right[0], bottom[1]};
-                bool intersects = false;
-                std::size_t overlapping_pages = 0;
-                std::vector<std::string> refined_backdrop_pages;
-                for (const auto &[key, slice] : slices) {
-                    const bool refined_backdrop =
-                        slice.refinement_height_page && algorithm == terrain_backdrop_foliage_algorithm;
-                    if (!slice.surface_bounds || (require_extended && slice.extended_surface.empty()) ||
-                        (slice.refinement_height_page && !refined_backdrop && !height_receiver)) {
-                        continue;
-                    }
-                    const auto &bounds = *slice.surface_bounds;
-                    if (!(left[0] <= bounds[2] && right[0] >= bounds[0] && top[1] <= bounds[3] &&
-                            bottom[1] >= bounds[1])) {
-                        continue;
-                    }
-                    ++overlapping_pages;
-                    if (refinement_pages && refinement_pages->contains(key) &&
-                        terrain_receiver_intersects(mesh, positions, slice, TerrainFootprintCoverage::incomplete)) {
-                        selected.refinement_footprints[key].push_back(placement_bounds);
-                    }
-                    if (!terrain_receiver_intersects(mesh, positions, slice)) {
-                        continue;
-                    }
-                    if (refined_backdrop) {
-                        refined_backdrop_pages.push_back(key);
-                    } else {
-                        matched[binding->second].insert(key);
-                        intersects = true;
-                    }
-                }
-                if (!intersects && !refined_backdrop_pages.empty()) {
-                    matched[binding->second].insert_range(refined_backdrop_pages);
-                    intersects = true;
-                }
-                if (!intersects) {
-                    selected.uncovered.push_back({instance, binding->second, overlapping_pages, placement_bounds});
-                }
-            }
-            for (const auto &[index, pages] : matched) {
-                selected.bindings[std::vector<std::string>(pages.begin(), pages.end())].push_back(index);
-            }
-            return selected;
-        }
-
-        constexpr std::array terrain_receiver_textures{"raster_coverage",
-            "atlas_color",
-            "atlas_surface",
-            "atlas_normal_xz",
-            "atlas_local_normal",
-            "ground_height"};
-
-        /** @brief 已准备的局部图集和实际高度页，以及各自的世界坐标变换。 */
-        struct TerrainReceiverPage {
-            std::array<std::uint32_t, terrain_receiver_textures.size()> images;
-            std::array<float, 4> atlas_uv{}, height_uv{};
-            ColourPages::Rect source_bounds;
-            float height_range = 0.0f;
-        };
-
-        /** @brief 借用同一地形来源中已读取的原始 ColorMap 色页及源坐标偏移。 */
-        struct TerrainReceiverColorSource {
-            const ColourPages &pages;
-            const TerrainBindings &bindings;
-            asset::Vec2 shift;
-        };
-
-        /** @brief 发布仅供接收面使用的原始格式图像。数组的一层对应一个已验证的来源页。 */
-        bool add_terrain_receiver_image(const Body &terrain,
-            std::string_view page,
-            std::string_view name,
-            std::uint32_t format,
-            std::uint32_t width,
-            std::uint32_t height,
-            std::optional<std::uint32_t> layers,
-            Bytes bytes,
-            asset::AppearanceData &appearance,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            asset::MaterialImage image;
-            auto &description = image.description;
-            description.logical_key = std::format(
-                "{}/TerrainReceiver/{}/{}", terrain.ref.native_key.value_or(terrain.ref.asset_id), page, name);
-            description.source = "frostbite-terrain-receiver-file-reference";
-            description.dxgi_format = format;
-            description.srgb = format == terrain_atlas_colour_dxgi_format || format == 72 || format == 99;
-            description.width = width;
-            description.height = height;
-            description.mip_count = 1;
-            description.mip_selectable = false;
-            if (layers) {
-                description.dimension = asset::ImageDimension::d2_array;
-                description.array_layers = *layers;
-                description.selected_mip = 0;
-            }
-            if (!crypto::sha256(std::as_bytes(std::span(bytes)), description.source_sha256, failure, stop)) {
-                return false;
-            }
-            description.set_native_payload(std::move(bytes));
-            appearance.images.push_back(std::move(image));
-            return true;
-        }
-
-        /** @brief 准备原始高度和 u4 暂存页；另一组图集和覆盖直接复用地表材质的原生格式。 */
-        bool prepare_terrain_receiver_page(const Body &terrain,
-            TerrainDisplacementSlice &slice,
-            const TerrainRasterAppearance &raster,
-            const TerrainCompositionHeightPage *height,
-            const asset::SceneTransform &transform,
-            asset::AppearanceData &appearance,
-            TerrainReceiverPage &result,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            const auto &atlas = *raster.surface_atlas;
-            result.images = {raster.image, atlas[0], atlas[1], atlas[2], 0, 0};
-            result.source_bounds = raster.bounds;
-            for (std::size_t axis = 0; axis < 2; ++axis) {
-                const auto shift = transform[12 + axis * 2];
-                result.atlas_uv[axis] = 1.0f / (raster.bounds[axis + 2] - raster.bounds[axis]);
-                result.atlas_uv[axis + 2] = -(raster.bounds[axis] + shift) * result.atlas_uv[axis];
-            }
-            if (!height) {
-                return true;
-            }
-
-            const auto local = static_cast<std::uint32_t>(appearance.images.size());
-            const auto height_bytes = height->samples.first(std::size_t{height->side} * height->side * 2);
-            if (!add_terrain_receiver_image(terrain,
-                    raster.page,
-                    "AtlasLocalNormal",
-                    28,
-                    terrain_tile_side,
-                    terrain_tile_side,
-                    std::nullopt,
-                    std::move(slice.extended_surface),
-                    appearance,
-                    failure,
-                    stop) ||
-                !add_terrain_receiver_image(terrain,
-                    raster.page,
-                    "Height",
-                    56,
-                    height->side,
-                    height->side,
-                    std::nullopt,
-                    Bytes(height_bytes.begin(), height_bytes.end()),
-                    appearance,
-                    failure,
-                    stop)) {
-                return false;
-            }
-            result.images[4] = local;
-            result.images[5] = local + 1;
-            result.height_range = height->height_range;
-            for (std::size_t axis = 0; axis < 2; ++axis) {
-                const auto shift = transform[12 + axis * 2];
-                result.height_uv[axis] = 1.0f / (height->pitch[axis] * height->side);
-                result.height_uv[axis + 2] =
-                    (height->border + 0.5f) / height->side - (height->origin[axis] + shift) * result.height_uv[axis];
-            }
-            return true;
-        }
-
-        /** @brief 合同使用相同文件页的图集及原始高度。返回顺序优先原始分辨率较高的页。 */
-        std::vector<const TerrainReceiverPage *> terrain_receiver_group_pages(
-            std::span<const std::string> keys, const std::map<std::string, TerrainReceiverPage> &prepared) {
-            std::vector<const TerrainReceiverPage *> pages;
-            pages.reserve(keys.size());
-            for (const auto &key : keys) {
-                const auto page = prepared.find(key);
-                if (page == prepared.end()) {
-                    return {};
-                }
-                pages.push_back(&page->second);
-            }
-            std::ranges::stable_sort(pages, std::greater{}, [](const auto *page) {
-                return std::max(page->atlas_uv[0], page->atlas_uv[1]);
-            });
-            return pages;
-        }
-
-        /** @brief 页组身份由原始页键组成，用于同一图像与材质的来源导航。 */
-        std::string terrain_receiver_group_name(std::span<const std::string> keys) {
-            auto name = keys.front();
-            for (const auto &key : keys.subspan(1)) {
-                name += '+';
-                name += key;
-            }
-            return name;
-        }
-
-        /** @brief 按相同层序发布图集数组和坐标表。输入范围内的纹理全属于同一种原始页格式。 */
-        bool pack_terrain_receiver_arrays(const Body &terrain,
-            std::string_view name,
-            std::span<const TerrainReceiverPage *const> pages,
-            std::span<std::uint32_t> images,
-            std::uint32_t &page_table,
-            asset::AppearanceData &appearance,
-            diagnostics::Failure &failure,
-            std::stop_token stop,
-            std::span<const std::size_t> source_slots = {}) {
-            const auto count = static_cast<std::uint32_t>(pages.size());
-            for (std::size_t slot = 0; slot < images.size(); ++slot) {
-                const auto source_slot = source_slots.empty() ? slot : source_slots[slot];
-                const auto &first = appearance.images[pages.front()->images[source_slot]].description;
-                Bytes bytes;
-                bytes.reserve(first.native_payload().size() * count);
-                for (const auto *page : pages) {
-                    const auto &payload = appearance.images[page->images[source_slot]].description.native_payload();
-                    bytes.insert(bytes.end(), payload.begin(), payload.end());
-                }
-                images[slot] = static_cast<std::uint32_t>(appearance.images.size());
-                if (!add_terrain_receiver_image(terrain,
-                        name,
-                        terrain_receiver_textures[source_slot],
-                        first.dxgi_format,
-                        first.width,
-                        first.height,
-                        count,
-                        std::move(bytes),
-                        appearance,
-                        failure,
-                        stop)) {
-                    return false;
-                }
-            }
-
-            std::vector<std::array<float, 4>> coordinates;
-            coordinates.reserve(count * 2);
-            for (const auto *page : pages) {
-                coordinates.push_back(page->atlas_uv);
-                coordinates.push_back(page->height_uv);
-            }
-            const auto bytes = std::as_bytes(std::span(coordinates));
-            Bytes packed(bytes.size());
-            std::memcpy(packed.data(), bytes.data(), bytes.size());
-            page_table = static_cast<std::uint32_t>(appearance.images.size());
-            return add_terrain_receiver_image(terrain,
-                name,
-                "PageTransforms",
-                2,
-                2,
-                count,
-                std::nullopt,
-                std::move(packed),
-                appearance,
-                failure,
-                stop);
-        }
-
-        /** @brief 按原始色页分辨率和覆盖发布独立的文件 ColorMap 数组，保留源块与纹素边沿。 */
-        bool pack_terrain_receiver_color(const Body &terrain,
-            std::string_view name,
-            std::span<const TerrainReceiverPage *const> receivers,
-            const TerrainReceiverColorSource &source,
-            asset::AppearanceData &appearance,
-            std::optional<std::array<std::uint32_t, 2>> &result,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            struct Page {
-                ColourPages::Rect bounds;
-                std::uint32_t image;
-            };
-            std::vector<Page> pages;
-            for (const auto &[key, binding] : source.bindings.colors) {
-                const auto &bounds = source.pages.pages.at(key);
-                if (!std::ranges::any_of(receivers, [&](const auto *receiver) {
-                        const auto &area = receiver->source_bounds;
-                        return bounds[0] < area[2] && bounds[2] > area[0] && bounds[1] < area[3] && bounds[3] > area[1];
-                    })) {
-                    continue;
-                }
-                const auto material = *appearance.model_slots[binding].material;
-                const auto image = *appearance.materials[material].base_color;
-                const auto &description = appearance.images[image].description;
-                if (description.source != "frostbite-terrain-color-page" ||
-                    description.native_payload().size() != source.pages.bytes) {
-                    return invalid_content(failure, "Frostbite receiver ColorMap page differs from the original terrain layout");
-                }
-                pages.push_back({bounds, image});
-            }
-            if (pages.empty()) {
-                return true;
-            }
-
-            std::ranges::stable_sort(pages, {}, [](const Page &page) {
-                return page.bounds[2] - page.bounds[0];
-            });
-            const auto count = static_cast<std::uint32_t>(pages.size());
-            Bytes bytes;
-            bytes.reserve(source.pages.bytes * count);
-            std::vector<ColourPages::Rect> coordinates;
-            coordinates.reserve(count * 2);
-            const auto side = static_cast<float>(source.pages.side);
-            const auto border_uv = static_cast<float>(source.pages.border) / side;
-            for (const auto &page : pages) {
-                const auto &payload = appearance.images[page.image].description.native_payload();
-                bytes.insert(bytes.end(), payload.begin(), payload.end());
-                auto bounds = page.bounds;
-                ColourPages::Rect uv;
-                for (std::size_t axis = 0; axis < 2; ++axis) {
-                    bounds[axis] += source.shift[axis];
-                    bounds[axis + 2] += source.shift[axis];
-                    uv[axis] = (1.0f - 2.0f * border_uv) / (bounds[axis + 2] - bounds[axis]);
-                    uv[axis + 2] = border_uv - bounds[axis] * uv[axis];
-                }
-                coordinates.push_back(bounds);
-                coordinates.push_back(uv);
-            }
-
-            const auto color = static_cast<std::uint32_t>(appearance.images.size());
-            const auto table = color + 1;
-            const auto table_bytes = std::as_bytes(std::span(coordinates));
-            Bytes packed(table_bytes.size());
-            std::memcpy(packed.data(), table_bytes.data(), table_bytes.size());
-            if (!add_terrain_receiver_image(terrain,
-                    name,
-                    "OriginalColorMap",
-                    source.pages.dxgi,
-                    source.pages.side,
-                    source.pages.side,
-                    count,
-                    std::move(bytes),
-                    appearance,
-                    failure,
-                    stop) ||
-                !add_terrain_receiver_image(terrain,
-                    name,
-                    "OriginalColorMapPages",
-                    2,
-                    2,
-                    count,
-                    std::nullopt,
-                    std::move(packed),
-                    appearance,
-                    failure,
-                    stop)) {
-                return false;
-            }
-            result = std::array{color, table};
-            return true;
-        }
-
-        /** @brief 按页分辨率准备数组层及对应坐标表，单页继续用原有二维材质合同。 */
-        bool bind_terrain_receiver_group(const Body &terrain,
-            const std::vector<std::string> &keys,
-            std::span<const std::size_t> bindings,
-            const std::map<std::string, TerrainReceiverPage> &prepared,
-            std::optional<float> height_bias,
-            const TerrainReceiverColorSource *color_source,
-            asset::SceneGeometry &scene,
-            asset::AppearanceData &appearance,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            const auto pages = terrain_receiver_group_pages(keys, prepared);
-            if (pages.empty() || std::ranges::any_of(pages, [](const auto *page) {
-                return page->height_range <= 0.0f;
-            })) {
-                return true;
-            }
-
-            const auto name = (height_bias ? std::string{} : "Decal/") + terrain_receiver_group_name(keys);
-            auto images = pages.front()->images;
-            const auto bound_images = std::span(images).first(height_bias ? images.size() : images.size() - 1);
-            const bool uses_array = !height_bias || pages.size() > 1 || std::ranges::any_of(bindings, [&](auto index) {
-                const auto &material = appearance.materials[*appearance.model_slots[index].material];
-                const auto &adaptation = *material.adaptation;
-                return adaptation.candidates[adaptation.selected].instance->algorithm ==
-                    terrain_detail_receiver_algorithm;
-            });
-            std::optional<std::uint32_t> page_table;
-            if (uses_array &&
-                !pack_terrain_receiver_arrays(
-                    terrain, name, pages, bound_images, page_table.emplace(), appearance, failure, stop)) {
-                return false;
-            }
-
-            std::optional<std::array<std::uint32_t, 2>> projected_color;
-            for (const auto index : bindings) {
-                auto &binding = appearance.model_slots[index];
-                auto material_data = appearance.materials[*binding.material];
-                material_data.logical_key += std::format("/TerrainReceiver/{}", name);
-                auto &resolution = material_data.adaptation->candidates[material_data.adaptation->selected];
-                auto &instance = *resolution.instance;
-                if (instance.params.contains("project_color_map")) {
-                    if (!color_source) {
-                        continue;
-                    }
-                    if (!projected_color && !pack_terrain_receiver_color(
-                            terrain, name, pages, *color_source, appearance, projected_color, failure, stop)) {
-                        return false;
-                    }
-                    if (!projected_color) {
-                        continue;
-                    }
-                    instance.textures.emplace("source_color_map", material::TextureRef{(*projected_color)[0]});
-                    instance.textures.emplace("source_color_map_pages", material::TextureRef{(*projected_color)[1]});
-                }
-                for (std::size_t slot = 0; slot < bound_images.size(); ++slot) {
-                    instance.textures.emplace(terrain_receiver_textures[slot], material::TextureRef{images[slot]});
-                }
-                if (page_table) {
-                    if (instance.algorithm == terrain_receiver_algorithm) {
-                        instance.algorithm = "builtin.terrain_atlas_paged_receiver";
-                        for (auto &vertex : binding.vertex_candidates) {
-                            if (vertex.selected && vertex.algorithm == terrain_receiver_algorithm) {
-                                vertex.algorithm = instance.algorithm;
-                            }
-                        }
-                    }
-                    instance.textures.emplace("page_transforms", material::TextureRef{*page_table});
-                } else {
-                    const auto &page = *pages.front();
-                    instance.params.emplace("atlas_uv", std::vector<float>(page.atlas_uv.begin(), page.atlas_uv.end()));
-                    instance.params.emplace(
-                        "height_uv", std::vector<float>(page.height_uv.begin(), page.height_uv.end()));
-                }
-                if (height_bias) {
-                    instance.params.emplace(
-                        "height_scale_bias", std::vector<float>{pages.front()->height_range, *height_bias});
-                }
-                resolution.source_preparation = asset::MaterialSourcePreparation::ready;
-                resolution.diagnostic.reset();
-                binding.material = static_cast<std::uint32_t>(appearance.materials.size());
-                scene.material_keys[binding.slot] = material_data.logical_key;
-                appearance.materials.push_back(std::move(material_data));
-            }
-            scene.diagnostics.push_back({"terrain_receiver_file_page",
-                std::format(
-                    "Original terrain receiver: {} material slots intersect complete footprints in {} local page(s): {}",
-                    bindings.size(),
-                    pages.size(),
-                    name)});
-            return true;
-        }
-
-        /** @brief 界定同一 t64 寻址区域中所有可用原始高度页的 t65 四点采样上界。 */
-        bool terrain_receiver_height_ceiling(const HeightTree &tree,
-            Pages &pages,
-            const ColourPages::Rect &bounds,
-            std::optional<float> &result,
-            diagnostics::Failure &failure) {
-            const auto &root = tree.nodes.at("3").bounds;
-            const auto extent = static_cast<double>(root[3]) - root[0];
-            if (tree.side != 265 || tree.border != 4 || extent <= 0.0 || root[0] != -extent * 0.5 ||
-                root[2] != root[0] || root[5] != root[3] ||
-                little<std::uint32_t>(tree.components[0], 24) != 0xffffffffu) {
-                return true;
-            }
-            // 87390c3e / 68fa716e 先对 256 格的世界地址取样，原始分页最多细到页树的最大深度。
-            const auto deepest = std::ranges::max_element(tree.nodes, {}, [](const auto &node) {
-                return node.first.size();
-            });
-            const auto grid = std::size_t{1} << (deepest->first.size() - 1);
-            if (grid > 256) {
-                return true;
-            }
-            const auto cell = extent / grid;
-            std::array<double, 4> addressed;
-            for (std::size_t i = 0; i < bounds.size(); ++i) {
-                if (!std::isfinite(bounds[i]) || bounds[i] < root[0] || bounds[i] >= root[3]) {
-                    return true;
-                }
-                addressed[i] = root[0] + (std::floor((bounds[i] - root[0]) / cell) + (i >= 2)) * cell;
-            }
-
-            std::optional<std::uint16_t> maximum;
-            for (const auto &[key, node] : tree.nodes) {
-                if (!node.external && node.inline_page.empty()) {
-                    continue;
-                }
-                const auto &area = node.bounds;
-                if (area[0] >= addressed[2] || area[3] <= addressed[0] || area[2] >= addressed[3] ||
-                    area[5] <= addressed[1]) {
-                    continue;
-                }
-                if (node.mask || area[0] > addressed[0] || area[2] > addressed[1] || area[3] < addressed[2] ||
-                    area[5] < addressed[3]) {
-                    return true;
-                }
-                View bytes;
-                diagnostics::Failure issue;
-                if (!pages.get(key, node, bytes, issue)) {
-                    if (issue.code == "missing_dependency" || issue.code == "ambiguous_dependency" ||
-                        issue.code == "unsupported_content") {
-                        return true;
-                    }
-                    failure = std::move(issue);
-                    return false;
-                }
-                const auto height = terrain_height_page(tree, area, bytes);
-                if (!height) {
-                    return true;
-                }
-                const auto tap = [&](std::size_t i) {
-                    const auto axis = i % 2;
-                    const auto coordinate =
-                        (static_cast<double>(bounds[i]) - height->origin[axis]) / height->pitch[axis];
-                    return static_cast<std::uint32_t>(std::floor(coordinate)) + height->border;
-                };
-                const auto left = tap(0) - 1, top = tap(1) - 1;
-                const auto right = tap(2) + 2, bottom = tap(3) + 2;
-                auto peak = maximum.value_or(0);
-                for (auto z = top; z <= bottom; ++z) {
-                    for (auto x = left; x <= right; ++x) {
-                        peak = std::max(peak, little<std::uint16_t>(height->samples, 2 * (z * height->side + x)));
-                    }
-                }
-                maximum = peak;
-            }
-            if (maximum) {
-                // 多保留一个 U16 量化单位用于原始 UNORM 解码及浮点四点插值的舍入。
-                result = (static_cast<float>(*maximum) + 1.0f) * tree.scale / 65535.0f;
-            }
-            return true;
-        }
-
-        /** @brief 没有完整图集的普通高差接收面仅发布可证明地形权重为零的局部响应。 */
-        bool bind_original_detail_above_ground(const HeightTree &tree,
-            Pages &pages,
-            const TerrainReceiverGroups &groups,
-            float height_bias,
-            asset::SceneGeometry &scene,
-            asset::AppearanceData &appearance,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            std::set<std::size_t> bound_to_atlas;
-            for (const auto &[keys, bindings] : groups.bindings) {
-                bound_to_atlas.insert(bindings.begin(), bindings.end());
-            }
-            std::map<std::size_t, std::vector<const UncoveredTerrainReceiver *>> placements;
-            for (const auto &entry : groups.uncovered) {
-                if (!bound_to_atlas.contains(entry.binding)) {
-                    placements[entry.binding].push_back(&entry);
-                }
-            }
-            std::size_t published = 0;
-            for (const auto &[binding_index, entries] : placements) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                auto &binding = appearance.model_slots[binding_index];
-                const auto &source = appearance.materials[*binding.material];
-                const auto &selected = source.adaptation->candidates[source.adaptation->selected];
-                const auto &native = *selected.instance;
-                if (selected.source_preparation != asset::MaterialSourcePreparation::not_requested ||
-                    native.algorithm != terrain_detail_receiver_algorithm ||
-                    native.params.contains("project_color_map") || native.params.contains("use_terrain_mask")) {
-                    continue;
-                }
-                const auto &fade = std::get<std::vector<float>>(native.params.at("receiver_fade"));
-                auto ceiling = -std::numeric_limits<float>::infinity();
-                auto highest_point = ceiling;
-                bool qualified = true;
-                for (const auto *entry : entries) {
-                    std::optional<float> local_ceiling;
-                    if (!terrain_receiver_height_ceiling(tree, pages, entry->bounds, local_ceiling, failure)) {
-                        return false;
-                    }
-                    if (!local_ceiling) {
-                        qualified = false;
-                        break;
-                    }
-                    ceiling = std::max(ceiling, *local_ceiling);
-                    const auto &placement = scene.instances[entry->instance];
-                    const auto &m = placement.transform;
-                    const auto &mesh = scene.meshes[placement.mesh_index];
-                    for (const auto &p : mesh.positions) {
-                        highest_point = std::max(highest_point, m[13] + m[1] * p[0] + m[5] * p[1] + m[9] * p[2]);
-                    }
-                }
-                const auto min_local_y = ceiling + height_bias + 0.01f + std::max(fade[0], fade[1]);
-                if (!qualified || !std::isfinite(min_local_y) || highest_point <= min_local_y) {
-                    continue;
-                }
-                auto material_data = source;
-                material_data.logical_key += "/TerrainReceiver/AboveGround";
-                auto &resolution = material_data.adaptation->candidates[material_data.adaptation->selected];
-                auto &instance = *resolution.instance;
-                instance.algorithm = terrain_detail_above_ground_algorithm;
-                instance.params.erase("receiver_fade");
-                instance.params.emplace("local_height_threshold", std::vector<float>{min_local_y});
-                resolution.source_preparation = asset::MaterialSourcePreparation::ready;
-                resolution.diagnostic.reset();
-                resolution.support.issues.push_back({material::IssueSeverity::warning,
-                    "algorithm",
-                    "partial_terrain_detail_height_transition",
-                    "surface",
-                    std::format("The original t32, t33, t37 and t38 response is drawn above {:.4f} source metres, "
-                                "where both authored terrain ramps are zero. Fragments below the verified height "
-                                "retain the missing terrain atlas diagnostic.",
-                        min_local_y)});
-                for (auto &vertex : binding.vertex_candidates) {
-                    if (vertex.selected && vertex.algorithm == terrain_detail_receiver_algorithm) {
-                        vertex.algorithm = instance.algorithm;
-                    }
-                }
-                binding.material = static_cast<std::uint32_t>(appearance.materials.size());
-                scene.material_keys[binding.slot] = material_data.logical_key;
-                appearance.materials.push_back(std::move(material_data));
-                ++published;
-            }
-            if (published) {
-                scene.diagnostics.push_back({"partial_terrain_detail_height_transition",
-                    std::format(
-                        "Verified zero terrain weight above original height pages for {} detail material slots.",
-                        published)});
-            }
-            return true;
-        }
-
-        /** @brief 把已验证页的颜色、法线、光滑度与遮蔽附加给使用同一原始页集的背景植被。 */
-        bool bind_backdrop_foliage_terrain(const Body &terrain,
-            std::span<const std::string> keys,
-            std::span<const std::size_t> bindings,
-            const std::map<std::string, TerrainReceiverPage> &prepared,
-            asset::SceneGeometry &scene,
-            asset::AppearanceData &appearance,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            const auto pages = terrain_receiver_group_pages(keys, prepared);
-            if (pages.empty()) {
-                return true;
-            }
-            const auto name = "Backdrop/" + terrain_receiver_group_name(keys);
-            const bool include_normal = std::ranges::any_of(bindings, [&](std::size_t index) {
-                const auto &material = appearance.materials[*appearance.model_slots[index].material];
-                const auto &adaptation = *material.adaptation;
-                return adaptation.candidates[adaptation.selected].instance->params.contains("terrain_normal");
-            });
-            std::array<std::uint32_t, 4> images;
-            const auto scene_images = std::span(images).first(include_normal ? 4 : 3);
-            std::uint32_t page_table;
-            if (!pack_terrain_receiver_arrays(
-                    terrain, name, pages, scene_images, page_table, appearance, failure, stop)) {
-                return false;
-            }
-            for (const auto index : bindings) {
-                auto &binding = appearance.model_slots[index];
-                auto material_data = appearance.materials[*binding.material];
-                material_data.logical_key += std::format("/TerrainReceiver/{}", name);
-                auto &resolution = material_data.adaptation->candidates[material_data.adaptation->selected];
-                auto &instance = *resolution.instance;
-                for (std::size_t slot = 0; slot < scene_images.size(); ++slot) {
-                    instance.textures.emplace(
-                        terrain_receiver_textures[slot], material::TextureRef{scene_images[slot]});
-                }
-                instance.textures.emplace("page_transforms", material::TextureRef{page_table});
-                instance.params.emplace("terrain_available", std::vector<std::uint32_t>{1});
-                for (auto &issue : resolution.support.issues) {
-                    if (issue.code == "unsupported_native_program") {
-                        issue.reason += " Terrain inputs are bound to verified local footprints.";
-                    }
-                }
-                binding.material = static_cast<std::uint32_t>(appearance.materials.size());
-                scene.material_keys[binding.slot] = material_data.logical_key;
-                appearance.materials.push_back(std::move(material_data));
-            }
-            scene.diagnostics.push_back({"terrain_backdrop_foliage_file_pages",
-                std::format(
-                    "Original backdrop vegetation: {} material slots use complete local footprints in {} page(s): {}",
-                    bindings.size(),
-                    pages.size(),
-                    terrain_receiver_group_name(keys))});
-            return true;
-        }
-
-        /** @brief 为远景水面绑定同一页的颜色、双线性有效性及原始 R16 高度。 */
-        bool bind_backdrop_water_terrain(const Body &terrain,
-            std::span<const std::string> keys,
-            std::span<const std::size_t> bindings,
-            const std::map<std::string, TerrainReceiverPage> &prepared,
-            float height_bias,
-            asset::SceneGeometry &scene,
-            asset::AppearanceData &appearance,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            auto pages = terrain_receiver_group_pages(keys, prepared);
-            std::erase_if(pages, [](const auto *page) {
-                return page->height_range <= 0.0f;
-            });
-            if (pages.empty()) {
-                return true;
-            }
-            const auto name = "Water/" + terrain_receiver_group_name(keys);
-            constexpr std::array<std::size_t, 3> source_slots{0, 1, 5};
-            std::array<std::uint32_t, source_slots.size()> images;
-            std::uint32_t page_table;
-            if (!pack_terrain_receiver_arrays(
-                    terrain, name, pages, images, page_table, appearance, failure, stop, source_slots)) {
-                return false;
-            }
-            for (const auto index : bindings) {
-                auto &binding = appearance.model_slots[index];
-                auto material_data = appearance.materials[*binding.material];
-                material_data.logical_key += std::format("/TerrainReceiver/{}", name);
-                auto &adaptation = *material_data.adaptation;
-                auto &instance = *adaptation.candidates[adaptation.selected].instance;
-                for (std::size_t slot = 0; slot < images.size(); ++slot) {
-                    instance.textures.emplace(
-                        terrain_receiver_textures[source_slots[slot]], material::TextureRef{images[slot]});
-                }
-                instance.textures.emplace("page_transforms", material::TextureRef{page_table});
-                instance.params.emplace("terrain_available", std::vector<std::uint32_t>{1});
-                instance.params.emplace("height_scale_bias", std::vector{pages.front()->height_range, height_bias});
-                binding.material = static_cast<std::uint32_t>(appearance.materials.size());
-                scene.material_keys[binding.slot] = material_data.logical_key;
-                appearance.materials.push_back(std::move(material_data));
-            }
-            scene.diagnostics.push_back({"terrain_backdrop_water_file_pages",
-                std::format("Original backdrop water: {} material slots use color and height from {} local page(s): {}",
-                    bindings.size(),
-                    pages.size(),
-                    terrain_receiver_group_name(keys))});
-            return true;
-        }
-
-        /** @brief 只从选定的原始色页读取四个真实样本，不用相邻虚拟页的未验证内容补齐。 */
-        struct TerrainCompositorColourPage {
-            TerrainProjectedTexture texture;
-            ColourPages::Rect bounds;
-            float side, border;
-
-            std::optional<asset::Vec3> sample(asset::Vec2 world) {
-                asset::Vec2 uv;
-                for (std::size_t axis = 0; axis < uv.size(); ++axis) {
-                    const auto texel = border +
-                        (side - 2.0f * border) * (world[axis] - bounds[axis]) / (bounds[axis + 2] - bounds[axis]);
-                    if (texel < 0.5f || texel > side - 0.5f) {
-                        return {};
-                    }
-                    uv[axis] = texel / side;
-                }
-                const auto r = texture.sample(uv, {}, {}, 0, TerrainTextureAddress::clamp);
-                const auto g = texture.sample(uv, {}, {}, 1, TerrainTextureAddress::clamp);
-                const auto b = texture.sample(uv, {}, {}, 2, TerrainTextureAddress::clamp);
-                if (r && g && b) {
-                    return asset::Vec3{*r, *g, *b};
-                }
-                return {};
-            }
-        };
 
         bool read_compositor_colour_page(const ColourPlan &plan,
             Pages &pages,
@@ -11128,24 +13274,20 @@ namespace qcodex::asset_readers::frostbite {
             if (!pages.colour(plan, source.first, bytes, failure)) {
                 return false;
             }
-            const auto side = plan.colour.side;
-            asset::ImageData image;
-            image.width = image.height = side;
-            image.dxgi_format = plan.colour.dxgi;
-            image.mip_count = 1;
-            image.selected_mip = 0;
-            image.append_native_mip({0, side, side, 1, 1, Bytes(bytes.begin(), bytes.end())});
-            result.emplace(TerrainCompositorColourPage{TerrainProjectedTexture(std::move(image)),
-                source.second,
-                static_cast<float>(side),
-                static_cast<float>(plan.colour.border)});
+            result.emplace(terrain_colour_page(plan.colour, source.second, bytes));
             return true;
         }
 
         /** @brief 同一层序下已求值的真实采样覆盖及第一个完整的颜色/法线见证点。 */
         struct TerrainFirstSurfaceCoverage {
-            std::size_t tiles = 0, groups = 0, pixels = 0;
-            std::size_t published_without_base = 0;
+            std::size_t tiles = 0, pixels = 0;
+            std::size_t published_without_base = 0, candidates = 0;
+            /** @brief 只计实际三角形覆盖内首次失效的采样。 */
+            struct ProjectionGap {
+                std::size_t samples = 0;
+                std::string witness;
+            };
+            std::map<std::pair<std::uint32_t, std::string>, ProjectionGap> projection_gaps;
             asset::Vec3 colour_min{1.0f, 1.0f, 1.0f};
             asset::Vec3 colour_max{};
             float min_ao = 1.0f, max_ao = 0.0f;
@@ -11248,7 +13390,7 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
             image.set_native_payload(std::move(bytes));
-            result = {static_cast<std::uint32_t>(appearance.images.size()), bounds, key, normal_texels};
+            result = {key, normal_texels};
             appearance.images.push_back(std::move(source));
             return true;
         }
@@ -11586,19 +13728,37 @@ namespace qcodex::asset_readers::frostbite {
         }
 
         /** @brief 第 21、24 层使用作者 UV 与按奇数行偏移的第二组投影，网格频率不同。 */
-        TerrainStochasticProjection terrain_aligned_two_sample_projection(asset::Vec2 uv, float grid_scale) {
+        TerrainStochasticProjection terrain_aligned_two_sample_projection(
+            asset::Vec2 uv, float grid_scale, float angle = 0.f) {
+            const asset::Vec2 axis{std::cos(angle), std::sin(angle)};
+            uv = {uv[0] * axis[0] - uv[1] * axis[1], uv[1] * axis[0] + uv[0] * axis[1]};
             asset::Vec2 grid{uv[0] * grid_scale + 0.5f, uv[1] * grid_scale + 0.5f};
             const auto row = std::floor(grid[1]);
             const auto half_row = row * 0.5f;
             const auto parity = (half_row - std::trunc(half_row)) * 2.0f;
             grid[0] += (row * 0x1.6f9db2p-1f) * parity;
             asset::Vec2 rotation;
-            const auto perturbed = terrain_perturbed_uv(uv, grid, 0x1.0cccccp+0f, 0x1.8fd8ep-4f, 1.0f, &rotation);
-            const asset::Vec2 identity{1.0f, 0.0f};
+            const auto perturbed =
+                terrain_perturbed_uv(uv, grid, 0x1.0cccccp+0f, 0x1.8fd8ep-4f, 1.0f, &rotation, nullptr, angle);
             return {{uv, uv, perturbed},
                 {0.0f, terrain_radial_weight(grid, -0x1.b15b58p-3f, -0x1.a6b510p-5f)},
-                {identity, identity, rotation},
+                {axis, axis, rotation},
                 {1.0f, 1.0f, 1.0f}};
+        }
+
+        /** @brief 原始世界 XZ 四元梯度在角度和偏移应用之前求取。 */
+        std::pair<asset::Vec2, asset::Vec2> terrain_world_gradients(const ColourPages::Rect &expanded,
+            std::uint32_t x,
+            std::uint32_t z,
+            std::uint32_t lane,
+            float gradient_scale) {
+            const auto uv = [&](std::uint32_t n) {
+                const auto point = terrain_lane_position(expanded, x, z, n);
+                return asset::Vec2{point[0] * gradient_scale, point[1] * gradient_scale};
+            };
+            const auto left = uv(lane & ~1u), right = uv(lane | 1u);
+            const auto top = uv(lane & ~2u), bottom = uv(lane | 2u);
+            return {{right[0] - left[0], right[1] - left[1]}, {bottom[0] - top[0], bottom[1] - top[1]}};
         }
 
         /** @brief 从非扰动世界坐标取原始纹理通道，保留原始坐标和四元梯度各自的缩放。 */
@@ -11610,17 +13770,9 @@ namespace qcodex::asset_readers::frostbite {
             float scale,
             float gradient_scale,
             std::uint32_t channel) {
-            const auto uv = [&](std::uint32_t n) {
-                const auto point = terrain_lane_position(expanded, x, z, n);
-                return asset::Vec2{point[0] * gradient_scale, point[1] * gradient_scale};
-            };
-            const auto left = uv(lane & ~1u), right = uv(lane | 1u);
-            const auto top = uv(lane & ~2u), bottom = uv(lane | 2u);
+            const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, gradient_scale);
             const auto world = terrain_lane_position(expanded, x, z, lane);
-            return texture.sample({world[0] * scale, world[1] * scale},
-                {right[0] - left[0], right[1] - left[1]},
-                {bottom[0] - top[0], bottom[1] - top[1]},
-                channel);
+            return texture.sample({world[0] * scale, world[1] * scale}, dx, dz, channel);
         }
 
         std::optional<float> terrain_world_noise(TerrainProjectedTexture &texture,
@@ -11645,15 +13797,21 @@ namespace qcodex::asset_readers::frostbite {
             std::uint32_t x,
             std::uint32_t z,
             std::uint32_t lane,
-            float mask) {
+            float mask,
+            unsigned scatter_layer = 0) {
+            const auto frequency = scatter_layer == 7 || scatter_layer == 38 ? .1f : .04f;
             const auto sample = [&](std::uint32_t channel) {
-                return terrain_world_texture_sample(noise, expanded, x, z, lane, .04f, .04f, channel);
+                return terrain_world_texture_sample(noise, expanded, x, z, lane, frequency, frequency, channel);
             };
             const auto r = sample(0), g = sample(1), b = sample(2);
             if (!r || !g || !b) {
                 return {};
             }
-            return terrain_overlay_weight(mask, std::clamp(.25f * *r + .75f * *g - .5f * *b, 0.0f, 1.0f));
+            const auto value = .25f * *r + .75f * *g +
+                ((scatter_layer == 6 || scatter_layer == 7 || scatter_layer == 38) ? .5f : -.5f) * *b;
+            const auto contrast = scatter_layer == 3 || scatter_layer == 7 ? 2.f : 1.f;
+            return terrain_overlay_weight(
+                mask, std::clamp(scatter_layer == 0 ? value : (value - .5f) * contrast + .5f, 0.f, 1.f));
         }
 
         /** @brief 以原始地表、位移和两组根噪声采样准备扩展遮罩目标值。 */
@@ -11665,7 +13823,8 @@ namespace qcodex::asset_readers::frostbite {
             const TerrainFirstSurfaceSample &surface,
             const TerrainHeightInterval &height,
             float weight,
-            float response_gain) {
+            float response_gain,
+            bool compact = false) {
             const auto sample = [&](float scale, std::uint32_t channel) {
                 return terrain_world_texture_sample(noise, expanded, x, z, lane, scale, .05f, channel);
             };
@@ -11677,13 +13836,14 @@ namespace qcodex::asset_readers::frostbite {
             const auto saturate = [](float value) {
                 return std::clamp(value, 0.0f, 1.0f);
             };
-            const auto ao = saturate((surface.ao - .65f) / -0x1.666664p-2f);
+            const auto ao = saturate((surface.ao - .65f) / (compact ? -0.45f : -0x1.666664p-2f));
             const auto displacement = saturate((height.value - .01f) / -.11f);
-            const auto alpha = saturate((surface.colour_alpha - 1.0f) * -2.0f);
+            const auto alpha = saturate((surface.colour_alpha - 1.0f) / (compact ? -0.7f : -0.5f));
             const auto smoothness = saturate((surface.normal_alpha - .12f) / 0x1.eb8528p-6f);
             const auto preceding = ((ao * .25f + displacement * .25f) + alpha * .2f) + smoothness * .05f;
             const auto breakup = saturate(((*r + *g * .25f) * (*b + *a) - .1f) / .9f);
-            const auto response = terrain_overlay_weight(std::max(preceding, 0.0f) * response_gain, breakup);
+            const auto base = std::max(preceding, 0.0f) * response_gain;
+            const auto response = terrain_overlay_weight(base, breakup);
             const auto curve = saturate((weight * weight * 0x1.aa448cp-1f + weight * 0x1.46d5ap-3f) + 0x1.76b2ap-9f);
             return response * curve;
         }
@@ -12173,7 +14333,60 @@ namespace qcodex::asset_readers::frostbite {
             }
         }
 
-        /** @brief 用生成层的法线和三套原始纹理合成第 54、55 层的主表面。 */
+        /** @brief %14625..15434，三个网格分别在量化后的世界位置以四次 Gather 求坡向。第 41 层 %33840..34010、34113..34278、34384..34548 先反旋转格内偏移。 */
+        std::optional<TerrainStochasticProjection> terrain_slope_projection(const TerrainCompositionHeightPage &page,
+            asset::Vec2 world,
+            asset::Vec2 uv,
+            float factor,
+            const std::array<float, 3> &frequencies,
+            float rotation) {
+            if (!(factor > 0)) {
+                return {};
+            }
+            TerrainStochasticProjection result{};
+            const auto inverse_cos = std::cos(-rotation), inverse_sin = std::sin(-rotation);
+            for (std::size_t tap = 0; tap < frequencies.size(); ++tap) {
+                const auto frequency = frequencies[tap];
+                const auto step = factor * frequency;
+                const auto shift = tap == 2 ? 0.5f : 0.0f;
+                const asset::Vec2 grid{uv[0] * frequency + shift, uv[1] * frequency + shift};
+                const float du = terrain_fraction(grid[0]) - .5f, dv = terrain_fraction(grid[1]) - .5f;
+                const asset::Vec2 offset{
+                    (du * inverse_cos - dv * inverse_sin) / step, (dv * inverse_cos + du * inverse_sin) / step};
+                asset::Vec2 position;
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    position[axis] = std::floor((world[axis] - offset[axis]) / step) * step;
+                }
+                const auto left = page.sample(position, -1, 0), right = page.sample(position, 1, 0);
+                const auto down = page.sample(position, 0, -1), up = page.sample(position, 0, 1);
+                if (!left || !right || !down || !up) {
+                    return {};
+                }
+                const auto normal = terrain_unit_direction({(page.height_range / page.pitch[0]) * (*left - *right),
+                    2.0f,
+                    (page.height_range / page.pitch[1]) * (*down - *up)});
+                const auto direction = std::max(std::abs(normal[0]), std::abs(normal[2])) > 0.01f
+                    ? std::atan2(normal[2] == 0.0f ? 0.0f : normal[2], -normal[0])
+                    : 0.0f;
+                const auto seed = terrain_projection_seed(grid);
+                const auto initial = (seed[0] - 0.5f) * 0x1.921fb6p+2f;
+                const auto angle = initial + ((direction + 0x1.2d97c8p+2f) - initial);
+                const auto c = std::cos(angle), sine = std::sin(angle);
+                const auto u = uv[0] + seed[1], v = uv[1] + seed[2];
+                const auto scale = base_projection_scales.outer - seed[1] * base_projection_scales.spread;
+                result.samples[tap] = {scale * (u * c - v * sine), scale * (v * c + u * sine)};
+                result.rotations[tap] = {std::cos(rotation + angle), std::sin(rotation + angle)};
+                result.scales[tap] = scale;
+                if (tap == 1) {
+                    result.weights[0] = terrain_radial_weight(grid, -0x1.70a3d8p-3f, -0x1.47ae16p-4f);
+                } else if (tap == 2) {
+                    result.weights[1] = terrain_radial_weight(grid, -0x1.99999ap-3f, -0x1.999998p-5f);
+                }
+            }
+            return result;
+        }
+
+        /** @brief 散布第 41、42 层、紧凑第 43、44 层与对齐第 54、55 层以三组原始纹理合成裂纹表面。 */
         bool terrain_aligned_crack_primary(const TerrainAlignedCrackSurface &source,
             const TerrainAlignedGeneratedState &generated,
             const TerrainCrackFactors &factors,
@@ -12183,19 +14396,31 @@ namespace qcodex::asset_readers::frostbite {
             asset::Vec2 world,
             asset::Vec2 fine_dx,
             asset::Vec2 fine_dz,
+            const std::pair<asset::Vec2, asset::Vec2> &gravel_gradients,
             TerrainFirstSurfaceSample &surface,
-            TerrainHeightInterval &height) {
+            TerrainHeightInterval &height,
+            const TerrainCompositionHeightPage *slope_page = nullptr) {
             auto scales = base_projection_scales;
             scales.axis_aligned_first = route == 0;
-            const auto projection =
-                terrain_stochastic_projection({source.gravel_uv_offset[0] + world[0] * source.gravel_scale,
-                                                  source.gravel_uv_offset[1] + world[1] * source.gravel_scale},
-                    scales);
-            const auto scale = source.gravel_scale / 0.2f;
-            const auto gravel = terrain_layer_surface_sample(source.gravel,
-                projection,
-                {fine_dx[0] * scale, fine_dx[1] * scale},
-                {fine_dz[0] * scale, fine_dz[1] * scale});
+            const auto u = source.gravel_uv_offset[0] + world[0] * source.gravel_scale;
+            const auto v = source.gravel_uv_offset[1] + world[1] * source.gravel_scale;
+            const auto c = std::cos(source.angle);
+            const auto sine = std::sin(source.angle);
+            const asset::Vec2 rotated{u * c - v * sine, v * c + u * sine};
+            const auto projection = slope_page
+                ? terrain_slope_projection(*slope_page,
+                      world,
+                      rotated,
+                      source.gravel_scale,
+                      {scales.rotated_grid, scales.axis_grid, scales.axis_grid},
+                      source.angle)
+                : std::optional{terrain_stochastic_projection(rotated, scales, source.angle)};
+            if (!projection) {
+                return false;
+            }
+            // %36495..36513、38587..38605。先以砾石尺度乘世界坐标，再对相邻浮点值作差。
+            const auto gravel = terrain_layer_surface_sample(
+                source.gravel, *projection, gravel_gradients.first, gravel_gradients.second);
             const auto alternate_scale = route == 0 ? 0.6f : 0.3f;
             const asset::Vec2 uv{world[0] * alternate_scale, world[1] * alternate_scale};
             const auto sample = [&](TerrainProjectedTexture &image, std::uint32_t channel) {
@@ -12233,12 +14458,20 @@ namespace qcodex::asset_readers::frostbite {
             constexpr asset::Vec3 gravel_tint_delta[]{{}, {0x1.311038p-3f, 0x1.8aa36p-3f, 0x1.0526fp-2f}};
             constexpr asset::Vec3 alternate_tint_delta[]{
                 {0x1.21f95p-1f, 0x1.0349ecp-1f, 0x1.7473a6p-2f}, {0x1.b616cp-4f, 0x1.2c4668p-3f, 0x1.b445dp-3f}};
+            // 83ee2324 %36257..36260、37103..37108、38500..38503、38896..38901。
+            constexpr asset::Vec3 compact_gravel{0.6233798265f, 0.6154032946f, 0.6154032946f};
+            constexpr asset::Vec3 compact_gravel_delta{0.3766201735f, 0.3845967054f, 0.3845967054f};
+            constexpr asset::Vec3 compact_edge{0.2707950771f, 0.2390010655f, 0.209498331f};
+            constexpr asset::Vec3 compact_edge_delta{0.659193635f, 0.6310557127f, 0.5178575516f};
+            const auto &base_tint = source.compact ? compact_gravel : gravel_tint[route];
+            const auto &base_delta = source.compact ? compact_gravel_delta : gravel_tint_delta[route];
+            const auto &edge_tint = source.compact && route == 0 ? compact_edge : alternate_tint[route];
+            const auto &edge_delta = source.compact && route == 0 ? compact_edge_delta : alternate_tint_delta[route];
             const auto tint_control = selection[1] / 255.0f;
             for (std::size_t axis = 0; axis < surface.colour.size(); ++axis) {
-                const auto gravel_colour =
-                    gravel->colour[axis] * (gravel_tint[route][axis] + gravel_tint_delta[route][axis] * tint_control);
-                const auto alternate_colour = alternate->colour[axis] *
-                    (alternate_tint[route][axis] + alternate_tint_delta[route][axis] * tint_control);
+                const auto gravel_colour = gravel->colour[axis] * (base_tint[axis] + base_delta[axis] * tint_control);
+                const auto alternate_colour =
+                    alternate->colour[axis] * (edge_tint[axis] + edge_delta[axis] * tint_control);
                 const auto colour = mix(gravel_colour, alternate_colour, retained);
                 const auto primary = mix(surface.colour[axis], colour, weight);
                 surface.colour[axis] = half(mix(primary, primary * concrete.ao, factors.fine));
@@ -12397,8 +14630,18 @@ namespace qcodex::asset_readers::frostbite {
                 const auto original_surface = primary;
                 const auto original_height = primary_height.value;
                 if (!concrete ||
-                    !terrain_aligned_crack_primary(
-                        source, *state, result, *concrete, route, control, world, dx, dz, primary, primary_height)) {
+                    !terrain_aligned_crack_primary(source,
+                        *state,
+                        result,
+                        *concrete,
+                        route,
+                        control,
+                        world,
+                        dx,
+                        dz,
+                        terrain_world_gradients(expanded, x, z, lane, source.gravel_scale),
+                        primary,
+                        primary_height)) {
                     ++surface_coverage.missing;
                     primary_state->prepared &= ~bit;
                     return;
@@ -12443,6 +14686,21 @@ namespace qcodex::asset_readers::frostbite {
             return terrain_extended_auxiliary_byte(*surface.extended_auxiliary, *target, *weight);
         }
 
+        /** @brief 按遮罩二次曲线压暗颜色，并按原始权重降低光滑度。 */
+        float apply_imperfection_tint(TerrainFirstSurfaceSample &surface, float amount) {
+            const auto squared = amount * amount;
+            const auto colour_weight =
+                std::clamp(amount * 0x1.366fd8p+1f - squared * 0x1.462028p+0f - 0x1.29c5ecp-3f, 0.0f, 1.0f);
+            for (auto &colour : surface.colour) {
+                const auto darkened = colour * 0.2f;
+                const auto tinted = darkened + (0x1.054ad4p-5f - darkened) * 0.3f;
+                colour = model::half_float(model::float_half(colour + colour_weight * (tinted - colour)));
+            }
+            surface.normal_alpha = model::half_float(model::float_half(
+                surface.normal_alpha + amount * (surface.normal_alpha * 0.5f - surface.normal_alpha)));
+            return std::max(amount, colour_weight);
+        }
+
         /** @brief 按第 47 层 MaskAtlas 和根噪声混合已准备的颜色及光滑度。
          *  @return 可读取原生噪声时返回颜色和光滑度响应中的最大权重。
          */
@@ -12458,24 +14716,14 @@ namespace qcodex::asset_readers::frostbite {
                 return {};
             }
             const auto amount = *weight;
-            const auto squared = amount * amount;
-            const auto colour_weight =
-                std::clamp(amount * 0x1.366fd8p+1f - squared * 0x1.462028p+0f - 0x1.29c5ecp-3f, 0.0f, 1.0f);
-            for (auto &colour : surface.colour) {
-                const auto darkened = colour * 0.2f;
-                const auto tinted = darkened + (0x1.054ad4p-5f - darkened) * 0.3f;
-                colour = model::half_float(model::float_half(colour + colour_weight * (tinted - colour)));
-            }
-            surface.normal_alpha = model::half_float(model::float_half(
-                surface.normal_alpha + amount * (surface.normal_alpha * 0.5f - surface.normal_alpha)));
-            return std::max(amount, colour_weight);
+            return apply_imperfection_tint(surface, amount);
         }
 
         /** @brief 两套排列的原始叠加层更新共享通道，逐通道半精度写回。
          *  @return 应用作者增益之前的原始混合权重。
          */
         float apply_terrain_additive_surface(const TerrainAlignedLayerSurface &source,
-            unsigned layer,
+            TerrainAdditiveMode mode,
             const TerrainLayerSample &texture,
             float projection_scale,
             float mask,
@@ -12493,7 +14741,7 @@ namespace qcodex::asset_readers::frostbite {
                 smoothness *= sample.normal_alpha;
             }
             auto delta = terrain_height_interval(source.height_center, width, texture.height);
-            const auto corrected = layer == 42 || layer == 48;
+            const auto corrected = mode == TerrainAdditiveMode::corrected;
             if (corrected) {
                 const auto [value, weight] =
                     terrain_corrected_height(height, delta, mask, source.height_exponent, *source.height_gain);
@@ -12501,7 +14749,7 @@ namespace qcodex::asset_readers::frostbite {
                 delta.value = value;
                 mask = weight;
             }
-            if (layer == 19) {
+            if (mode == TerrainAdditiveMode::tinted && gains.colour != 0.f) {
                 // c9938466 先按作者参数染色，再乘入接收地表；保留光滑度和覆盖的独立权重。
                 const auto grey = 0x1.b367ap-3f * texture.colour[0] + 0x1.6e2eb2p-1f * texture.colour[1] +
                     0x1.27bb3p-4f * texture.colour[2];
@@ -12543,7 +14791,8 @@ namespace qcodex::asset_readers::frostbite {
             const ColourPages::Rect &expanded,
             std::uint32_t x,
             std::uint32_t z,
-            std::uint32_t lane) {
+            std::uint32_t lane,
+            bool compact = false) {
             if (!std::isfinite(vertex.coefficient) || !std::isfinite(vertex.uv[0]) || !std::isfinite(vertex.uv[1]) ||
                 !std::isfinite(vertex.dx[0]) || !std::isfinite(vertex.dx[1]) || !std::isfinite(vertex.dz[0]) ||
                 !std::isfinite(vertex.dz[1])) {
@@ -12566,8 +14815,10 @@ namespace qcodex::asset_readers::frostbite {
                 return {};
             }
             const auto signal_noise = (*r + *g * 0.75f) - *b * 0.7f;
-            const auto noise_weight =
-                std::clamp(layer == 28 || layer == 34 ? (signal_noise - 0.5f) + 0.5f : signal_noise, 0.0f, 1.0f);
+            const auto noise_weight = std::clamp(
+                compact || layer == 20 || layer == 28 || layer == 34 ? (signal_noise - 0.5f) + 0.5f : signal_noise,
+                0.0f,
+                1.0f);
             return terrain_overlay_weight(weight, noise_weight, 0.4f);
         }
 
@@ -12676,13 +14927,13 @@ namespace qcodex::asset_readers::frostbite {
             return written;
         }
 
-        /** @brief 用原始 UV、可选顶点系数和通道值更新第 52 层的共享湿地字节。
+        /** @brief 用原始 UV、可选顶点系数和通道值更新共享湿地字节，对应 17d7d966 第 39 层、83ee2324 第 40 层及对齐布局第 52 层。
          *  @param[in,out] wetness 分箱内已有的湿地值，逐次按原程序截断回 UNORM8。
          *  @param[in,out] unresolved 无法读取准确原生输入的位置。
          *  @return 已按真实输入求值的位置，包含强度为零的位置。
          */
-        std::uint64_t sample_aligned_baked_wetness(const TerrainBakedWetness &source,
-            const TerrainClipPair &pair,
+        std::uint64_t sample_baked_wetness(const TerrainBakedWetness &source,
+            const std::array<asset::Vec2, 3> &triangle,
             const std::array<TerrainDecalProjection::SurfaceVertex, 3> &vertices,
             const ColourPages::Rect &expanded,
             std::uint32_t x,
@@ -12691,7 +14942,7 @@ namespace qcodex::asset_readers::frostbite {
             std::span<std::uint8_t> wetness,
             std::uint64_t &unresolved) {
             std::array<BakedTextureSample, terrain_group_side * terrain_group_side> projected;
-            baked_texture_samples(pair.triangle, vertices, {{1.0f, 1.0f}, {}, 0.0f}, expanded, x, z, projected);
+            baked_texture_samples(triangle, vertices, {{1.0f, 1.0f}, {}, 0.0f}, expanded, x, z, projected);
             std::uint64_t evaluated = 0;
             for (auto bits = affected; bits; bits &= bits - 1) {
                 const auto lane = static_cast<std::uint32_t>(std::countr_zero(bits));
@@ -12722,6 +14973,21 @@ namespace qcodex::asset_readers::frostbite {
             return evaluated;
         }
 
+        /** @brief 积水深度以米计。不同合成器另行写覆盖率和世界法线。 */
+        void apply_terrain_pool_colour(TerrainFirstSurfaceSample &surface, float depth) {
+            const auto attenuation = 1.0f - std::exp2(depth * -0x1.b0cefap+6f);
+            constexpr asset::Vec3 water_colour{0x1.b4627ap-4f, 0x1.829794p-4f, 0x1.41fef4p-4f};
+            constexpr asset::Vec3 colour_scale{0x1.bff2d4p-1f, 0x1.aa6f36p-1f, 0x1.801264p-1f};
+            const auto alpha = surface.colour_alpha * surface.colour_alpha;
+            for (std::size_t axis = 0; axis < surface.colour.size(); ++axis) {
+                auto &value = surface.colour[axis];
+                const auto wet = (value + (water_colour[axis] - value) * attenuation) * colour_scale[axis];
+                value = wet + (wet * alpha - wet) * 0.3f;
+            }
+            surface.ao = surface.colour_alpha = 1.0f;
+            surface.normal_alpha = 0.95f;
+        }
+
         enum class TerrainWetSurface {
             damp,
             pooled
@@ -12739,7 +15005,7 @@ namespace qcodex::asset_readers::frostbite {
             std::uint8_t strength,
             TerrainHeightInterval height,
             float bias,
-            const TerrainCompositionHeightPage *auxiliary_height,
+            const TerrainWaterHeight &auxiliary_height,
             TerrainFirstSurfaceSample &surface) {
             const auto channel = [&](std::uint32_t index) {
                 return terrain_world_texture_sample(noise, expanded, x, z, lane, 0.4f, 0.4f, index);
@@ -12777,24 +15043,12 @@ namespace qcodex::asset_readers::frostbite {
                 puddle_input *= slope;
                 depth = puddle_depth(puddle_input);
                 if (depth > 0.0f && slope != 0.0f) {
-                    if (!auxiliary_height) {
-                        return {};
-                    }
-                    for (std::size_t axis = 0; axis < world.size(); ++axis) {
-                        const auto local =
-                            (world[axis] - auxiliary_height->origin[axis]) / auxiliary_height->pitch[axis];
-                        if (local < 0.0f || local >= 256.0f) {
-                            return {};
-                        }
-                    }
                     const auto primary = height_page.sample(world, 0, 0);
-                    const auto secondary = auxiliary_height->sample(world, 0, 0);
+                    const auto secondary = auxiliary_height.sample(world);
                     // %48688 的上游噪声扣减最大为 0.02，t21 A 的贡献非负。
                     // 处于饱和下限时，辅助颜色 t0/t1 无论取值如何都保留积水输入。
                     if (!primary || !secondary ||
-                        relative * 1.8f + *primary * height_page.height_range -
-                                *secondary * auxiliary_height->height_range <=
-                            0.06f) {
+                        relative * 1.8f + *primary * height_page.height_range - *secondary <= 0.06f) {
                         return {};
                     }
                 }
@@ -12815,17 +15069,7 @@ namespace qcodex::asset_readers::frostbite {
             if (depth <= 0.0f) {
                 return TerrainWetSurface::damp;
             }
-            const auto attenuation = 1.0f - std::exp2(depth * -0x1.b0cefap+6f);
-            constexpr asset::Vec3 water_colour{0x1.b4627ap-4f, 0x1.829794p-4f, 0x1.41fef4p-4f};
-            constexpr asset::Vec3 colour_scale{0x1.bff2d4p-1f, 0x1.aa6f36p-1f, 0x1.801264p-1f};
-            const auto alpha = surface.colour_alpha * surface.colour_alpha;
-            for (std::size_t axis = 0; axis < surface.colour.size(); ++axis) {
-                auto &value = surface.colour[axis];
-                const auto wet = (value + (water_colour[axis] - value) * attenuation) * colour_scale[axis];
-                value = wet + (wet * alpha - wet) * 0.3f;
-            }
-            surface.ao = surface.colour_alpha = 1.0f;
-            surface.normal_alpha = 0.95f;
+            apply_terrain_pool_colour(surface, depth);
             surface.water_coverage = saturate(depth * 100.0f);
             return TerrainWetSurface::pooled;
         }
@@ -12892,23 +15136,37 @@ namespace qcodex::asset_readers::frostbite {
         }
 
         /** @brief 按第 0 层原始高度区间和两张根贴图修正基层的线性颜色。 */
-        bool terrain_aligned_base_colour(TerrainLayerSample &value,
+        bool terrain_base_palette_colour(TerrainLayerSample &value,
             const TerrainCompositionHeightPage &height_page,
             const std::array<TerrainProjectedTexture *, 2> &textures,
             const ColourPages::Rect &expanded,
             std::uint32_t x,
             std::uint32_t z,
             std::uint32_t lane,
-            float previous_normal_y) {
+            float previous_normal_y,
+            bool scatter = false) {
             const auto world = terrain_lane_position(expanded, x, z, lane);
             const auto height = height_page.sample(world, 0, 0);
-            const auto slope = terrain_height_normal(height_page, world);
+            std::optional<asset::Vec3> slope;
+            if (scatter) {
+                // 17d7d966 %930..1030 分别双线性插值四个相邻高度，再相减。
+                const auto left = height_page.sample(world, -1, 0), right = height_page.sample(world, 1, 0),
+                           down = height_page.sample(world, 0, -1), up = height_page.sample(world, 0, 1);
+                if (!left || !right || !down || !up) {
+                    return false;
+                }
+                slope = terrain_unit_direction({(height_page.height_range / height_page.pitch[0]) * (*left - *right),
+                    2.f,
+                    (height_page.height_range / height_page.pitch[1]) * (*down - *up)});
+            } else {
+                slope = terrain_height_normal(height_page, world);
+            }
             const auto noise = terrain_world_noise(*textures[0], expanded, x, z, lane, 0.01f);
             if (!height || !slope || !noise) {
                 return false;
             }
             const auto amount = std::clamp(*noise, 0.0f, 1.0f);
-            const auto projected = (world[0] * 0x1.bb67acp-1f + world[1] * 0.5f) * 0.00375f;
+            const auto projected = (world[0] * 0x1.bb67acp-1f + world[1] * 0.5f) * (scatter ? 0x1.eb852p-9f : 0.00375f);
             const auto elevation = (*height * height_page.height_range + 0.1f) * 0.15f;
             const asset::Vec2 uv{
                 projected + elevation + ((1.0f - (*slope)[1]) + (1.0f - previous_normal_y)), amount * 0.075f + 0.4f};
@@ -12918,7 +15176,8 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 auto &component = value.colour[channel];
-                component += ((component * *gradient) * 2.0f - component) * (amount * 0.5f);
+                component +=
+                    ((component * *gradient) * 2.0f - component) * ((scatter ? (amount - 1.f) + 1.f : amount) * 0.5f);
             }
             return true;
         }
@@ -12936,7 +15195,7 @@ namespace qcodex::asset_readers::frostbite {
             std::string_view key,
             bool compose_height_intervals,
             std::optional<float> wetness_bias,
-            const TerrainCompositionHeightPage *wetness_height,
+            const TerrainWaterHeight &wetness_height,
             float mip_level,
             bool extended_virtual_texture,
             TerrainDisplacementSlice &slice,
@@ -13049,9 +15308,9 @@ namespace qcodex::asset_readers::frostbite {
                     baked_tint_changes |= written;
                     continue;
                 }
-                if (layer == 52 && pair && pair->instance < inputs.aligned_baked_wetness.size()) {
+                if (layer == 52 && pair && pair->instance < inputs.projected_wetness_sources.size()) {
                     const auto affected = terrain_triangle_lanes(pair->triangle, expanded, x, z) & ~unresolved;
-                    const auto &input = inputs.aligned_baked_wetness[pair->instance];
+                    const auto &input = inputs.projected_wetness_sources[pair->instance];
                     const auto &decal = decals.projected[pair->instance];
                     const auto triangle = pair->first_vertex / 3;
                     if (!input || !input->texture || !input->texture->complete_2d(98) ||
@@ -13059,8 +15318,15 @@ namespace qcodex::asset_readers::frostbite {
                         unresolved |= affected;
                         continue;
                     }
-                    evaluated_wetness |= sample_aligned_baked_wetness(
-                        *input, *pair, decal.surface_vertices[triangle], expanded, x, z, affected, wetness, unresolved);
+                    evaluated_wetness |= sample_baked_wetness(*input,
+                        pair->triangle,
+                        decal.surface_vertices[triangle],
+                        expanded,
+                        x,
+                        z,
+                        affected,
+                        wetness,
+                        unresolved);
                     continue;
                 }
                 if (layer == 15 && pair && pair->instance < inputs.aligned_baked_normal_waves.size()) {
@@ -13099,11 +15365,11 @@ namespace qcodex::asset_readers::frostbite {
                 auto triangle = ~std::uint64_t{0};
                 const TerrainAlignedLayerSurface *source;
                 if (layer == 19 || layer == 26 || (layer == 27 && pair) || layer == 28 || layer == 30 || layer == 31) {
-                    if (!pair || pair->instance >= inputs.aligned_clipped_surfaces.size()) {
+                    if (!pair || pair->instance >= inputs.projected_surfaces.size()) {
                         return;
                     }
                     triangle = terrain_triangle_lanes(pair->triangle, expanded, x, z);
-                    const auto &candidate = inputs.aligned_clipped_surfaces[pair->instance];
+                    const auto &candidate = inputs.projected_surfaces[pair->instance];
                     if (!candidate) {
                         unresolved |= triangle;
                         continue;
@@ -13249,7 +15515,10 @@ namespace qcodex::asset_readers::frostbite {
                         }
                         if (layer == 48 || layer == 49 || weight != 0.0f) {
                             const auto contribution = apply_terrain_additive_surface(*source,
-                                layer,
+                                layer == 19       ? TerrainAdditiveMode::tinted
+                                    : layer == 48 ? TerrainAdditiveMode::corrected
+                                    : layer == 49 ? TerrainAdditiveMode::screen
+                                                  : TerrainAdditiveMode::projected,
                                 *texture,
                                 terrain_blended_projection_scale(projection),
                                 weight,
@@ -13360,7 +15629,7 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     auto &sample = samples[lane];
                     if (layer == 0 &&
-                        !terrain_aligned_base_colour(*texture,
+                        !terrain_base_palette_colour(*texture,
                             height_page,
                             inputs.aligned_base_textures,
                             expanded,
@@ -13895,6 +16164,7 @@ namespace qcodex::asset_readers::frostbite {
             constexpr auto lanes = terrain_group_side * terrain_group_side;
             const auto width = expanded[2] - expanded[0], depth = expanded[3] - expanded[1];
             const auto level = std::floor(std::log2(std::max(width, depth)));
+            coverage.candidates += std::popcount(uncovered_lanes);
             std::array<TerrainProjectedTintLanes, 32> baked_tints;
             std::size_t tint_count = 0;
             std::vector<TerrainProjectedSurfaceLanes> baked_surfaces;
@@ -13905,6 +16175,20 @@ namespace qcodex::asset_readers::frostbite {
                     continue;
                 }
                 const auto affected = terrain_triangle_lanes(pair->triangle, expanded, x, z) & uncovered_lanes;
+                const auto reject = [&](std::uint64_t bits, std::string reason) {
+                    auto &gap = coverage.projection_gaps[{layer, std::move(reason)}];
+                    gap.samples += std::popcount(bits);
+                    if (gap.witness.empty()) {
+                        const auto world = terrain_lane_position(expanded, x, z, std::countr_zero(bits));
+                        gap.witness = std::format("page {}, instance {}, first vertex {}, XZ ({}, {})",
+                            page_key,
+                            pair->instance,
+                            pair->first_vertex,
+                            world[0],
+                            world[1]);
+                    }
+                    uncovered_lanes &= ~bits;
+                };
                 if (!affected) {
                     continue;
                 }
@@ -13913,18 +16197,21 @@ namespace qcodex::asset_readers::frostbite {
                 const auto *vertices =
                     triangle < decal.surface_vertices.size() ? &decal.surface_vertices[triangle] : nullptr;
                 if (layer != 20 && !vertices) {
-                    uncovered_lanes &= ~affected;
+                    reject(affected, "vertices");
                     continue;
                 }
                 std::array<BakedTextureSample, lanes> projected;
                 if (layer != 34) {
                     if (pair->instance >= inputs.fixed_baked_surfaces.size()) {
-                        uncovered_lanes &= ~affected;
+                        reject(affected, "surface index");
                         continue;
                     }
                     const auto &source = inputs.fixed_baked_surfaces[pair->instance];
                     if (!source) {
-                        uncovered_lanes &= ~affected;
+                        reject(affected,
+                            inputs.fixed_texture_failures.contains(pair->instance)
+                                ? inputs.fixed_texture_failures.at(pair->instance)
+                                : "surface binding");
                         continue;
                     }
                     auto &surface = baked_surfaces.emplace_back();
@@ -13964,7 +16251,7 @@ namespace qcodex::asset_readers::frostbite {
                                     const auto noise = terrain_world_noise(
                                         *source->noise, expanded, x, z, lane, layer == 20 ? 0.03f : 0.06f);
                                     if (!noise) {
-                                        uncovered_lanes &= ~(std::uint64_t{1} << lane);
+                                        reject((std::uint64_t{1} << lane), "noise sample");
                                         continue;
                                     }
                                     sample->colour_noise = *noise;
@@ -13974,17 +16261,17 @@ namespace qcodex::asset_readers::frostbite {
                                 continue;
                             }
                         }
-                        uncovered_lanes &= ~(std::uint64_t{1} << lane);
+                        reject((std::uint64_t{1} << lane), "mask or surface sample");
                     }
                     continue;
                 }
                 if (pair->instance >= inputs.baked_tints.size()) {
-                    uncovered_lanes &= ~affected;
+                    reject(affected, "tint index");
                     continue;
                 }
                 const auto &source = inputs.baked_tints[pair->instance];
                 if (!source || !source->blend.texture || !inputs.baked_blend_noise) {
-                    uncovered_lanes &= ~affected;
+                    reject(affected, "tint binding");
                     continue;
                 }
                 auto &tint = baked_tints[tint_count++];
@@ -14003,7 +16290,7 @@ namespace qcodex::asset_readers::frostbite {
                             lane)) {
                         tint.weights[lane] = *weight;
                     } else {
-                        uncovered_lanes &= ~(std::uint64_t{1} << lane);
+                        reject((std::uint64_t{1} << lane), "tint sample");
                     }
                 }
             }
@@ -14142,8 +16429,6 @@ namespace qcodex::asset_readers::frostbite {
                 });
             }
             auto &layer_coverage = coverage.by_layers[active_layers];
-            ++layer_coverage.groups;
-            ++coverage.groups;
             constexpr auto layer45 = std::ranges::find(local_surface_layers, 45) - local_surface_layers.begin();
             constexpr auto layer21 = std::ranges::find(local_surface_layers, 21) - local_surface_layers.begin();
             terrain_world_projection_lanes(
@@ -14677,10 +16962,10 @@ namespace qcodex::asset_readers::frostbite {
             return std::max(upper_band, mask * lower_band);
         }
 
-        /** @brief 读取第 56、57 层原始色带、地景颜色和细节图像，更新被遮罩选中的主表面。 */
-        bool terrain_aligned_auxiliary_primary(const TerrainAlignedLayerSurface &source,
-            TerrainProjectedTexture &gradient,
-            TerrainProjectedTexture &noise,
+        /** @brief 生成高度的两个派生层按各自色调参数调整基础色，再应用地景颜色、细节和通道权重。 */
+        bool terrain_auxiliary_primary(const TerrainAlignedLayerSurface &source,
+            TerrainProjectedTexture *gradient,
+            TerrainProjectedTexture *noise,
             const TerrainCompositionHeightPage &height_page,
             TerrainCompositorColourPage &colour_page,
             const ColourPages::Rect &expanded,
@@ -14694,18 +16979,17 @@ namespace qcodex::asset_readers::frostbite {
             float mask,
             float mip_level,
             TerrainFirstSurfaceSample &surface,
-            TerrainHeightInterval &height) {
+            TerrainHeightInterval &height,
+            bool clamp_colour_edges = false) {
             if (mask <= 0.0f) {
                 return true;
             }
             const auto world = terrain_lane_position(expanded, x, z, lane);
-            auto layer =
-                terrain_layer_surface_sample(source.textures, terrain_aligned_two_sample_projection(uv, 1.3f), dx, dz);
-            const auto base_height = height_page.sample(world, 0, 0);
-            const auto slope = terrain_height_normal(height_page, world);
-            const auto tone_noise = terrain_world_noise(noise, expanded, x, z, lane, 0.1f);
-            const auto colour_map = colour_page.sample(world);
-            if (!layer || !base_height || !slope || !tone_noise || !colour_map) {
+            auto layer = terrain_layer_surface_sample(
+                source.textures, terrain_aligned_two_sample_projection(uv, 1.3f, source.angle), dx, dz);
+            // 288 字节排列 %38222、%39453 的 t13/s4 在色页两轴夹取边缘。
+            const auto colour_map = colour_page.sample(world, clamp_colour_edges);
+            if (!layer || !colour_map) {
                 return false;
             }
             const auto mix = [](float previous, float next, float weight) {
@@ -14714,10 +16998,38 @@ namespace qcodex::asset_readers::frostbite {
             const auto half = [](float value) {
                 return model::half_float(model::float_half(value));
             };
-            const auto terrain_tone = (*base_height * height_page.height_range) * (route == 0 ? 0.48f : 0.5f);
-            const auto slope_tone = (1.0f - (*slope)[1]) * 0.2f + (1.0f - surface.normal[1]) * 0.1f;
-            const asset::Vec2 gradient_uv{terrain_tone + slope_tone, 0.35f};
-            const auto tone_weight = mix(1.0f, std::clamp(*tone_noise, 0.0f, 1.0f), 0.5f) * (route == 0 ? 0.6f : 0.5f);
+            if (!source.compact_auxiliary) {
+                if (!gradient || !noise) {
+                    return false;
+                }
+                const auto base_height = height_page.sample(world, 0, 0);
+                const auto slope = terrain_height_normal(height_page, world);
+                const auto tone_noise = terrain_world_noise(*noise, expanded, x, z, lane, 0.1f);
+                if (!base_height || !slope || !tone_noise) {
+                    return false;
+                }
+                const auto terrain_tone = (*base_height * height_page.height_range) * (route == 0 ? 0.48f : 0.5f);
+                const auto slope_tone = (1.0f - (*slope)[1]) * 0.2f + (1.0f - surface.normal[1]) * 0.1f;
+                const asset::Vec2 gradient_uv{terrain_tone + slope_tone, 0.35f};
+                const auto tone_weight =
+                    mix(1.0f, std::clamp(*tone_noise, 0.0f, 1.0f), 0.5f) * (route == 0 ? 0.6f : 0.5f);
+                for (std::size_t channel = 0; channel < layer->colour.size(); ++channel) {
+                    const auto tone = gradient->sample(gradient_uv, {}, {}, static_cast<std::uint32_t>(channel));
+                    if (!tone) {
+                        return false;
+                    }
+                    auto &base = layer->colour[channel];
+                    base = mix(base, (base * *tone) * 2.0f, tone_weight);
+                }
+            } else {
+                // 83ee2324 %40495..40527、41603..41635。
+                const auto luminance =
+                    layer->colour[0] * 0.2126f + layer->colour[1] * 0.7152f + layer->colour[2] * 0.0722f;
+                for (std::size_t channel = 0; channel < layer->colour.size(); ++channel) {
+                    auto &base = layer->colour[channel];
+                    base = mix(base, luminance, source.desaturation) * source.tint[channel];
+                }
+            }
             const auto detail = [&](std::uint32_t channel) {
                 return terrain_world_texture_sample(*source.detail_overlay, expanded, x, z, lane, 3.0f, 3.0f, channel);
             };
@@ -14727,12 +17039,7 @@ namespace qcodex::asset_readers::frostbite {
             }
             const auto fade = 1.0f - std::clamp((mip_level - 3.0f) * 0.25f, 0.0f, 1.0f);
             for (std::size_t channel = 0; channel < layer->colour.size(); ++channel) {
-                const auto tone = gradient.sample(gradient_uv, {}, {}, static_cast<std::uint32_t>(channel));
-                if (!tone) {
-                    return false;
-                }
                 auto &base = layer->colour[channel];
-                base = mix(base, (base * *tone) * 2.0f, tone_weight);
                 base = terrain_overlay_weight(base, (*colour_map)[channel], source.color_map_weight);
                 base = mix(base, (base * *detail_b) * 2.0f, fade * 0.5f);
             }
@@ -14827,9 +17134,9 @@ namespace qcodex::asset_readers::frostbite {
                 auto &height = primary_state->height[lane];
                 const auto previous_surface = surface;
                 const auto previous_height = height.value;
-                if (!terrain_aligned_auxiliary_primary(*source,
-                        *gradient,
-                        *noise,
+                if (!terrain_auxiliary_primary(*source,
+                        gradient,
+                        noise,
                         *height_page,
                         *colour_page,
                         expanded,
@@ -14872,7 +17179,7 @@ namespace qcodex::asset_readers::frostbite {
                     return image.sample(uv, dx, dz, channel);
                 }, terrain_texture_normal(*layer.detail, uv, dx, dz, {1.0f, 0.0f}));
             };
-            // 两组表面坐标与 t23 噪声不同，SampleGrad 共用 t23 的四元梯度。
+            // 两组表面坐标与噪声不同，SampleGrad 共用噪声的四元梯度。
             const auto base = sample(source.base, 0.25f);
             const auto alternate = sample(source.alternate, 0.22f);
             const auto breakup = noise.sample(noise_uv, dx, dz, 0);
@@ -14902,12 +17209,15 @@ namespace qcodex::asset_readers::frostbite {
                 height_value - (source.height_gain - height.lower),
                 std::exp2(std::log2(1.0f - coverage)));
             const auto weight = coverage > 0.01f ? saturate((target - height.value) * 500.0f) : 0.0f;
-            const auto tint = saturate(mask / 0.598f) * 0.4f;
+            const auto tint = saturate(mask / 0.598f) * source.tint_gain;
             const auto darken = (static_cast<float>(generated.material_mask[0]) / 255.0f) * 0.7f;
-            constexpr asset::Vec3 tint_colour{0.52029884f, 0.41900766f, 0.2674101f};
+            const auto tint_colour = source.compact ? asset::Vec3{0.2345506102f, 0.1946178377f, 0.147027269f}
+                                                    : asset::Vec3{0.52029884f, 0.41900766f, 0.2674101f};
             constexpr asset::Vec3 dark_colour{0.023409232f, 0.023200417f, 0.022930043f};
             for (std::size_t channel = 0; channel < surface.colour.size(); ++channel) {
-                const auto diffuse = mix(base->colour[channel], alternate->colour[channel], alternate_weight);
+                const auto diffuse = mix(base->colour[channel] * (source.compact ? 0.6946958303f : 1.f),
+                    alternate->colour[channel] * (source.compact ? 0.56580794f : 1.f),
+                    alternate_weight);
                 const auto colour = mix(mix(surface.colour[channel], diffuse, weight), tint_colour[channel], tint);
                 surface.colour[channel] = half(mix(colour, dark_colour[channel], darken));
                 surface.normal[channel] = half(mix(surface.normal[channel],
@@ -15035,7 +17345,7 @@ namespace qcodex::asset_readers::frostbite {
                               primary.wetness[lane],
                               primary.height[lane],
                               *wetness_bias,
-                              nullptr,
+                              TerrainWaterHeight{},
                               sample)
                         : std::nullopt;
                     if (response != TerrainWetSurface::damp) {
@@ -15548,14 +17858,18 @@ namespace qcodex::asset_readers::frostbite {
         };
 
         /** @brief 两个动态原程序的非零终端标志。辅助半字由后续生成层各自处理。 */
-        TerrainDisplacementGateResult terrain_correct_displacement(
-            TerrainHeightInterval height, std::uint8_t gate, asset::Vec3 root, float slope, float bias) {
+        TerrainDisplacementGateResult terrain_correct_displacement(TerrainHeightInterval height,
+            std::uint8_t gate,
+            asset::Vec3 root,
+            float slope,
+            float bias,
+            float retention) {
             const auto flag = static_cast<float>(gate);
             const auto dot = (0.25f * root[0] + 0.75f * root[1]) + 0.5f * root[2];
             const auto twice = (flag * 0x1.010102p-6f) * dot;
             const auto direct = flag * 0x1.010102p-7f;
             const auto factor = std::clamp(flag * 0x1.414142p-6f - 0.25f, 0.0f, 1.0f) * 0x1.eb852p-5f + 0x1.47ae16p-6f;
-            const auto mask = std::clamp((direct + factor * (twice - direct)) * slope, 0.0f, 1.0f);
+            const auto mask = std::clamp((direct + factor * (twice - direct)) * slope * retention, 0.0f, 1.0f);
             const auto negative = std::clamp((mask - 0.05f) * 5.0f, 0.0f, 1.0f);
             const auto positive = std::clamp((mask - 0.5f) * 0x1.555556p-1f, 0.0f, 1.0f);
             const auto start = (height.value - bias) - positive * height.upper;
@@ -15569,10 +17883,8 @@ namespace qcodex::asset_readers::frostbite {
             return {(start + depth) + bias, film, retained, depth};
         }
 
-        /** @brief 终端薄膜和积水。保持原程序在最终 UNORM 写入前的浮点次序。 */
-        void terrain_apply_dynamic_terminal_wetness(
-            const TerrainDisplacementGateResult &terminal, TerrainDynamicSurfaceLane &optics) {
-            auto &surface = *optics.surface;
+        /** @brief 从共享半精度区间和扰动湿度分别取得变暗与光滑度权重。 */
+        asset::Vec2 terrain_film_weights(const TerrainDisplacementGateResult &terminal) {
             const auto darken = std::max(terrain_overlay_weight(std::clamp((terminal.film - 0.05f) * 5.0f, 0.0f, 1.0f),
                                              terminal.interval_retention,
                                              0x1.16872cp-3f),
@@ -15583,6 +17895,14 @@ namespace qcodex::asset_readers::frostbite {
                                0x1.16872cp-3f),
                     0.0f,
                     1.0f);
+            return {darken, film_smoothness};
+        }
+
+        /** @brief 终端薄膜和积水。保持原程序在最终 UNORM 写入前的浮点次序。 */
+        void terrain_apply_dynamic_terminal_wetness(
+            const TerrainDisplacementGateResult &terminal, TerrainDynamicSurfaceLane &optics) {
+            auto &surface = *optics.surface;
+            const auto [darken, film_smoothness] = terrain_film_weights(terminal);
             for (auto &component : surface.colour) {
                 const auto wet = (component + (component * component - component) * 0x1.666666p-3f) * 0.8f;
                 component += (wet - component) * darken;
@@ -15611,7 +17931,18 @@ namespace qcodex::asset_readers::frostbite {
             }
         }
 
-        /** @brief 第 7、16 层按独立权重乘入颜色和 AO／Alpha，并混合光滑度的补值乘积。 */
+        /** @brief +172 选择去饱和后按 +272 逐通道乘色，先于 ColorMap 叠加。 */
+        void tint_scatter_rgb(asset::Vec3 &rgb, const TerrainDecalInputs::ScatterColour &colour) {
+            const auto &base = rgb;
+            const auto grey = base[0] * 0x1.b367ap-3f + base[1] * 0x1.6e2eb2p-1f + base[2] * 0x1.27bb3p-4f;
+            for (unsigned c = 0; c < 3; ++c) {
+                auto &component = rgb[c];
+                const auto tinted = (component + (grey - component) * colour.desaturation) * colour.tint[c];
+                component += tinted - component;
+            }
+        }
+
+        /** @brief 双投影坡面按独立权重乘入颜色和 AO／Alpha，并混合光滑度的补值乘积。 */
         bool apply_dynamic_slope_optics(const TerrainSlopeOptics &source,
             std::uint8_t index,
             asset::Vec2 uv_a,
@@ -15620,7 +17951,8 @@ namespace qcodex::asset_readers::frostbite {
             asset::Vec2 dz,
             float blend,
             float weight,
-            TerrainDynamicSurfaceLane &optics) {
+            TerrainDynamicSurfaceLane &optics,
+            const TerrainDecalInputs::ScatterColour *tint = nullptr) {
             if (!optics.surface || weight == 0.0f) {
                 return false;
             }
@@ -15644,9 +17976,13 @@ namespace qcodex::asset_readers::frostbite {
             };
             auto &previous = *optics.surface;
             const auto &colour = previous.colour;
-            const asset::Vec3 next_colour{mix(colour[0], colour[0] * *r, source.colour),
-                mix(colour[1], colour[1] * *g, source.colour),
-                mix(colour[2], colour[2] * *b, source.colour)};
+            asset::Vec3 multiplier{*r, *g, *b};
+            if (tint) {
+                tint_scatter_rgb(multiplier, *tint);
+            }
+            const asset::Vec3 next_colour{mix(colour[0], colour[0] * multiplier[0], source.colour),
+                mix(colour[1], colour[1] * multiplier[1], source.colour),
+                mix(colour[2], colour[2] * multiplier[2], source.colour)};
             const auto next_ao = mix(previous.ao, previous.ao * *ao, source.ao);
             const auto next_alpha = mix(previous.colour_alpha, previous.colour_alpha * *alpha, source.colour_alpha);
             const auto next_smoothness = mix(
@@ -15663,7 +17999,78 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
-        /** @brief 用原始高度页恢复双朝向投影，按第 7 或 16 层的原始遮罩更新共享值。 */
+        struct TerrainSlopeSample {
+            asset::Vec3 ground;
+            bool from_x, from_z;
+            asset::Vec2 uv_a, uv_b;
+            float blend, height;
+        };
+
+        /** @brief 同一坡向双投影的原始高度，保留独立的纹理朝向和法线混合方向。 */
+        std::optional<TerrainSlopeSample> terrain_slope_sample(const TerrainSlopeDisplacement &layer,
+            const TerrainCompositionHeightPage &height_page,
+            asset::Vec2 world,
+            asset::Vec2 scaled,
+            asset::Vec2 dx,
+            asset::Vec2 dz,
+            asset::Vec2 rotation) {
+            const auto left = height_page.sample(world, -1, 0), right = height_page.sample(world, 1, 0);
+            const auto down = height_page.sample(world, 0, -1), up = height_page.sample(world, 0, 1);
+            const auto center = height_page.sample(world, 0, 0);
+            if (!left || !right || !down || !up || !center) {
+                return {};
+            }
+            const auto gx = (height_page.height_range / height_page.pitch[0]) * (*left - *right);
+            const auto gz = (height_page.height_range / height_page.pitch[1]) * (*down - *up);
+            const auto ground = terrain_unit_direction({gx, 2.0f, gz});
+            const auto horizontal = ground[0] == 0.0f && ground[2] == 0.0f
+                ? asset::Vec3{0.0f, 0.0f, 0.0f}
+                : terrain_unit_direction({ground[0], 0.0f, ground[2]});
+            const bool from_x = horizontal[0] < 0.0f, from_z = horizontal[2] > 0.0f;
+            const auto vertical = -((*center * height_page.height_range) * layer.coordinate_scale);
+            // 83ee2324 %25984..26018、%26107..26132。两套符号不能共用。
+            const auto u = ground[0] * rotation[0] - ground[2] * rotation[1];
+            const auto v = ground[0] * rotation[1] + ground[2] * rotation[0];
+            const asset::Vec2 uv_a{u < 0.0f ? scaled[1] : -scaled[1], vertical};
+            const asset::Vec2 uv_b{v > 0.0f ? scaled[0] : -scaled[0], vertical};
+            const auto height_a = layer.height->sample(uv_a, dx, dz, 2);
+            const auto height_b = layer.height->sample(uv_b, dx, dz, 2);
+            if (!height_a || !height_b) {
+                return {};
+            }
+            const auto blend_start = layer.interpolate ? 0x1.fa0b10p-2f : 0x1.a6a5e8p-2f;
+            const auto blend_span = layer.interpolate ? 0x1.7d3c00p-7f : 0x1.65686p-3f;
+            const auto blend =
+                1.0f - std::clamp((horizontal[0] * horizontal[0] - blend_start) / blend_span, 0.0f, 1.0f);
+            return TerrainSlopeSample{
+                ground, from_x, from_z, uv_a, uv_b, blend, *height_a + (*height_b - *height_a) * blend};
+        }
+
+        /** @brief 将两套纹理法线投回原始坡向，仅叠加水平分量。 */
+        std::optional<asset::Vec3> terrain_slope_normal(const TerrainSlopeDisplacement &layer,
+            const TerrainSlopeSample &sample,
+            asset::Vec2 dx,
+            asset::Vec2 dz,
+            asset::Vec2 rotation,
+            float weight,
+            asset::Vec3 prior_normal) {
+            const auto &[ground, from_x, from_z, uv_a, uv_b, blend, height] = sample;
+            const auto normal_a = terrain_texture_normal(*layer.height, uv_a, dx, dz, rotation);
+            const auto normal_b = terrain_texture_normal(*layer.height, uv_b, dx, dz, rotation);
+            if (normal_a && normal_b) {
+                const auto ax = from_x ? (*normal_a)[2] : -(*normal_a)[2];
+                const auto az = from_x ? -(*normal_a)[0] : (*normal_a)[0];
+                const auto bx = from_z ? (*normal_b)[0] : -(*normal_b)[0];
+                const auto bz = from_z ? (*normal_b)[2] : -(*normal_b)[2];
+                const auto normal_weight = weight * layer.normal_gain;
+                prior_normal[0] += (ax + (bx - ax) * blend) * normal_weight;
+                prior_normal[2] += (az + (bz - az) * blend) * normal_weight;
+                return terrain_half_normal(prior_normal);
+            }
+            return {};
+        }
+
+        /** @brief 用原始高度页恢复双朝向投影。第 26 层以旋转后的坡向选 UV，以原始坡向混合法线。 */
         void terrain_slope_height_bin(const TerrainSlopeDisplacement &layer,
             std::uint8_t index,
             const TerrainCompositionHeightPage &height_page,
@@ -15674,7 +18081,10 @@ namespace qcodex::asset_readers::frostbite {
             TerrainHeightLanes &heights,
             TerrainNormalLanes &normals,
             TerrainCompositionCoverage &coverage,
-            TerrainSurfaceLanes *surface_lanes) {
+            TerrainSurfaceLanes *surface_lanes,
+            asset::Vec2 rotation = {1.0f, 0.0f},
+            TerrainGeneratedBlendSelection *selection = nullptr,
+            std::uint32_t mode = 4) {
             terrain_world_projection_lanes(layer.coordinate_scale,
                 {},
                 expanded,
@@ -15695,42 +18105,25 @@ namespace qcodex::asset_readers::frostbite {
                     return;
                 }
                 const auto world = terrain_lane_position(expanded, x, z, lane);
-                const auto left = height_page.sample(world, -1, 0), right = height_page.sample(world, 1, 0);
-                const auto down = height_page.sample(world, 0, -1), up = height_page.sample(world, 0, 1);
-                const auto center = height_page.sample(world, 0, 0);
                 const auto mask = terrain_composition_mask(masks, index, world);
-                if (!left || !right || !down || !up || !center || !mask) {
+                const auto sample = terrain_slope_sample(layer, height_page, world, scaled, dx, dz, rotation);
+                if (!sample || !mask) {
                     invalidate();
                     return;
                 }
-                const auto gx = (height_page.height_range / height_page.pitch[0]) * (*left - *right);
-                const auto gz = (height_page.height_range / height_page.pitch[1]) * (*down - *up);
-                const auto ground = terrain_unit_direction({gx, 2.0f, gz});
-                const auto horizontal = ground[0] == 0.0f && ground[2] == 0.0f
-                    ? asset::Vec3{0.0f, 0.0f, 0.0f}
-                    : terrain_unit_direction({ground[0], 0.0f, ground[2]});
-                const bool from_x = horizontal[0] < 0.0f, from_z = horizontal[2] > 0.0f;
-                const auto vertical = -((*center * height_page.height_range) * layer.coordinate_scale);
-                const asset::Vec2 uv_a{from_x ? scaled[1] : -scaled[1], vertical};
-                const asset::Vec2 uv_b{from_z ? scaled[0] : -scaled[0], vertical};
-                const auto height_a = layer.height->sample(uv_a, dx, dz, 2);
-                const auto height_b = layer.height->sample(uv_b, dx, dz, 2);
-                if (!height_a || !height_b) {
-                    invalidate();
-                    return;
-                }
-                const auto blend_start = layer.interpolate ? 0x1.fa0b10p-2f : 0x1.a6a5e8p-2f;
-                const auto blend_span = layer.interpolate ? 0x1.7d3c00p-7f : 0x1.65686p-3f;
-                const auto blend =
-                    1.0f - std::clamp((horizontal[0] * horizontal[0] - blend_start) / blend_span, 0.0f, 1.0f);
+                const auto &[ground, from_x, from_z, uv_a, uv_b, blend, height] = *sample;
                 const auto weight = index == 7 ? terrain_slope_mask(ground, *prior_normal, static_cast<float>(*mask))
                                                : static_cast<float>(*mask);
-                if (surface_lanes &&
-                    apply_dynamic_slope_optics(
-                        *layer.optics, index, uv_a, uv_b, dx, dz, blend, weight, (*surface_lanes)[lane])) {
-                    ++coverage.dynamic_slope_optical_updates[index == 7 ? 0 : 1];
+                if (surface_lanes) {
+                    const auto updated = apply_dynamic_slope_optics(
+                        *layer.optics, index, uv_a, uv_b, dx, dz, blend, weight, (*surface_lanes)[lane]);
+                    if (updated && (index == 7 || index == 16)) {
+                        ++coverage.dynamic_slope_optical_updates[index == 7 ? 0 : 1];
+                    }
                 }
-                const auto height = *height_a + (*height_b - *height_a) * blend;
+                if (selection && mode < 4) {
+                    terrain_update_blend_selection(*selection, static_cast<std::uint8_t>(lane), mode, weight, weight);
+                }
                 const auto surface = terrain_height_interval(layer.center, layer.width, height);
                 if (layer.interpolate) {
                     prior_height = terrain_half_height(terrain_linear_height(*prior_height, surface, weight));
@@ -15740,20 +18133,7 @@ namespace qcodex::asset_readers::frostbite {
                         terrain_half_height(terrain_add_height(*prior_height, surface, weight * layer.height_gain));
                 }
                 if (prior_normal) {
-                    const auto normal_a = terrain_texture_normal(*layer.height, uv_a, dx, dz, {1.0f, 0.0f});
-                    const auto normal_b = terrain_texture_normal(*layer.height, uv_b, dx, dz, {1.0f, 0.0f});
-                    if (normal_a && normal_b) {
-                        const auto ax = from_x ? (*normal_a)[2] : -(*normal_a)[2];
-                        const auto az = from_x ? -(*normal_a)[0] : (*normal_a)[0];
-                        const auto bx = from_z ? (*normal_b)[0] : -(*normal_b)[0];
-                        const auto bz = from_z ? (*normal_b)[2] : -(*normal_b)[2];
-                        const auto normal_weight = weight * layer.normal_gain;
-                        (*prior_normal)[0] += (ax + (bx - ax) * blend) * normal_weight;
-                        (*prior_normal)[2] += (az + (bz - az) * blend) * normal_weight;
-                        prior_normal = terrain_half_normal(*prior_normal);
-                    } else {
-                        prior_normal.reset();
-                    }
+                    prior_normal = terrain_slope_normal(layer, *sample, dx, dz, rotation, weight, *prior_normal);
                 }
                 ++coverage.slope_displacement_lanes[index];
             });
@@ -16061,6 +18441,2371 @@ namespace qcodex::asset_readers::frostbite {
             });
         }
 
+        /// @brief 83ee2324 这些层只写共享字 %541、%493、%471，五张表面输出均不消费它们。
+        constexpr std::array compact_scatter_layers{8u, 24u, 25u, 37u, 41u};
+
+        /** @brief 仅在紧凑派生层对主表面为恒等变换时放行，散布和位移不计入这项判定。 */
+        bool terrain_compact_inactive_surface(const TerrainAlignedGeneratedState &state) {
+            // %37380、39174 在内部高度非正时为零。t25 是 UNORM，两个裂纹下界都大于零。
+            // %37640、39434 和细法线由共享覆盖字节控制。%40760、41896 的输入先扣除非负噪声。
+            // %42535、42742 只在 %525.G 非零时允许碎屑写回。
+            return state.coverage == 0 && state.height_and_inner[1] <= 0.f && state.height_and_inner[0] <= 0.f &&
+                state.material_mask[1] == 0;
+        }
+
+        /** @brief 83ee2324 %36241..43480。按 t12 记录依次更新主表面、半精度高度和湿地字节。 */
+        bool terrain_compact_derived_surface(const TerrainDecalInputs &inputs,
+            const TerrainHeightSelection &root,
+            const TerrainInitialBin &range,
+            const TerrainAlignedGeneratedState &stamp,
+            const std::array<std::uint8_t, 2> &selector,
+            const TerrainCompositionHeightPage &height_page,
+            TerrainCompositorColourPage &colour_page,
+            const TerrainCompositionMasks &masks,
+            const ColourPages::Rect &expanded,
+            std::uint32_t x,
+            std::uint32_t z,
+            std::uint32_t lane,
+            float mip_level,
+            TerrainFirstSurfaceSample &surface,
+            TerrainHeightInterval &height,
+            std::uint8_t &wetness,
+            TerrainCompositionCoverage &coverage) {
+            const auto world = terrain_lane_position(expanded, x, z, lane);
+            const auto apply = [&](std::uint8_t layer) {
+                if (layer == 47) {
+                    if (!stamp.material_mask[1]) {
+                        return true;
+                    }
+                    ++coverage.compact_derived_selected[4];
+                    if (!inputs.aligned_debris_surface || !root.noise || !root.noise->complete_2d(80)) {
+                        return false;
+                    }
+                    const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, 0.1f);
+                    return terrain_aligned_debris_primary(*inputs.aligned_debris_surface,
+                        *root.noise,
+                        world,
+                        {world[0] * 0.1f, world[1] * 0.1f},
+                        dx,
+                        dz,
+                        stamp,
+                        surface,
+                        height,
+                        wetness);
+                }
+                const auto mask = terrain_composition_mask(masks, layer, world);
+                if (!mask) {
+                    return false;
+                }
+                if (layer <= 44) {
+                    const auto route = layer - 43;
+                    if (selector[0] == (route == 0 ? 0 : 255)) {
+                        return true;
+                    }
+                    ++coverage.compact_derived_selected[route];
+                    const auto &crack = inputs.aligned_crack_surfaces[route];
+                    auto *noise = inputs.aligned_derived_noise;
+                    if (!crack || !noise || !noise->complete_2d(80) || !(crack->height_exponent > 0.f)) {
+                        return false;
+                    }
+                    const asset::Vec2 uv{world[0] * 0.2f, world[1] * 0.2f};
+                    const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, 0.2f);
+                    const auto concrete = terrain_layer_surface_sample(
+                        crack->concrete, terrain_aligned_two_sample_projection(uv, 1.3f), dx, dz);
+                    const auto red = terrain_world_noise(*noise, expanded, x, z, lane, route == 0 ? 0.319f : 0.115f);
+                    if (!concrete || !red) {
+                        return false;
+                    }
+                    const auto weights = terrain_crack_factors(route,
+                        selector,
+                        stamp.coverage,
+                        stamp.height_and_inner[1],
+                        concrete->height,
+                        *red,
+                        static_cast<float>(*mask),
+                        0.f);
+                    return terrain_aligned_crack_primary(*crack,
+                        stamp,
+                        weights,
+                        *concrete,
+                        route,
+                        selector,
+                        world,
+                        dx,
+                        dz,
+                        terrain_world_gradients(expanded, x, z, lane, crack->gravel_scale),
+                        surface,
+                        height);
+                }
+                const auto route = layer - 45;
+                const auto &stage = inputs.aligned_auxiliary_layers[route];
+                auto *breakup = inputs.aligned_auxiliary_breakup;
+                if (!stage || !stage->compact_auxiliary || !stage->height_gain || !stage->detail_overlay ||
+                    !stage->detail_overlay->complete_2d(98) || !breakup || !breakup->complete_2d(99)) {
+                    return false;
+                }
+                const auto red = terrain_world_noise(*breakup, expanded, x, z, lane, 0.234f);
+                const auto blue = terrain_world_texture_sample(*breakup, expanded, x, z, lane, 3.2198f, 3.2198f, 2);
+                if (!red || !blue) {
+                    return false;
+                }
+                const auto weight = terrain_auxiliary_mask(
+                    route, stamp.height_and_inner[0], stamp.material_mask[3], *red, *blue, static_cast<float>(*mask));
+                coverage.compact_derived_selected[layer - 43] += weight > 0.f;
+                const asset::Vec2 uv{
+                    world[0] * stage->scale + stage->offset[0], world[1] * stage->scale + stage->offset[1]};
+                const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, stage->scale);
+                return terrain_auxiliary_primary(*stage,
+                    nullptr,
+                    nullptr,
+                    height_page,
+                    colour_page,
+                    expanded,
+                    x,
+                    z,
+                    lane,
+                    uv,
+                    dx,
+                    dz,
+                    route,
+                    weight,
+                    mip_level,
+                    surface,
+                    height);
+            };
+            for (auto i = range.size; i != 0; --i) {
+                const auto layer = range.layers[i - 1];
+                if (layer < 43 || layer > 47) {
+                    continue;
+                }
+                const auto old = surface;
+                const auto original_height = height;
+                const auto original_wetness = wetness;
+                if (!apply(layer)) {
+                    ++coverage.compact_derived_missing[layer - 43];
+                    return false;
+                }
+                coverage.compact_derived_changes[layer - 43] += old != surface ||
+                    height.value != original_height.value || height.lower != original_height.lower ||
+                    height.upper != original_height.upper || wetness != original_wetness;
+            }
+            ++coverage.compact_derived_active;
+            return true;
+        }
+
+        constexpr auto compact_derived_layers = std::uint64_t{31} << 43;
+
+        /** @brief 83ee2324 的第 43..47 层使用生成实例索引，但不读取三角形重心。 */
+        bool terrain_compact_sequence(
+            const TerrainInitialBin &range, std::uint64_t triangle_layers, std::uint64_t derived_layers) {
+            if (!range.size) {
+                return false;
+            }
+            const auto first = range.size - 1;
+            if (range.geometry[first] ? range.layers[first] != 10 : range.layers[first] != 0) {
+                return false;
+            }
+            unsigned previous = 64;
+            for (std::size_t i = 0; i < range.size; ++i) {
+                const auto layer = range.layers[i];
+                if (range.geometry[i]) {
+                    if (!((triangle_layers | (derived_layers & compact_derived_layers)) &
+                            (std::uint64_t{1} << layer))) {
+                        return false;
+                    }
+                    continue;
+                }
+                if (layer >= previous ||
+                    (!std::ranges::contains(compact_layer_ids, layer) &&
+                        !std::ranges::contains(compact_scatter_layers, layer) && layer != 21 && layer != 22 &&
+                        layer != 34 && layer != 35 && layer != 36 && layer != 38 && layer != 39)) {
+                    return false;
+                }
+                previous = layer;
+            }
+            return true;
+        }
+
+        /** @brief %32575..33026。以世界法线 Y 的补数门控噪声着色和标量增量。 */
+        float terrain_slope_colour(const TerrainFinishColour &source,
+            const asset::Vec3 &slope,
+            float noise,
+            float mask,
+            TerrainFirstSurfaceSample &sample) {
+            const auto saturate = [](float x) {
+                return std::clamp(x, 0.0f, 1.0f);
+            };
+            const auto [nx, ny, nz] = slope;
+            const auto inv = 1.0f / (1.0f + ny);
+            const auto cross = inv * (nx * nz);
+            const auto tangent = terrain_unit_direction({1.0f - inv * (nx * nx), -nx, -cross});
+            const auto bitangent = terrain_unit_direction({cross, nz, -(1.0f - inv * (nz * nz))});
+            const auto vertical = terrain_unit_direction(slope);
+            const auto &n = sample.normal;
+            const auto up = std::fma(n[1], vertical[1], std::fma(n[2], bitangent[1], n[0] * tangent[1]));
+            const auto weight = mask * saturate((1.0f - (ny + (up - ny)) - 0.3490658402f) / -0.1396263242f);
+            const auto level = terrain_height_interval(source.center, source.width, 0.5f).value;
+            const auto offset = (saturate(noise) - 0.5f) * 0.187f;
+            const auto ramp = saturate((level + offset + 0.02f) / 0.04f) * 0.99f * 3.0f;
+            constexpr asset::Vec3 delta{-0.07182356715f, 0.08373758197f, -0.2480958253f};
+            constexpr asset::Vec3 middle{0.3699248731f, 0.6332926154f, 0.3551487327f};
+            for (std::size_t c = 0; c < n.size(); ++c) {
+                auto factor = 0.4727902114f + saturate(ramp) * delta[c];
+                factor += (middle[c] - factor) * saturate(ramp - 1.0f);
+                factor += (0.4727902114f - factor) * saturate(ramp - 2.0f);
+                const auto pigment = source.colour[c];
+                const auto target = pigment + (pigment * factor * 2.0f - pigment);
+                auto &value = sample.colour[c];
+                value = model::half_float(model::float_half(value + weight * source.colour_gain * (target - value)));
+            }
+            auto &scalar = sample.normal_alpha;
+            scalar = model::half_float(
+                model::float_half(scalar + weight * source.scalar_gain * ((scalar + source.scalar) - scalar)));
+            return weight;
+        }
+
+        /** @brief %33028..33214、%33216..33807。两个末端图层仅更新光学值及扩展图集的蓝通道。 */
+        bool terrain_compact_weathering(const TerrainHeightSelection &source,
+            unsigned layer,
+            const ColourPages::Rect &expanded,
+            std::uint32_t x,
+            std::uint32_t z,
+            std::uint32_t lane,
+            float mask,
+            const TerrainHeightInterval &height,
+            TerrainFirstSurfaceSample &surface) {
+            auto *overlay = layer == 35 ? source.tint_mask : source.wear_mask;
+            auto *noise = layer == 35 ? source.tint_noise : source.wear_noise;
+            if (!overlay || !noise) {
+                return false;
+            }
+            const auto half_mix = [](float value, float target, float amount) {
+                return model::half_float(model::float_half(value + (target - value) * amount));
+            };
+            if (layer == 35) {
+                const auto red = terrain_world_texture_sample(*noise, expanded, x, z, lane, 0.1f, 0.02f, 0);
+                if (!red) {
+                    return false;
+                }
+                const auto relief = std::clamp((height.value - 0.03f) / -0.03f, 0.0f, 1.0f);
+                mask += (mask * relief - mask) * 0.1f;
+                const auto amount = terrain_imperfection_weight(*overlay, expanded, x, z, lane, mask);
+                if (!amount) {
+                    return false;
+                }
+                const auto &n = surface.normal;
+                const auto length = (n[0] * n[0] + n[2] * n[2]) + n[1] * n[1];
+                const auto vertical = length > 0 ? n[1] / std::sqrt(length) : 0.0f;
+                const auto weight = *amount + (*amount * vertical - *amount) * 0.45f;
+                const asset::Vec3 tint{*red * 0x1.cc917cp-5f + 0x1.bf80bep-6f,
+                    *red * 0x1.b3ee0ep-5f + 0x1.892ff4p-6f,
+                    *red * 0x1.96a142p-5f + 0x1.892ff4p-6f};
+                for (std::size_t i = 0; i < tint.size(); ++i) {
+                    surface.colour[i] = half_mix(surface.colour[i], tint[i], weight);
+                }
+                surface.normal_alpha = half_mix(surface.normal_alpha, *red * 0.09f + 0.01f, *amount);
+                return true;
+            }
+            const auto amount = terrain_imperfection_weight(*overlay, expanded, x, z, lane, mask);
+            if (!amount) {
+                return false;
+            }
+            const auto target = terrain_imperfection_auxiliary_target(
+                *noise, expanded, x, z, lane, surface, height, *amount, 3.5f, true);
+            if (!target || !std::isfinite(*target)) {
+                return false;
+            }
+            terrain_mix_extended_mask(surface.extended_auxiliary, *target, *amount);
+            const auto tint = std::clamp(
+                *amount * 0x1.366fd8p+1f - (*amount * *amount) * 0x1.462028p+0f - 0x1.29c5ecp-3f, 0.0f, 1.0f);
+            for (auto &value : surface.colour) {
+                const auto dark = value * 0.3f;
+                value = half_mix(value, dark + (0x1.e04cc2p-5f - dark) * 0.3f, tint);
+            }
+            surface.normal_alpha = half_mix(surface.normal_alpha, 0.0f, *amount);
+            return true;
+        }
+
+        /** @brief 27309814 RVA 5a76ece..5a76fa7。按页核心的 XZ 两端四个小端单精度值准备 83ee2324 的 cb0[275].y 或 17d7d966 的 cb0[265].w。 */
+        std::uint32_t terrain_compositor_seed(const ColourPages::Rect &core) {
+            std::uint32_t seed = 5381;
+            for (const auto component : core) {
+                const auto bits = std::bit_cast<std::uint32_t>(component);
+                for (unsigned shift = 0; shift < 32; shift += 8) {
+                    seed = (seed * 33u) ^ ((bits >> shift) & 255u);
+                }
+            }
+            return seed;
+        }
+
+        /** @brief 17d7d966 %26059..26326、ad67b0f9 %27064 起。第 25 层在 mip 1 的独立散布写入。
+         * @note 只计算核心区内通过本层筛选的样本，后续层仍可覆盖类型。独立读取文件遮罩，不推定运行帧驻留状态。
+         */
+        struct TerrainScatterLayer25 {
+            std::size_t tiles = 0, missing = 0, selected = 0;
+            std::uint32_t min_scale = 255, max_scale = 0;
+
+            /** @brief 对 2×2 世界单位核心区反查三个格子中满足着色器余数条件的线程。 */
+            static std::uint32_t texel(std::uint32_t cell, float noise) {
+                constexpr auto core = terrain_tile_side - terrain_tile_border * 2;
+                // floor(roundEven(2 * 256 / 248) * sqrt(3)) == 3。
+                constexpr auto step = static_cast<float>(core) / 3.0f;
+                static constexpr auto lookup = [] {
+                    std::array<std::array<std::uint32_t, 83>, 3> result{};
+                    for (std::uint32_t i = 0; i < core; ++i) {
+                        const auto pixel = i + terrain_tile_border;
+                        const auto grid = (2 * pixel + 1) * 3 / (2 * terrain_tile_side);
+                        // i mod (248/3) 只有整、1/3、2/3 三种小数部分，均不会落在半整数。
+                        const auto local = ((3 * i) % core + 1) / 3;
+                        result[grid][local] = pixel;
+                    }
+                    return result;
+                }();
+                const auto offset = std::floor(step * noise);
+                const auto wanted = std::nearbyint(41.0f + (offset - 41.0f) * 0.6f);
+                return lookup[cell][static_cast<unsigned>(wanted)];
+            }
+
+            /// @brief 类型 30 在本层写入的三个半精度基向量行。位移通道未求值，不能作为完整实例提交。
+            struct Basis {
+                asset::Vec3 normal;
+                std::array<std::array<std::uint16_t, 3>, 3> rows;
+                float ground;
+            };
+
+            /** @brief %42118..42273。方向字 0x35 以坡向为偏航基准，两轴倾斜来自原始高度场。
+             * @note %26345..356 的扰动字为 0xff00，只扰动偏航。地形高度不含 %41878。
+             */
+            static std::optional<Basis> basis(const TerrainCompositionHeightPage &page,
+                asset::Vec2 world,
+                std::uint32_t seed,
+                std::uint32_t u,
+                std::uint32_t v,
+                std::uint32_t packed) {
+                const auto normal = terrain_height_normal(page, world);
+                const auto elevation = page.sample(world, 0, 0);
+                if (!normal || !elevation) {
+                    return {};
+                }
+                const auto nx = (*normal)[0], nz = (*normal)[2];
+                const auto length2 = nx * nx + nz * nz;
+                const auto direction = length2 == 0.0f ? 0.0f : -nx * (1.0f / std::sqrt(length2));
+                const auto slope = std::acos(direction) * (nz >= 0.0f ? 1.0f : -1.0f);
+                const auto random = terrain_generated_noise(seed + u * 5849u + v * 3847u - 1540945002u, 0);
+                const auto yaw = slope + (random * 0x1.93b36ap-6f - 0x1.93b36ap-7f) * 255.0f;
+                const auto pitch = (nz * 0x1.ca5dc2p+5f) * 0x1.1df46ap-6f;
+                const auto roll = (-nx * 0x1.ca5dc2p+5f) * 0x1.1df46ap-6f;
+                const auto sy = std::sin(yaw), cy = std::cos(yaw);
+                const auto sp = std::sin(pitch), cp = std::cos(pitch);
+                const auto sr = std::sin(roll), cr = std::cos(roll);
+                const auto scale = packed * 0.04f;
+                const std::array<asset::Vec3, 3> linear{
+                    asset::Vec3{cr * cy - sy * (sp * sr), -cp * sr, cr * sy + cy * (sp * sr)},
+                    asset::Vec3{sr * cy + sy * (sp * cr), cp * cr, sr * sy - cy * (sp * cr)},
+                    asset::Vec3{-sy * cp, sp, cy * cp}};
+                Basis result;
+                result.normal = *normal;
+                result.ground = *elevation * page.height_range;
+                if (!std::isfinite(result.ground)) {
+                    return {};
+                }
+                for (std::size_t i = 0; i < linear.size(); ++i) {
+                    for (std::size_t j = 0; j < linear[i].size(); ++j) {
+                        const auto value = linear[i][j] * scale;
+                        if (!std::isfinite(value)) {
+                            return {};
+                        }
+                        result.rows[i][j] = model::float_half(value);
+                    }
+                }
+                return result;
+            }
+
+            std::size_t oriented = 0;
+            float min_height = std::numeric_limits<float>::max(), max_height = std::numeric_limits<float>::lowest();
+            std::string first_basis;
+            std::size_t base_samples = 0;
+            float min_base = std::numeric_limits<float>::max(), max_base = std::numeric_limits<float>::lowest();
+
+            static const TerrainCompositionHeightPage *height_source(
+                std::span<const TerrainCompositionHeightPage> heights, asset::Vec2 world) {
+                const TerrainCompositionHeightPage *source = nullptr;
+                for (const auto &height : heights) {
+                    const auto cells = height.side - 2 * height.border - 1;
+                    if (world[0] >= height.origin[0] && world[0] < height.origin[0] + height.pitch[0] * cells &&
+                        world[1] >= height.origin[1] && world[1] < height.origin[1] + height.pitch[1] * cells) {
+                        if (source) {
+                            return nullptr;
+                        }
+                        source = &height;
+                    }
+                }
+                return source;
+            }
+
+            std::optional<Basis> orient(const TerrainCompositionHeightPage *source,
+                asset::Vec2 world,
+                std::uint32_t seed,
+                std::uint32_t u,
+                std::uint32_t v,
+                std::uint32_t packed) {
+                if (!source) {
+                    return {};
+                }
+                const auto frame = basis(*source, world, seed, u, v, packed);
+                if (!frame) {
+                    return {};
+                }
+                if (!oriented) {
+                    first_basis = std::format(
+                        "First candidate XZ ({}, {}), seed {}, texel ({}, {}), scale byte {}, ground {}, half rows",
+                        world[0],
+                        world[1],
+                        seed,
+                        u,
+                        v,
+                        packed,
+                        frame->ground);
+                    for (const auto &row : frame->rows) {
+                        first_basis += std::format(" [{:04x} {:04x} {:04x}]", row[0], row[1], row[2]);
+                    }
+                }
+                ++oriented;
+                min_height = std::min(min_height, frame->ground);
+                max_height = std::max(max_height, frame->ground);
+                return frame;
+            }
+
+            std::array<std::size_t, TerrainDecalInputs::scatter_layer_count> blended{}, evaluated{};
+            std::size_t intermediate_samples = 0;
+            struct Triangle {
+                const TerrainDecalProjection *record;
+                std::size_t index;
+                const TerrainDecalInputs::ScatterProjection *binding;
+                const TerrainBakedWetness *wetness;
+                const TerrainBakedTintSurface *tint;
+                TerrainProjectedTexture *noise;
+            };
+            std::array<std::size_t, 5> covered{}, applied{}, changed{};
+            std::size_t projected_samples = 0, affected = 0;
+            float projected_min = std::numeric_limits<float>::max(),
+                  projected_max = std::numeric_limits<float>::lowest();
+
+            /** @brief 按图层、文件记录和图元顺序保留与当前区段相交的 t10 顶点。该顺序不等同于 GPU 原子分配顺序。 */
+            static std::vector<Triangle> triangles(
+                const TerrainDecalSource &decals, const TerrainDecalInputs &inputs, const ColourPages::Rect &rect) {
+                std::vector<Triangle> result;
+                for (unsigned layer : {16u, 17u, 18u, 19u, 20u, 39u}) {
+                    for (std::size_t index = 0; index < decals.projected.size(); ++index) {
+                        const auto &record = decals.projected[index];
+                        const auto &bounds = record.bounds;
+                        if (record.layer != layer || bounds[0] > rect[2] || bounds[1] > rect[3] ||
+                            bounds[2] < rect[0] || bounds[3] < rect[1]) {
+                            continue;
+                        }
+                        const auto *binding = index < inputs.scatter_projected.size() && inputs.scatter_projected[index]
+                            ? &*inputs.scatter_projected[index]
+                            : nullptr;
+                        for (std::size_t t = 0; t < record.triangles.size(); ++t) {
+                            const auto &v = record.triangles[t];
+                            if (std::max({v[0][0], v[1][0], v[2][0]}) < rect[0] ||
+                                std::min({v[0][0], v[1][0], v[2][0]}) > rect[2] ||
+                                std::max({v[0][1], v[1][1], v[2][1]}) < rect[1] ||
+                                std::min({v[0][1], v[1][1], v[2][1]}) > rect[3]) {
+                                continue;
+                            }
+                            const auto *wetness = index < inputs.scatter_wetness.size() && inputs.scatter_wetness[index]
+                                ? &*inputs.scatter_wetness[index]
+                                : nullptr;
+                            const auto *tint = index < inputs.baked_tints.size() && inputs.baked_tints[index]
+                                ? &*inputs.baked_tints[index]
+                                : nullptr;
+                            result.push_back({&record, t, binding, wetness, tint, inputs.scatter_tint_noise});
+                        }
+                    }
+                }
+                return result;
+            }
+
+            /// @brief 第 39 层逐三角形计命中和求值，逐候选点计完整结果和非零值。
+            std::size_t wet_hits = 0, wet_applied = 0, wet_ready = 0, wet_nonzero = 0;
+            unsigned wet_max = 0;
+
+            /** @brief 17d7d966 %393..495 先判定重心覆盖，%17657..21136 只对覆盖线程写回。 */
+            bool project(std::span<const Triangle> items,
+                const TerrainCompositionMasks &masks,
+                const ColourPages::Rect &expanded,
+                asset::Vec2 world,
+                unsigned u,
+                unsigned v,
+                TerrainHeightInterval &interval,
+                std::optional<std::uint8_t> &strength) {
+                const auto original = interval.value;
+                const auto lane = (u & 1) | ((v & 3) << 1) | ((u & 6) << 2) | ((v & 4) << 3);
+                bool ready = true;
+                std::array<std::uint8_t, 64> wetness{};
+                std::uint64_t unresolved = 0;
+                for (const auto &item : items) {
+                    const auto &record = *item.record;
+                    const auto &triangle = record.triangles[item.index];
+                    const auto weights = terrain_barycentric(triangle, world);
+                    if (!std::ranges::all_of(weights, [](float w) {
+                        return w >= 0.0f && w <= 1.0f;
+                    })) {
+                        continue;
+                    }
+                    const auto id = record.layer;
+                    // %222 在第 39 层前保持初始零值，可独立于高度提前求值。
+                    if (id == 39) {
+                        ++wet_hits;
+                        if (!item.wetness || item.index >= record.surface_vertices.size()) {
+                            unresolved = 1;
+                            continue;
+                        }
+                        if (sample_baked_wetness(*item.wetness,
+                                triangle,
+                                record.surface_vertices[item.index],
+                                expanded,
+                                u / 8,
+                                v / 8,
+                                std::uint64_t{1} << lane,
+                                wetness,
+                                unresolved)) {
+                            ++wet_applied;
+                        }
+                        continue;
+                    }
+                    const auto slot = id - 16;
+                    ++covered[slot];
+                    if (id == 20) {
+                        // %20729..21136 只改变表面。缺少独立颜色输入时不改变高度的可用性。
+                        if (item.tint && item.noise && masks.patch.samples[id] &&
+                            item.index < record.surface_vertices.size()) {
+                            std::array<BakedTextureSample, terrain_group_side * terrain_group_side> samples;
+                            const auto &blend = item.tint->blend;
+                            baked_texture_samples(triangle,
+                                record.surface_vertices[item.index],
+                                blend.transform,
+                                expanded,
+                                u / 8,
+                                v / 8,
+                                samples);
+                            const auto weight = terrain_baked_tint_weight(blend,
+                                samples[lane],
+                                item.noise,
+                                static_cast<std::uint8_t>(id),
+                                masks,
+                                expanded,
+                                u / 8,
+                                v / 8,
+                                lane);
+                            if (weight && std::isfinite(*weight)) {
+                                ++applied[slot];
+                                changed[slot] +=
+                                    *weight * item.tint->colour_gain != 0 || *weight * item.tint->smoothness_gain != 0;
+                            }
+                        }
+                        continue;
+                    }
+                    if (!ready || !item.binding || !masks.patch.samples[id] ||
+                        item.index >= record.surface_vertices.size()) {
+                        ready = false;
+                        continue;
+                    }
+                    const auto mask = terrain_composition_mask(masks, static_cast<std::uint8_t>(id), world);
+                    if (!mask) {
+                        ready = false;
+                        continue;
+                    }
+                    const auto &input = *item.binding;
+                    const auto &transform = input.transform;
+                    const auto &parameters = input.displacement;
+                    const auto previous = interval.value;
+                    if (id == 16) {
+                        const auto c = std::cos(transform.angle), sine = std::sin(transform.angle);
+                        const auto scale = transform.scale[0];
+                        const auto x = world[0] * scale + transform.offset[0],
+                                   z = world[1] * scale + transform.offset[1];
+                        const auto projection =
+                            terrain_stochastic_projection({x * c - z * sine, z * c + x * sine}, base_projection_scales);
+                        const auto position = [&](unsigned n) {
+                            return terrain_lane_position(expanded, u / 8, v / 8, n);
+                        };
+                        const auto dx = position(lane | 1u)[0] * scale - position(lane & ~1u)[0] * scale;
+                        const auto dz = position(lane | 2u)[1] * scale - position(lane & ~2u)[1] * scale;
+                        const auto blue = terrain_stochastic_texture(*input.height, 2, projection, {dx, 0}, {0, dz});
+                        if (!blue) {
+                            ready = false;
+                            continue;
+                        }
+                        interval = terrain_half_height(terrain_linear_height(interval,
+                            terrain_height_interval(parameters.center, parameters.width, *blue),
+                            std::clamp(static_cast<float>(*mask), 0.0f, 1.0f)));
+                    } else {
+                        std::array<BakedTextureSample, terrain_group_side * terrain_group_side> samples;
+                        baked_texture_samples(
+                            triangle, record.surface_vertices[item.index], transform, expanded, u / 8, v / 8, samples);
+                        const auto &sample = samples[lane];
+                        const auto blue = input.height->sample(sample.uv, sample.dx, sample.dz, 2);
+                        const auto opacity = input.opacity->sample(sample.uv, sample.dx, sample.dz, 0);
+                        if (!blue || !opacity) {
+                            ready = false;
+                            continue;
+                        }
+                        const auto next = terrain_height_interval(parameters.center, parameters.width, *blue);
+                        const auto amount = (*opacity * static_cast<float>(*mask)) * sample.coefficient;
+                        if (id == 18) {
+                            correct(interval, next, amount, parameters.exponent, parameters.gain);
+                        } else {
+                            interval =
+                                terrain_half_height(terrain_add_height(interval, next, amount * parameters.gain));
+                        }
+                    }
+                    if (!std::isfinite(interval.value) || !std::isfinite(interval.lower) ||
+                        !std::isfinite(interval.upper)) {
+                        ready = false;
+                        continue;
+                    }
+                    ++applied[slot];
+                    changed[slot] += previous != interval.value;
+                }
+                if (!unresolved) {
+                    strength = wetness[lane];
+                    ++wet_ready;
+                    wet_nonzero += wetness[lane] != 0;
+                    wet_max = std::max<unsigned>(wet_max, wetness[lane]);
+                }
+                if (ready) {
+                    ++projected_samples;
+                    affected += original != interval.value;
+                    projected_min = std::min(projected_min, interval.value);
+                    projected_max = std::max(projected_max, interval.value);
+                }
+                return ready;
+            }
+
+            std::size_t late_samples = 0, late_changed = 0;
+            std::array<std::size_t, 2> coincident{}, replaced{};
+
+            /** @brief %29476..29711。mip 1 时第 33 层只有类型 22 能覆盖已有类型。按 cb1[0].y 的两种有效网格分别统计。 */
+            void layer33_selection(std::uint32_t seed,
+                unsigned u,
+                unsigned v,
+                TerrainHeightInterval stored,
+                TerrainHeightInterval next,
+                float mask,
+                const TerrainDecalInputs::HeightCorrection &correction) {
+                if (terrain_generated_noise(seed + 5849u * u + 3847u * v, 0) * 1.5f > 1.0f) {
+                    return;
+                }
+                // %29543..29567 重新读回本层刚写入的半精度区间和主值。
+                const auto weight =
+                    terrain_corrected_height(stored, next, mask, correction.exponent, correction.gain).second;
+                constexpr auto core = terrain_tile_side - 2 * terrain_tile_border;
+                for (unsigned cells = 1; cells <= 2; ++cells) {
+                    const auto x = u * cells / terrain_tile_side, z = v * cells / terrain_tile_side;
+                    const auto random = terrain_generated_noise(seed + x * 11u + z * 35745u - 250411102u, 0);
+                    // 248 可被 1、2 整除，因此四舍六入后的局部坐标恰为整数余数。
+                    const auto step = core / cells;
+                    const auto match = [&](unsigned pixel, float multiplier) {
+                        const auto target = std::floor(step * terrain_fraction(random * multiplier));
+                        return static_cast<float>((pixel - terrain_tile_border) % step) == target;
+                    };
+                    if (match(u, 1654.551025390625f) && match(v, 21654.55078125f)) {
+                        ++coincident[cells - 1];
+                        replaced[cells - 1] += terrain_fraction(random * 8756.6806640625f) < weight * weight;
+                    }
+                }
+            }
+            float late_min = std::numeric_limits<float>::max(), late_max = std::numeric_limits<float>::lowest();
+            std::size_t post_samples = 0;
+            float post_min = std::numeric_limits<float>::max(), post_max = std::numeric_limits<float>::lowest();
+
+            /** @brief 共享区间在修正后先插值，再以满权重写回三个半精度值。 */
+            static float correct(
+                TerrainHeightInterval &interval, TerrainHeightInterval next, float amount, float exponent, float gain) {
+                const auto [value, weight] = terrain_corrected_height(interval, next, amount, exponent, gain);
+                auto mixed = terrain_linear_height(interval, next, weight);
+                mixed.value = std::clamp(value, -1.0f, 10.0f);
+                interval = terrain_half_height(terrain_linear_height(interval, mixed, 1.0f));
+                return weight;
+            }
+
+            std::size_t early_samples = 0;
+            float min_early = std::numeric_limits<float>::max(), max_early = std::numeric_limits<float>::lowest();
+
+            std::size_t composed = 0, wet_composed = 0, pooled = 0;
+            float composed_min = std::numeric_limits<float>::max(), composed_max = std::numeric_limits<float>::lowest();
+
+            std::size_t rejected = 0, placed = 0;
+            asset::Vec3 first_position{};
+            float low_y = std::numeric_limits<float>::max(), high_y = std::numeric_limits<float>::lowest();
+
+            /** @brief u5 每条记录六个 uint2。前三行分别是半精度 XYZ 轴系数及瓦片内平移，后三行清零。 */
+            using TileRecord = std::array<std::array<std::uint16_t, 4>, 6>;
+            static_assert(sizeof(TileRecord) == 48);
+            struct Tile {
+                asset::Vec3 origin;
+                std::vector<TileRecord> records;
+            };
+            std::vector<Tile> instance_tiles;
+            static constexpr unsigned type_index = 30;
+            std::size_t outside = 0, emitted = 0;
+
+            /** @brief 仅组装第 25 层自身输出。尚未合并其他类型的波分配或套用运行时容量。 */
+            void emit_record(const Basis &frame,
+                asset::Vec2 world,
+                float displacement,
+                const ColourPages::Rect &core,
+                const ColourPages::Rect &expanded,
+                const TerrainCompositionHeightPage &source) {
+                if (world[0] < core[0] || world[1] < core[1] || world[0] > core[2] || world[1] > core[3]) {
+                    ++outside;
+                    return;
+                }
+                const auto y = source.tile_center_height(core);
+                if (!y) {
+                    return;
+                }
+                const asset::Vec3 origin{(expanded[0] + expanded[2]) * 0.5f, *y, (expanded[1] + expanded[3]) * 0.5f};
+                const asset::Vec3 local{(world[0] - origin[0]) + displacement * frame.normal[0],
+                    (displacement * frame.normal[1] - origin[1]) + frame.ground,
+                    (world[1] - origin[2]) + displacement * frame.normal[2]};
+                TileRecord record{};
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    std::ranges::copy(frame.rows[axis], record[axis].begin());
+                    record[axis][3] = model::float_half(local[axis]);
+                    if (!std::isfinite(model::half_float(record[axis][3]))) {
+                        return;
+                    }
+                }
+                if (instance_tiles.empty() || instance_tiles.back().origin != origin) {
+                    instance_tiles.push_back({origin, {}});
+                }
+                instance_tiles.back().records.push_back(record);
+                ++emitted;
+            }
+
+            void describe_instances(const ScatterSources *sources, asset::SceneGeometry &scene) const {
+                std::size_t count = 0, peak = 0;
+                for (const auto &tile : instance_tiles) {
+                    count += tile.records.size();
+                    peak = std::max(peak, tile.records.size());
+                }
+                auto detail = std::format(
+                    "Layer 25 type 30, {}/{} static records, {} outside spawn bounds, {} nonempty tiles, peak {} per tile. Before shared capacity and visibility.",
+                    count,
+                    placed,
+                    outside,
+                    instance_tiles.size(),
+                    peak);
+                if (count) {
+                    const auto &tile = instance_tiles.front();
+                    const auto &row = tile.records.front();
+                    detail += std::format(" First tile origin ({}, {}, {}), half translation ({:04x}, {:04x}, {:04x}).",
+                        tile.origin[0],
+                        tile.origin[1],
+                        tile.origin[2],
+                        row[0][3],
+                        row[1][3],
+                        row[2][3]);
+                }
+                scene.diagnostics.push_back({"terrain_scatter_tile_records", std::move(detail)});
+                constexpr unsigned type = type_index;
+                if (!count) {
+                    return;
+                }
+                if (!sources || type >= sources->meshes.size()) {
+                    scene.diagnostics.push_back({"terrain_scatter_record_source_unavailable",
+                        "Type 30 requires a unique original scattering database"});
+                    return;
+                }
+                const auto &mesh = sources->meshes[type];
+                auto bindings = std::format("Type {} {} selector {}, {} sections before LOD selection.",
+                    type,
+                    mesh.path,
+                    mesh.selector,
+                    mesh.sections.size());
+                for (const auto &section : mesh.sections) {
+                    bindings += std::format("\nLOD {} section {}, base {:016x}, compiled {:016x}",
+                        section.lod,
+                        section.section,
+                        section.base_key,
+                        section.compiled_key);
+                    const auto found = sources->programs.find(section.compiled_key);
+                    if (found == sources->programs.end()) {
+                        bindings += " (no programs)";
+                        continue;
+                    }
+                    for (const auto &program : found->second) {
+                        bindings += std::format(" tech {:016x}", program.technique);
+                        if (program.leaf) {
+                            bindings += std::format(" leaf {} permutation {:016x}", *program.leaf, program.permutation);
+                        } else {
+                            bindings += " unresolved";
+                        }
+                    }
+                }
+                scene.diagnostics.push_back({"terrain_scatter_record_materials", std::move(bindings)});
+            }
+
+            /** @brief %42111..42117、%42257..42262。类型 30 的偏移字节为 127，解码为零，位移沿原高度场法线。
+             * @note 保留地形坐标，尚未扣除实时 cb0[260].xyz 原点。
+             */
+            void place(const Basis &frame, asset::Vec2 world, float displacement) {
+                const asset::Vec3 position{world[0] + displacement * frame.normal[0],
+                    displacement * frame.normal[1] + frame.ground,
+                    world[1] + displacement * frame.normal[2]};
+                if (!placed) {
+                    first_position = position;
+                }
+                ++placed;
+                low_y = std::min(low_y, position[1]);
+                high_y = std::max(high_y, position[1]);
+            }
+
+            /** @brief 17d7d966 %41340..41878。独立文件页不注入动态贴花命令，%176、%179 保持初始化的零。
+             * @return 位移偏置修正后的主值。缺少湿度输入时只允许零湿度分支。
+             */
+            static std::optional<float> compose_height(std::optional<float> vertical,
+                TerrainProjectedTexture *noise,
+                const ColourPages::Rect &expanded,
+                unsigned u,
+                unsigned v,
+                TerrainHeightInterval interval,
+                std::uint8_t strength,
+                float bias,
+                float &depth,
+                TerrainFirstSurfaceSample *surface = nullptr,
+                float inner = 0.f) {
+                const auto relative = interval.value - bias;
+                depth = 0;
+                if (!strength) {
+                    return relative;
+                }
+                if (!vertical || !noise) {
+                    return {};
+                }
+                const auto lane = (u & 1) | ((v & 3) << 1) | ((u & 6) << 2) | ((v & 4) << 3);
+                const auto channel = [&](unsigned i) {
+                    return terrain_world_texture_sample(*noise, expanded, u / 8, v / 8, lane, 0.1f, 0.1f, i);
+                };
+                const auto red = channel(0), green = channel(1), alpha = channel(3);
+                if (!red || !green || !alpha) {
+                    return {};
+                }
+                const auto sat = [](float x) {
+                    return std::clamp(x, 0.0f, 1.0f);
+                };
+                const auto weight = strength * (2.0f / 255.0f);
+                const auto delta = 2.0f * weight * (*red * 0.5f + *green * 0.2f + *alpha * 0.1f) - weight;
+                const auto modulation = 0x1.47ae16p-4f + 0x1.eb852p-3f * sat(strength * (5.0f / 255.0f) - 0.25f);
+                const auto slope = sat((std::acos(sat(*vertical)) - 0x1.0c1524p-2f) * -0x1.e8ec8ap+1f);
+                // %41552..41561 仅对积水判定乘内部高度的补数。
+                const auto amount = sat((weight + modulation * delta) * slope * (1.f - sat(inner)));
+                const auto level = (1.0f - sat((amount - 0.05f) * 0x1.aaaaacp+1f)) * std::min(interval.lower, 0.0f);
+                const auto ground = relative - sat((amount - 0.7f) * 0x1.aaaaaap+1f) * interval.upper;
+                depth = std::max(level - ground, 0.0f);
+                if (surface) {
+                    // %41389..41435 与 %41819..41850。湿润调色和光滑度共用噪声，但采用不同过渡区间。
+                    const auto local = sat(weight + .4f * delta);
+                    const auto width = interval.upper - interval.lower;
+                    const auto relief =
+                        std::abs(width) > 0x1p-16f ? 1.f - sat((relative - interval.lower) / width) : 1.f;
+                    const auto colour =
+                        terrain_overlay_weight(sat((local - .05f) * 0x1.aaaaaap+2f), relief, 0x1.16872cp-3f);
+                    for (auto &component : surface->colour) {
+                        component += (component * component - component) * .2f * std::max(colour, 0.f);
+                    }
+                    auto &gloss = surface->normal_alpha;
+                    const auto target = std::min(gloss + .4f, std::max(gloss, .85f));
+                    const auto finish = sat(terrain_overlay_weight(sat((local - .2f) * 5.f), relief, 0x1.16872cp-3f));
+                    gloss += (target - gloss) * finish;
+                    if (depth > 0.f) {
+                        apply_terrain_pool_colour(*surface, depth);
+                        surface->water_coverage = sat(depth * 80.f);
+                    }
+                }
+                return ground + depth;
+            }
+
+            void sample(const ColourPages::Rect &core,
+                const TerrainDecalInputs &inputs,
+                std::optional<float> bias,
+                const TerrainCompositionMasks &early,
+                std::span<const Triangle> items,
+                std::span<const TerrainCompositionHeightPage> heights,
+                const MaskSection &section,
+                const MaskExtents &masks,
+                std::span<const float> samples) {
+                const auto seed = terrain_compositor_seed(core);
+                constexpr float border = 2.0f / (terrain_tile_side - 2 * terrain_tile_border) * terrain_tile_border;
+                const auto coordinate = [](float start, float end, std::uint32_t pixel) {
+                    const auto origin = start - border;
+                    return origin + ((end + border) - origin) * ((pixel + 0.5f) / terrain_tile_side);
+                };
+                ++tiles;
+                for (unsigned z = 0; z < 3; ++z) {
+                    for (unsigned x = 0; x < 3; ++x) {
+                        const auto random = terrain_generated_noise(seed + x * 11u + z * 35745u - 250411612u, 0);
+                        const auto u = texel(x, terrain_fraction(random * 1654.551025390625f));
+                        const auto v = texel(z, terrain_fraction(random * 21654.55078125f));
+                        const asset::Vec2 world{coordinate(core[0], core[2], u), coordinate(core[1], core[3], v)};
+                        const auto mask = terrain_file_mask(section, masks, samples, world);
+                        if (!mask) {
+                            ++missing;
+                            continue;
+                        }
+                        if (*mask <= 0.0) {
+                            continue;
+                        }
+                        const auto inverted = 1.0f - static_cast<float>(*mask);
+                        const auto edge = std::max(inverted - 0.1f, -0.01f);
+                        const auto density = std::clamp((0.5f - edge) / (inverted - edge), 0.0f, 1.0f);
+                        if (terrain_fraction(random * 8756.6806640625f) >= density * density) {
+                            continue;
+                        }
+                        const auto t = terrain_fraction(random * 5487.6640625f);
+                        const auto square = t * t;
+                        const auto curve = std::clamp(3.0f * t + (4.0f * (t * square) - 6.0f * square), 0.0f, 1.0f);
+                        const auto scale = 0.75f + 1.75f * curve;
+                        const auto packed = static_cast<std::uint32_t>(scale * (1.0f / 10.2f) * 255.0f + 0.5f);
+                        min_scale = std::min(min_scale, packed);
+                        max_scale = std::max(max_scale, packed);
+                        const auto *source = height_source(heights, world);
+                        const auto frame = orient(source, world, seed, u, v, packed);
+                        // %590..608 等从未加偏移的坐标取四元梯度。
+                        const auto delta = [&](unsigned axis, unsigned pixel, float scale_factor) {
+                            const auto lo = coordinate(core[axis], core[axis + 2], pixel & ~1u);
+                            const auto hi = coordinate(core[axis], core[axis + 2], pixel | 1u);
+                            return hi * scale_factor - lo * scale_factor;
+                        };
+                        TerrainHeightInterval interval{};
+                        const ColourPages::Rect expanded{
+                            core[0] - border, core[1] - border, core[2] + border, core[3] + border};
+                        std::optional<std::uint8_t> strength;
+                        float before_add = 0;
+                        float intermediate = 0;
+                        std::size_t i = 0;
+                        for (; i < inputs.scatter_layers.size(); ++i) {
+                            if (i == 16) {
+                                ++early_samples;
+                                min_early = std::min(min_early, interval.value);
+                                max_early = std::max(max_early, interval.value);
+                                if (!inputs.scatter_direct_vertices ||
+                                    !project(items, early, expanded, world, u, v, interval, strength)) {
+                                    break;
+                                }
+                                i = 20;
+                                continue;
+                            }
+                            if (i == 25) {
+                                // %26058..28820 只写散布选择、缩放和相关字，不写 %237、%257。
+                                ++post_samples;
+                                before_add = interval.value;
+                                post_min = std::min(post_min, before_add);
+                                post_max = std::max(post_max, before_add);
+                                i = 32;
+                                continue;
+                            }
+                            // 仅求值同一末级区段的独立图层。无区段的层不进入此局部列表。
+                            if (i && !(early.patch.layers & (1ull << i))) {
+                                continue;
+                            }
+                            if (i == 14) {
+                                // %16587..16620 直接覆盖主值及上下界，不读取材质纹理。
+                                if (!early.patch.samples[i]) {
+                                    break;
+                                }
+                                const auto raw = terrain_composition_mask(early, 14, world);
+                                if (!raw) {
+                                    break;
+                                }
+                                const auto amount = std::clamp(static_cast<float>(*raw), 0.0f, 1.0f);
+                                interval = terrain_half_height(terrain_linear_height(interval, {}, amount));
+                                ++evaluated[i];
+                                blended[i] += amount > 0;
+                                continue;
+                            }
+                            if (i == 23) {
+                                if (!source || !inputs.scatter_slope || !early.patch.samples[i]) {
+                                    break;
+                                }
+                                const auto &slope = *inputs.scatter_slope;
+                                const auto scale_factor = slope.coordinate_scale;
+                                const auto raw = terrain_composition_mask(early, 23, world);
+                                const auto sample = terrain_slope_sample(slope,
+                                    *source,
+                                    world,
+                                    {world[0] * scale_factor, world[1] * scale_factor},
+                                    {delta(0, u, scale_factor), 0},
+                                    {0, delta(1, v, scale_factor)},
+                                    inputs.scatter_slope_rotation);
+                                if (!sample || !raw) {
+                                    break;
+                                }
+                                const auto weight = static_cast<float>(*raw) * slope.height_gain;
+                                const auto next = terrain_height_interval(slope.center, slope.width, sample->height);
+                                interval = terrain_half_height(terrain_add_height(interval, next, weight));
+                                if (!std::isfinite(interval.value) || !std::isfinite(interval.lower) ||
+                                    !std::isfinite(interval.upper)) {
+                                    break;
+                                }
+                                ++evaluated[i];
+                                blended[i] += weight > 0;
+                                continue;
+                            }
+                            const auto &layer = inputs.scatter_layers[i];
+                            if (!layer) {
+                                break;
+                            }
+                            const auto factor = layer->coordinate_scale;
+                            const asset::Vec2 uv{
+                                world[0] * factor + layer->uv_offset[0], world[1] * factor + layer->uv_offset[1]};
+                            TerrainStochasticProjection projection;
+                            if (i == 13) {
+                                if (!source) {
+                                    break;
+                                }
+                                const auto slope = terrain_slope_projection(
+                                    *source, world, uv, factor, {0x1.fadaa8p-1f, 0.7f, 0.7f}, 0.f);
+                                if (!slope) {
+                                    break;
+                                }
+                                projection = *slope;
+                            } else if (i == 33 || i == 34) {
+                                projection = terrain_stochastic_projection(uv, aligned_layer49_scales);
+                            } else if (i == 21 || i == 22) {
+                                // %21179..21506、%22759..23086 前两次扰动共用范围，末次使用独立范围。
+                                projection = terrain_stochastic_projection(uv, scatter_projection_scales(i));
+                            } else {
+                                projection = terrain_stochastic_projection(
+                                    uv, i == 1 ? fixed_breakup_scales : base_projection_scales);
+                            }
+                            const auto height = terrain_stochastic_texture(*layer->height,
+                                layer->height_channel,
+                                projection,
+                                {delta(0, u, factor), 0},
+                                {0, delta(1, v, factor)});
+                            if (!height) {
+                                break;
+                            }
+                            float weight = 1;
+                            if (i == 5 && !(early.patch.layers & (1ull << 4))) {
+                                // %334..348 初始化为零，无第 4 层写入时 %6743 为零，与遮罩无关。
+                                weight = 0;
+                            } else if (i) {
+                                if (!early.patch.samples[i]) {
+                                    break;
+                                }
+                                const auto raw = terrain_composition_mask(early, static_cast<std::uint8_t>(i), world);
+                                if (!raw) {
+                                    break;
+                                }
+                                const auto value = static_cast<float>(*raw);
+                                if (i == 24) {
+                                    weight = terrain_linear_transition_weight(
+                                        TerrainTransitionProfile::height_overlay, value, *height);
+                                } else if (i == 9 || i == 34 || inputs.scatter_corrections[i]) {
+                                    weight = std::clamp(value, 0.0f, 1.0f);
+                                } else if (i == 2 || i == 11) {
+                                    // %13224..13238 与 %3084..3125 的门限相同，第 2 层 mip 1 的系数为 1。
+                                    weight = terrain_threshold_weight(value, *height);
+                                } else if (i == 4) {
+                                    // %5479..5484，mip 1 时覆盖为零，正指数保持前序高度。
+                                    // %5132..5390、6176..6210 仍将 +224.G 截断写入共享字节。
+                                    if (!inputs.scatter_intermediate) {
+                                        break;
+                                    }
+                                    const auto green = terrain_stochastic_texture(*inputs.scatter_intermediate,
+                                        1,
+                                        projection,
+                                        {delta(0, u, factor), 0},
+                                        {0, delta(1, v, factor)});
+                                    if (!green || !std::isfinite(*green)) {
+                                        break;
+                                    }
+                                    const auto byte = static_cast<unsigned>(std::clamp(*green, 0.0f, 1.0f) * 255.0f);
+                                    intermediate = byte * (1.0f / 255.0f);
+                                    ++intermediate_samples;
+                                    weight = 0;
+                                } else if (i == 5) {
+                                    // %6698..6746，mip 1 的系数为 1。共享字节初始值为零。
+                                    weight =
+                                        value * std::clamp(intermediate * 0x1.2dfcecp+0f - 0x1.ee37bp-4f, 0.0f, 1.0f);
+                                } else {
+                                    // %1870、4307、7888、9136。四个根纹理使用世界坐标的四元梯度。
+                                    const auto slot = i == 1 ? 0 : i == 3 ? 1 : i == 6 ? 2 : 3;
+                                    if (!inputs.scatter_noise[slot]) {
+                                        break;
+                                    }
+                                    const auto frequency = i == 7 ? 0.1f : 0.04f;
+                                    const asset::Vec2 pos{world[0] * frequency, world[1] * frequency};
+                                    const asset::Vec2 dx{delta(0, u, frequency), 0}, dz{0, delta(1, v, frequency)};
+                                    auto &noise = *inputs.scatter_noise[slot];
+                                    const auto red = noise.sample(pos, dx, dz, 0), green = noise.sample(pos, dx, dz, 1),
+                                               blue = noise.sample(pos, dx, dz, 2);
+                                    if (!red || !green || !blue) {
+                                        break;
+                                    }
+                                    const auto channel =
+                                        (*red * 0.25f + *green * 0.75f) + *blue * (i >= 6 ? 0.5f : -0.5f);
+                                    const auto contrast = i == 3 || i == 7 ? 2.0f : 1.0f;
+                                    const auto overlay = std::clamp((channel - 0.5f) * contrast + 0.5f, 0.0f, 1.0f);
+                                    weight = terrain_overlay_weight(value, overlay);
+                                    if (i == 3) {
+                                        weight = terrain_linear_transition_weight(
+                                            TerrainTransitionProfile::height_overlay, weight, *height);
+                                    }
+                                    weight = std::clamp(weight, 0.0f, 1.0f);
+                                }
+                            }
+                            // %15694..15705、%17180..17191 按三次取样的混合尺度将纹理宽度换算为世界单位。
+                            auto width = layer->width;
+                            if (i == 13 || i == 15 || i == 21 || i == 33 || i == 34) {
+                                const auto scale_factor = factor * terrain_blended_projection_scale(projection);
+                                if (!(scale_factor > 0)) {
+                                    break;
+                                }
+                                width = std::min(i == 15 ? 0.05f : i == 21 ? 0.3f : 0.2f, width / scale_factor);
+                            }
+                            const auto next = terrain_height_interval(layer->center, width, *height);
+                            if (i == 33) {
+                                // %29381..29428 先用 +180 修正，再用 +176 加到旧主值和两端。源层没有独立的主值夹取。
+                                const auto &correction = *inputs.scatter_corrections[i];
+                                const auto [value, blend] = terrain_corrected_height(
+                                    interval, next, weight, correction.exponent, correction.gain);
+                                auto contribution = terrain_linear_height(interval, next, blend);
+                                contribution.value = value;
+                                interval = terrain_half_height(
+                                    terrain_add_height(interval, contribution, inputs.scatter_add_gain[0]));
+                                layer33_selection(seed, u, v, interval, next, weight, correction);
+                                weight = blend;
+                            } else if (i == 34) {
+                                weight *= inputs.scatter_add_gain[1];
+                                interval = terrain_half_height(terrain_add_height(interval, next, weight));
+                            } else if (const auto &correction = inputs.scatter_corrections[i]) {
+                                // %12065..12111、%14119..14165 读取上层量化区间，主高度和两端分开写回。
+                                const auto gain = i == 12 || i == 15 || i == 33 || i == 35
+                                    ? correction->gain
+                                    : (correction->gain - .01f) + .01f;
+                                weight = correct(interval, next, weight, correction->exponent, gain);
+                            } else {
+                                interval = terrain_half_height(terrain_linear_height(interval, next, weight));
+                            }
+                            const auto level = interval.value;
+                            if (!std::isfinite(level) || !std::isfinite(interval.lower) ||
+                                !std::isfinite(interval.upper)) {
+                                break;
+                            }
+                            ++evaluated[i];
+                            blended[i] += weight > 0;
+                            if (i == 0) {
+                                ++base_samples;
+                                min_base = std::min(min_base, level);
+                                max_base = std::max(max_base, level);
+                            }
+                        }
+                        if (i == inputs.scatter_layers.size()) {
+                            ++late_samples;
+                            late_changed += before_add != interval.value;
+                            late_min = std::min(late_min, interval.value);
+                            late_max = std::max(late_max, interval.value);
+                            if (strength && bias) {
+                                float depth = 0;
+                                const auto level =
+                                    compose_height(frame ? std::optional{frame->normal[1]} : std::nullopt,
+                                        inputs.scatter_wetness_noise,
+                                        expanded,
+                                        u,
+                                        v,
+                                        interval,
+                                        *strength,
+                                        *bias,
+                                        depth);
+                                if (level && std::isfinite(*level)) {
+                                    ++composed;
+                                    wet_composed += *strength != 0;
+                                    pooled += depth > 0;
+                                    if (std::clamp(depth * 80.0f, 0.0f, 1.0f) > 0.05f) {
+                                        ++rejected;
+                                    } else if (frame) {
+                                        place(*frame, world, *level);
+                                        emit_record(*frame, world, *level, core, expanded, *source);
+                                    }
+                                    composed_min = std::min(composed_min, *level);
+                                    composed_max = std::max(composed_max, *level);
+                                }
+                            }
+                        }
+                        ++selected;
+                    }
+                }
+            }
+        };
+
+        /** @brief %43771..43785。独立页在重排前从 (0,0) 写入，扰动最大 0.02 个源单位。 */
+        float terrain_water_jitter(std::uint32_t seed, std::uint32_t x, std::uint32_t z, std::uint32_t lane) {
+            const auto [u, v] = terrain_lane_texel(lane);
+            const auto px = x * terrain_group_side + u, pz = z * terrain_group_side + v;
+            auto value = (seed + px * 5849u + pz * 3847u - 1430307895u) * 1025u;
+            value = (value ^ (value >> 6)) * 9u;
+            value = (value ^ (value >> 11)) * 32769u;
+            return static_cast<float>(value) * 0x1.47ae14p-38f;
+        }
+
+        /** @brief 83ee2324 %27032..27453、%28394..28815。独立修正遮罩，三个高度量只允许向上混合。 */
+        float apply_compact_detail_surface(const TerrainAlignedLayerSurface &source,
+            const TerrainLayerSample &sample,
+            asset::Vec3 map,
+            float detail_blue,
+            float detail_alpha,
+            float fade,
+            float mip_level,
+            float mask,
+            TerrainFirstSurfaceSample &surface,
+            TerrainHeightInterval &height) {
+            const auto &gains = *source.channel_gains;
+            const auto next = terrain_height_interval(source.height_center, source.height_width, sample.height);
+            const auto blend = std::clamp(5.0f - mip_level, 0.0f, 1.0f);
+            const auto square = blend * blend;
+            const auto gain = 0.01f + (*source.height_gain - 0.01f) * (square * square);
+            const auto [value, weight] = terrain_corrected_height(height, next, mask, source.height_exponent, gain);
+            auto interval = terrain_linear_height(height, next, weight);
+            interval.value = value;
+            const auto raise = [&](float old, float target) {
+                return old + gains.height * (std::max(old, target) - old);
+            };
+            height = terrain_half_height(
+                {raise(height.value, value), raise(height.lower, interval.lower), raise(height.upper, interval.upper)});
+            const auto mix = [&](float from, float to, float factor) {
+                return model::half_float(model::float_half(from + weight * factor * (to - from)));
+            };
+            const auto modulate = [fade](float input, float detail) {
+                return input + fade * 0.5f * (input * detail * 2.0f - input);
+            };
+            const auto grey =
+                0x1.b367ap-3f * sample.colour[0] + 0x1.6e2eb2p-1f * sample.colour[1] + 0x1.27bb3p-4f * sample.colour[2];
+            for (std::size_t c = 0; c < surface.colour.size(); ++c) {
+                const auto original = sample.colour[c];
+                const auto tint = (original + (grey - original) * source.desaturation) * source.tint[c];
+                const auto colour = terrain_overlay_weight(tint, map[c], source.color_map_weight);
+                surface.colour[c] = mix(surface.colour[c], modulate(colour, detail_blue), gains.colour);
+            }
+            surface.normal_alpha =
+                mix(surface.normal_alpha, modulate(sample.normal_alpha, detail_alpha), gains.smoothness);
+            surface.normal =
+                terrain_half_normal(terrain_blend_normal(surface.normal, sample.normal, weight * gains.normal));
+            surface.ao = mix(surface.ao, sample.ao, gains.ao);
+            surface.colour_alpha = mix(surface.colour_alpha, sample.colour_alpha, gains.colour_alpha);
+            return weight;
+        }
+
+        /** @brief 83ee2324 各层依次回写共享半精度高度、光学通道和独立的选择字。 */
+        void terrain_compact_surface_bin(const TerrainHeightSelection &source,
+            const TerrainLayerInputs &layers,
+            const TerrainDecalInputs &inputs,
+            const TerrainDecalSource &decals,
+            const TerrainInitialBin &range,
+            std::span<const std::uint8_t> wetness,
+            const std::optional<TerrainAlignedGeneratedLanes> &generated,
+            std::uint64_t derived_lanes,
+            std::uint64_t clipped,
+            const TerrainCompositionHeightPage *height_page,
+            TerrainAdditionalColour &additional_colour,
+            const TerrainWaterHeight &auxiliary_height,
+            std::optional<float> bias,
+            bool extended_virtual_texture,
+            TerrainCompositorColourPage *colour_page,
+            TerrainDisplacementSlice &slice,
+            float mip_level,
+            const TerrainCompositionMasks &masks,
+            const ColourPages::Rect &expanded,
+            std::uint32_t x,
+            std::uint32_t z,
+            TerrainCompositionCoverage &coverage) {
+            constexpr std::size_t count = terrain_group_side * terrain_group_side;
+            struct SharedLane {
+                std::optional<TerrainHeightInterval> level;
+                std::optional<float> scalar;
+                std::optional<TerrainFirstSurfaceSample> optical;
+            };
+            const auto seed = terrain_compositor_seed(slice.core);
+            std::array<SharedLane, count> lanes{};
+            // %391..553。首项为 T10 时，%11902..12089 读取初始化后的半精度共享通道。
+            if (range.geometry[range.size - 1]) {
+                lanes.fill(
+                    SharedLane{TerrainHeightInterval{}, terrain_initial_surface.normal_alpha, terrain_initial_surface});
+            }
+            // %554..568。独立共享字节初始化为零，不随普通高度和颜色通道清空。
+            std::array<std::uint8_t, count> auxiliary{};
+            TerrainGeneratedBlendSelection selection;
+            const auto fade = 1.0f - std::clamp((mip_level - 3.0f) * 0.25f, 0.0f, 1.0f);
+            bool finish_scalar = false;
+            for (std::size_t slot = 0; slot < range.size; ++slot) {
+                // %673..705。掩码外的点保留原共享值；任一未实现的三角形命中即排除该点。
+                const auto layer = range.layers[range.size - 1 - slot];
+                const auto *pair = range.geometry[range.size - 1 - slot];
+                if (pair && layer != 10) {
+                    if (layer < 27 || layer > 32) {
+                        continue;
+                    }
+                    // %29443..29598。梯度在 UV 旋转前取得，投影法线还需按插值后的顶点方向旋转。
+                    auto active = terrain_triangle_lanes(pair->triangle, expanded, x, z) & ~clipped;
+                    if (!active) {
+                        continue;
+                    }
+                    const auto &vertices = decals.projected[pair->instance].surface_vertices;
+                    const auto triangle = pair->first_vertex / 3;
+                    // 缺失的图元已由调用处逐点排除。这里仅访问实际绑定并命中的来源。
+                    const auto *tint = layer == 32 ? &*inputs.baked_tints[pair->instance] : nullptr;
+                    const auto mode =
+                        terrain_blend_selector(layers.layout, *layers.layers[layer], &inputs.baked[pair->instance]);
+                    if (triangle >= vertices.size() || !mode || !colour_page) {
+                        clipped |= active;
+                        continue;
+                    }
+                    std::array<BakedTextureSample, count> projected;
+                    baked_texture_samples(pair->triangle,
+                        vertices[triangle],
+                        tint ? tint->blend.transform : *inputs.projected_surfaces[pair->instance]->projected_uv,
+                        expanded,
+                        x,
+                        z,
+                        projected);
+                    std::array<BakedTextureSample, count> opacity;
+                    if (layer <= 28) {
+                        baked_texture_samples(pair->triangle,
+                            vertices[triangle],
+                            *inputs.projected_surfaces[pair->instance]->opacity_uv,
+                            expanded,
+                            x,
+                            z,
+                            opacity);
+                    }
+                    for (; active; active &= active - 1) {
+                        const auto lane = static_cast<std::uint32_t>(std::countr_zero(active));
+                        auto &state = lanes[lane];
+                        const auto world = terrain_lane_position(expanded, x, z, lane);
+                        const auto mask = terrain_composition_mask(masks, layer, world);
+                        if (!state.level || !state.scalar || !state.optical || !mask) {
+                            clipped |= std::uint64_t{1} << lane;
+                            continue;
+                        }
+                        if (tint) {
+                            // %31147..31382。保持高度和法线，混合权重同时送入选择字。
+                            const auto strength = terrain_baked_tint_weight(tint->blend,
+                                projected[lane],
+                                source.projected_tint_noise,
+                                layer,
+                                masks,
+                                expanded,
+                                x,
+                                z,
+                                lane,
+                                true);
+                            if (!strength || !std::isfinite(*strength)) {
+                                clipped |= std::uint64_t{1} << lane;
+                                continue;
+                            }
+                            state.optical->normal_alpha = *state.scalar;
+                            apply_terrain_baked_tint(*state.optical, *tint, *strength);
+                            state.scalar = state.optical->normal_alpha;
+                            if (*mode < 4) {
+                                terrain_update_blend_selection(
+                                    selection, static_cast<std::uint8_t>(lane), *mode, *strength, *strength);
+                            }
+                            ++coverage.compact_projected_lanes[5];
+                            coverage.compact_projected_weighted[5] += *strength > 0;
+                            continue;
+                        }
+                        const auto &surface = *inputs.projected_surfaces[pair->instance];
+                        auto raw = static_cast<float>(*mask);
+                        asset::Vec2 detail_normal{};
+                        std::array<float, 4> detail{};
+                        if (layer <= 28) {
+                            // %28132..28181 和 %28539..28546。世界细节先叠加到已按作者角度旋转的 XZ，再转入投影基。
+                            bool valid = true;
+                            for (std::uint32_t c = 0; c < detail.size(); ++c) {
+                                const auto channel = terrain_world_texture_sample(
+                                    *surface.detail_overlay, expanded, x, z, lane, 3, 3, c);
+                                if (!channel) {
+                                    valid = false;
+                                    break;
+                                }
+                                detail[c] = *channel;
+                            }
+                            if (!valid) {
+                                clipped |= std::uint64_t{1} << lane;
+                                continue;
+                            }
+                            detail_normal = {(detail[0] * 2 - 1) * fade, (detail[1] * 2 - 1) * fade};
+                        }
+                        auto sample = terrain_baked_layer_surface_sample(surface,
+                            projected[lane],
+                            vertices[triangle],
+                            pair->triangle,
+                            world,
+                            raw,
+                            true,
+                            layer <= 28 ? &opacity[lane] : nullptr,
+                            detail_normal);
+                        if (!sample || !std::isfinite(raw)) {
+                            clipped |= std::uint64_t{1} << lane;
+                            continue;
+                        }
+                        state.optical->normal_alpha = *state.scalar;
+                        float weight = raw;
+                        if (layer <= 28) {
+                            const auto noise = terrain_world_noise(
+                                *source.projected_mask_noise[layer - 27], expanded, x, z, lane, 0.2f);
+                            const auto map = colour_page->sample(world);
+                            if (!noise || !map) {
+                                clipped |= std::uint64_t{1} << lane;
+                                continue;
+                            }
+                            raw = terrain_overlay_weight(raw, std::clamp(*noise, 0.0f, 1.0f));
+                            weight = apply_compact_detail_surface(surface,
+                                *sample,
+                                *map,
+                                detail[2],
+                                detail[3],
+                                fade,
+                                mip_level,
+                                raw,
+                                *state.optical,
+                                *state.level);
+                        } else if (layer == 30) {
+                            const auto noise = terrain_world_noise(*surface.noise, expanded, x, z, lane, 0.06f);
+                            const auto map = colour_page->sample(world);
+                            if (!noise || !map) {
+                                clipped |= std::uint64_t{1} << lane;
+                                continue;
+                            }
+                            // %29619..29775、%29837..29905、%30136..30205。先写修正高度，再截断至半精度。
+                            sample->colour_noise = *noise;
+                            weight = apply_fixed_projected_surface(
+                                surface, *sample, *map, raw, *state.optical, *state.level);
+                        } else {
+                            // %29085..29384、%30666..30965。高度和法线 XZ 相加，颜色只乘 A。
+                            apply_terrain_additive_surface(
+                                surface, TerrainAdditiveMode::projected, *sample, 1, raw, *state.optical, *state.level);
+                        }
+                        state.scalar = state.optical->normal_alpha;
+                        if (*mode < 4) {
+                            terrain_update_blend_selection(
+                                selection, static_cast<std::uint8_t>(lane), *mode, raw, weight);
+                        }
+                        ++coverage.compact_projected_lanes[layer - 27];
+                        coverage.compact_projected_weighted[layer - 27] += weight > 0;
+                    }
+                    continue;
+                }
+                if (layer == 39) {
+                    finish_scalar = true;
+                    break;
+                }
+                if (std::ranges::contains(compact_scatter_layers, layer)) {
+                    continue;
+                }
+                if (layer == 21 || layer == 22 || layer == 34 || layer == 35 || layer == 36 || layer == 38) {
+                    for (std::uint32_t lane = 0; lane < count; ++lane) {
+                        if (clipped & (std::uint64_t{1} << lane)) {
+                            continue;
+                        }
+                        auto &state = lanes[lane];
+                        const auto world = terrain_lane_position(expanded, x, z, lane);
+                        const auto mask = terrain_composition_mask(masks, layer, world);
+                        if (!mask || !state.optical || !state.scalar) {
+                            state = {};
+                            continue;
+                        }
+                        auto &surface = *state.optical;
+                        if (layer == 35 || layer == 36) {
+                            if (!state.level ||
+                                !terrain_compact_weathering(source,
+                                    layer,
+                                    expanded,
+                                    x,
+                                    z,
+                                    lane,
+                                    static_cast<float>(*mask),
+                                    *state.level,
+                                    surface)) {
+                                state = {};
+                                continue;
+                            }
+                            ++coverage.compact_weathering[layer - 35];
+                            coverage.compact_auxiliary += layer == 36 && surface.extended_auxiliary.value_or(0) != 0;
+                        } else if (layer == 34) {
+                            const auto slope = height_page ? terrain_height_normal(*height_page, world) : std::nullopt;
+                            const auto noise = source.noise
+                                ? terrain_world_texture_sample(*source.noise, expanded, x, z, lane, 0.01f, 0.01f, 0)
+                                : std::nullopt;
+                            if (!source.slope || !slope || !noise) {
+                                state = {};
+                                continue;
+                            }
+                            const auto weight =
+                                terrain_slope_colour(*source.slope, *slope, *noise, static_cast<float>(*mask), surface);
+                            if (source.slope->mode < 4) {
+                                terrain_update_blend_selection(
+                                    selection, static_cast<std::uint8_t>(lane), source.slope->mode, weight, weight);
+                            }
+                            ++coverage.compact_slope_lanes;
+                        } else if (layer == 38) {
+                            // %34219..34326。t30.B 调制 t18 遮罩，高度修正只影响权重。
+                            const auto noise = source.multiply_noise
+                                ? terrain_world_texture_sample(
+                                      *source.multiply_noise, expanded, x, z, lane, 0.2f, 0.2f, 2)
+                                : std::nullopt;
+                            if (!noise || !source.multiply || !state.level) {
+                                state = {};
+                                continue;
+                            }
+                            const auto &params = *source.multiply;
+                            const auto contrast = std::clamp((*noise - 0.5f) * 1.571f + 0.5f, 0.0f, 1.0f);
+                            const auto raw = terrain_overlay_weight(static_cast<float>(*mask), contrast, 0.5f);
+                            const auto interval = terrain_height_interval(params.center, params.width, 0.5f);
+                            const auto weight = terrain_corrected_height(
+                                *state.level, interval, raw, source.multiply_exponent, source.multiply_gain)
+                                                    .second;
+                            // %34327..34394 保留原高度、法线、AO 和颜色 A。
+                            for (std::size_t c = 0; c < surface.colour.size(); ++c) {
+                                auto &value = surface.colour[c];
+                                value = model::half_float(model::float_half(
+                                    value + weight * params.colour_gain * (value * params.colour[c] - value)));
+                            }
+                            surface.normal_alpha = model::half_float(model::float_half(
+                                *state.scalar + weight * params.scalar_gain * (params.scalar - *state.scalar)));
+                            if (params.mode < 4) {
+                                terrain_update_blend_selection(
+                                    selection, static_cast<std::uint8_t>(lane), params.mode, raw, weight);
+                            }
+                            ++coverage.compact_multiply_lanes;
+                        } else {
+                            // %23101..23157、%23530..23569 和 %23602..23658、%24031..24070。
+                            // 只消费 u1..u4 所需的标量与颜色，独立实例散布输出不在该组图集中。
+                            auto *texture = source.finish[layer - 21];
+                            const auto sample = [&](std::uint32_t channel) {
+                                return texture ? terrain_world_texture_sample(
+                                                     *texture, expanded, x, z, lane, 0.04f, 0.04f, channel)
+                                               : std::nullopt;
+                            };
+                            const auto red = sample(0), green = sample(1), blue = sample(2);
+                            if (!red || !green || !blue) {
+                                state = {};
+                                continue;
+                            }
+                            const auto noise =
+                                std::clamp((-0.5f * *red + 0.75f * *green + *blue - 0.5f) + 0.5f, 0.0f, 1.0f);
+                            const auto weight =
+                                std::clamp(terrain_overlay_weight(static_cast<float>(*mask), noise), 0.0f, 1.0f);
+                            surface.normal_alpha =
+                                model::half_float(model::float_half(*state.scalar + weight * (0.0f - *state.scalar)));
+                            constexpr asset::Vec3 tint{0.3636334836f, 0.1749830842f, 0.1068110242f};
+                            const auto gain = weight * 0.5f * std::clamp((mip_level - 3.0f) * 0.5f, 0.0f, 1.0f);
+                            for (std::size_t c = 0; c < tint.size(); ++c) {
+                                auto &value = surface.colour[c];
+                                value = model::half_float(model::float_half(value + gain * (tint[c] - value)));
+                            }
+                            ++coverage.compact_finish_lanes;
+                        }
+                        state.scalar = surface.normal_alpha;
+                    }
+                    continue;
+                }
+                const auto index =
+                    static_cast<std::size_t>(std::ranges::find(compact_layer_ids, layer) - compact_layer_ids.begin());
+                const auto active = pair ? terrain_triangle_lanes(pair->triangle, expanded, x, z) & ~clipped : ~clipped;
+                if (!active) {
+                    continue;
+                }
+                if (!pair && !source.stages[index]) {
+                    return;
+                }
+                const auto &stage = pair ? *inputs.projected_world[pair->instance] : *source.stages[index];
+                const auto &masked = stage.masked;
+                const auto distance_blend =
+                    stage.distant_mask ? std::clamp((mip_level - 1.0f) * 0.5f, 0.0f, 1.0f) : 0.0f;
+                const auto angle = stage.rotation * 0.01745329238f;
+                const auto cosine = std::cos(angle), sine = std::sin(angle);
+                if (layer == 26) {
+                    if (!height_page || !stage.ao || !stage.colour || !masked) {
+                        return;
+                    }
+                    // %25916..26478。坡面叠加高度和切线法线，光滑度用两个补数相乘。
+                    const auto &base = stage.surface;
+                    const TerrainSlopeDisplacement slope{base.height,
+                        base.coordinate_scale,
+                        base.center,
+                        base.width,
+                        masked->height,
+                        masked->normal,
+                        false,
+                        TerrainSlopeOptics{{stage.ao, stage.colour, base.height},
+                            masked->colour,
+                            masked->scalar,
+                            masked->ao,
+                            masked->alpha}};
+                    TerrainHeightLanes heights{};
+                    TerrainNormalLanes normals{};
+                    TerrainSurfaceLanes optics{};
+                    for (std::size_t n = 0; n < count; ++n) {
+                        const auto &state = lanes[n];
+                        if (state.optical && state.scalar && state.level) {
+                            heights[n] = state.level;
+                            normals[n] = state.optical->normal;
+                            optics[n].surface = state.optical;
+                        }
+                    }
+                    terrain_slope_height_bin(slope,
+                        26,
+                        *height_page,
+                        masks,
+                        expanded,
+                        x,
+                        z,
+                        heights,
+                        normals,
+                        coverage,
+                        &optics,
+                        {cosine, sine},
+                        &selection,
+                        stage.mode);
+                    for (std::size_t n = 0; n < count; ++n) {
+                        auto &state = lanes[n];
+                        if (!heights[n] || !normals[n] || !optics[n].surface) {
+                            state = {};
+                            continue;
+                        }
+                        state.level = heights[n];
+                        state.optical = optics[n].surface;
+                        state.optical->normal = *normals[n];
+                        state.scalar = state.optical->normal_alpha;
+                        ++coverage.compact_stage_lanes[index];
+                    }
+                    continue;
+                }
+                // 83ee2324 %3010、%15641、%17766、%18799、%22236。首个投影与其余两个的随机尺度可不同。
+                TerrainProjectionScales scales{0x1.21a186p+0f, 0.8f, 1.3f, 0x1.0fc0fap-1f, 1.3f, 0x1.0fc0fap-1f};
+                float frequency = 6, colour_fade = fade * 0.5f, normal_fade = fade * 0.5f;
+                float scalar_fade = fade * 0.5f, gain = stage.gain;
+                switch (layer) {
+                case 2:
+                    frequency = 1;
+                    normal_fade = fade * 0.75f;
+                    break;
+                case 4:
+                    scales = {0.9899494648f, 0.7f, 1.5f, 0.8333333135f, 1.5f, 0.8333333135f};
+                    break;
+                case 9:
+                case 12:
+                    frequency = 2;
+                    colour_fade = normal_fade = fade;
+                    scalar_fade = 0;
+                    [[fallthrough]];
+                case 3:
+                case 5:
+                case 10:
+                    scales = base_projection_scales;
+                    break;
+                case 6:
+                case 7:
+                    scales = base_projection_scales;
+                    scales.first_scale = asset::Vec2{1, 0};
+                    break;
+                case 11:
+                    scales = aligned_layer49_scales;
+                    break;
+                case 13: {
+                    // %14408..14694、%14870..14956。mip 过渡区的高度增益使用四次幂。
+                    scales = {1.272792101f, 0.9f, 1.15f, 0.2804347277f, 1.15f, 0.2804347277f, 1, asset::Vec2{1, 0}};
+                    frequency = 3;
+                    normal_fade = fade;
+                    const auto t = std::clamp((4.0f - mip_level) * 0.5f, 0.0f, 1.0f);
+                    const auto square = t * t;
+                    gain = 0.01f + (gain - 0.01f) * (square * square);
+                    break;
+                }
+                case 23:
+                case 19:
+                    scales.first_scale = asset::Vec2{1, 0};
+                    scales.middle_outer = 1.1f;
+                    scales.middle_spread = 0.1909091473f;
+                    scales.outer = 1.2f;
+                    scales.spread = 0.3666667342f;
+                    [[fallthrough]];
+                case 15:
+                case 33:
+                    frequency = 3;
+                    colour_fade = fade * 0.3f;
+                    normal_fade = fade;
+                    break;
+                case 14:
+                    scales.rotated_grid = 0.9899494648f;
+                    scales.axis_grid = 0.7f;
+                    frequency = 3;
+                    colour_fade = fade * 0.3f;
+                    normal_fade = fade;
+                    break;
+                case 16:
+                    scales.rotated_grid = 1.272792101f;
+                    scales.axis_grid = 0.9f;
+                    scales.first_scale = asset::Vec2{1, 0};
+                    break;
+                case 17:
+                case 18: {
+                    scales = {0.7071067691f,
+                        0.5f,
+                        1.5f,
+                        0.8333333135f,
+                        1.361000061f,
+                        0.6262462139f,
+                        1,
+                        asset::Vec2{1.15f, 0.2804347277f}};
+                    if (layer == 18) {
+                        scales.first_scale = asset::Vec2{1, 0};
+                        scales.middle_outer = scales.outer;
+                        scales.middle_spread = scales.spread;
+                    }
+                    frequency = 0.5f;
+                    colour_fade = fade * 0.3f;
+                    scalar_fade = fade;
+                    // %19386..19397 的 mip 是整数，因此四次幂只有 0 和 1 两种结果。
+                    const auto blend = std::clamp(6.0f - mip_level, 0.0f, 1.0f);
+                    gain = 12.18200016f + (gain - 12.18200016f) * (blend * blend * blend * blend);
+                    break;
+                }
+                case 20:
+                    scales = {1.414213538f, 1, 1.05f, 0.09761893749f, 1.05f, 0.09761893749f, 1, asset::Vec2{1, 0}};
+                    break;
+                }
+                const bool blend = slot || pair;
+                const bool detail_active =
+                    (layer < 3 || layer > 5) && layer != 10 && layer != 16 && !masked && fade > 0;
+                terrain_world_projection_lanes(stage.surface.coordinate_scale,
+                    stage.surface.uv_offset,
+                    expanded,
+                    x,
+                    z,
+                    [&](std::uint32_t lane, asset::Vec2 uv, asset::Vec2 dx, asset::Vec2 dz) {
+                    if (!(active & (std::uint64_t{1} << lane))) {
+                        return;
+                    }
+                    auto &state = lanes[lane];
+                    const auto prior = std::exchange(state, SharedLane{});
+                    if (blend && !prior.level) {
+                        return;
+                    }
+                    const auto world = terrain_lane_position(expanded, x, z, lane);
+                    const asset::Vec2 rotated{uv[0] * cosine - uv[1] * sine, uv[1] * cosine + uv[0] * sine};
+                    const auto projection = terrain_stochastic_projection(rotated, scales, angle);
+                    const auto height = terrain_stochastic_texture(*stage.surface.height, 2, projection, dx, dz);
+                    if (!height || !std::isfinite(*height)) {
+                        return;
+                    }
+                    auto width = stage.surface.width;
+                    if (layer == 11 || layer == 16) {
+                        // %12805..12814、%18290..18299。先插值三个实际缩放，再除以当前投影频率。
+                        const auto &scale = projection.scales;
+                        const auto first = scale[0] + (scale[1] - scale[0]) * projection.weights[0];
+                        const auto divisor =
+                            stage.surface.coordinate_scale * (first + (scale[2] - first) * projection.weights[1]);
+                        if (divisor == 0) {
+                            return;
+                        }
+                        width = std::min(layer == 11 ? 0.2f : 0.05f, width / divisor);
+                    }
+                    // %7943..8012 和 %8936..9005。远景仅替换表面输入，区间仍读取近景高度。
+                    const auto distant = [&](TerrainProjectedTexture &texture, std::uint32_t channel) {
+                        return terrain_world_texture_sample(texture, expanded, x, z, lane, 0.05f, 0.01f, channel);
+                    };
+                    const auto mix_distance = [&](float near_value, float far_value) {
+                        return near_value + (far_value - near_value) * distance_blend;
+                    };
+                    auto level = terrain_height_interval(stage.surface.center, width, *height);
+                    float raw = 1.0f, weight = 1.0f;
+                    if (blend) {
+                        const auto mask = terrain_composition_mask(masks, layer, world);
+                        if (!mask) {
+                            return;
+                        }
+                        raw = static_cast<float>(*mask);
+                        if (stage.overlay) {
+                            // %17207..17245、%21677..21715、%32048..32086。分别读取 t49.R、t44.R、t35.B。
+                            const auto scale = layer == 33 ? 0.2f : 0.02f;
+                            const auto sampled = terrain_world_texture_sample(
+                                *stage.overlay, expanded, x, z, lane, scale, scale, layer == 33 ? 2 : 0);
+                            if (!sampled) {
+                                return;
+                            }
+                            raw = terrain_overlay_weight(raw, std::clamp((*sampled - 0.5f) + 0.5f, 0.0f, 1.0f));
+                        }
+                        if (stage.mask) {
+                            const auto density = terrain_stochastic_texture(*stage.mask, 0, projection, dx, dz);
+                            if (!density) {
+                                return;
+                            }
+                            if (distance_blend > 0) {
+                                const auto far_density = distant(*stage.distant_mask, 0);
+                                if (!far_density) {
+                                    return;
+                                }
+                                raw *= mix_distance(*density, *far_density);
+                            } else {
+                                raw *= *density;
+                            }
+                        }
+                        float gated = raw;
+                        if (layer == 4) {
+                            // %5728..5756、%6192..6227。即使高度权重为零也要写出 +236.G 的曲线。
+                            if (!stage.ao) {
+                                return;
+                            }
+                            const auto green = terrain_stochastic_texture(*stage.ao, 1, projection, dx, dz);
+                            if (!green || !std::isfinite(*green)) {
+                                return;
+                            }
+                            const auto g = *green;
+                            const auto curve = (g * g * 0.9388568401f + g * 0.05558085442f) + 0.009350292385f;
+                            auxiliary[lane] = static_cast<std::uint8_t>(std::clamp(curve, 0.0f, 1.0f) * 255.0f);
+                            gated = mip_level >= 3 ? raw : 0.0f;
+                        } else if (layer == 5) {
+                            // %6778..6825、%7487..7489。选择字使用曲线调制后、mip 门控前的值。
+                            const auto u = auxiliary[lane] * (1.0f / 255.0f);
+                            const auto curve = (u * 1.936325073f - u * u * 0.901270628f) - 0.03284491599f;
+                            raw *= std::clamp(curve, 0.0f, 1.0f);
+                            gated = mip_level < 3 ? raw : 0.0f;
+                        }
+                        if (layer == 11) {
+                            // %12823..12865。高度与端点分别累加。
+                            weight = raw;
+                            level = terrain_add_height(*prior.level, level, weight * masked->height);
+                        } else if (layer == 10 || layer == 12 || layer == 23) {
+                            // %24687..24688、%24807..24854。先截取新高度再插值，不读取 +64 或 +184。
+                            weight = std::clamp(raw, 0.0f, 1.0f);
+                            if (layer == 12) {
+                                // %13806..13819。用未映射的法线纹理 B，不能用高度区间主值。
+                                weight = terrain_threshold_weight(raw, *height);
+                            }
+                            level.value = std::clamp(level.value, -1.0f, 10.0f);
+                            level = terrain_linear_height(*prior.level, level, weight);
+                        } else {
+                            const auto [value, corrected] =
+                                terrain_corrected_height(*prior.level, level, gated, stage.exponent, gain);
+                            weight = corrected;
+                            level = terrain_linear_height(*prior.level, level, weight);
+                            level.value = value;
+                        }
+                        if (masked && layer != 11) {
+                            // %22931..22975。主高度与两个端点分别向较大值插值。
+                            const auto raised = [&](float old, float next) {
+                                return old + masked->height * (std::max(old, next) - old);
+                            };
+                            level = {raised(prior.level->value, level.value),
+                                raised(prior.level->lower, level.lower),
+                                raised(prior.level->upper, level.upper)};
+                        }
+                    }
+                    if (!std::isfinite(weight) || !std::isfinite(level.value)) {
+                        return;
+                    }
+                    if (!masked && layer != 10 && layer != 12 && layer != 23) {
+                        level.value = std::clamp(level.value, -1.0f, 10.0f);
+                    }
+                    state.level = terrain_half_height(level);
+                    ++coverage.compact_stage_lanes[index];
+                    if (stage.mode < 4) {
+                        terrain_update_blend_selection(selection,
+                            static_cast<std::uint8_t>(lane),
+                            stage.mode,
+                            raw,
+                            (layer == 10 || layer == 23) ? raw : weight);
+                    }
+                    const auto alpha = terrain_stochastic_texture(*stage.surface.height, 3, projection, dx, dz);
+                    if (!alpha || (blend && !prior.scalar)) {
+                        return;
+                    }
+                    auto value = *alpha;
+                    if (distance_blend > 0) {
+                        const auto far_alpha = distant(*stage.distant.detail, 3);
+                        if (!far_alpha) {
+                            return;
+                        }
+                        value = mix_distance(value, *far_alpha);
+                    }
+                    if (detail_active) {
+                        if (!stage.detail) {
+                            return;
+                        }
+                        const auto detail =
+                            terrain_world_texture_sample(*stage.detail, expanded, x, z, lane, frequency, frequency, 3);
+                        if (!detail) {
+                            return;
+                        }
+                        value += scalar_fade * (value * *detail * 2.0f - value);
+                    }
+                    if (layer == 11) {
+                        value *= *prior.scalar;
+                    }
+                    if (blend) {
+                        value = *prior.scalar + weight * (masked ? masked->scalar : 1.0f) * (value - *prior.scalar);
+                    }
+                    state.scalar = model::half_float(model::float_half(value));
+                    if (blend && !prior.optical) {
+                        return;
+                    }
+                    if (!stage.ao || !stage.colour || !stage.colour_weight ||
+                        (!colour_page && *stage.colour_weight != 0.0f)) {
+                        return;
+                    }
+                    const auto texture = terrain_layer_surface_sample(
+                        {stage.ao, stage.colour, stage.surface.height}, projection, dx, dz);
+                    if (!texture) {
+                        return;
+                    }
+                    auto optical = *texture;
+                    if (distance_blend > 0) {
+                        const auto r = distant(*stage.distant.detail, 0), g = distant(*stage.distant.detail, 1);
+                        const auto ao = distant(*stage.distant.ao, 0), opacity = distant(*stage.distant.colour, 3);
+                        if (!r || !g || !ao || !opacity) {
+                            return;
+                        }
+                        for (std::uint32_t c = 0; c < optical.colour.size(); ++c) {
+                            const auto pigment = distant(*stage.distant.colour, c);
+                            if (!pigment) {
+                                return;
+                            }
+                            optical.colour[c] = mix_distance(optical.colour[c], *pigment);
+                        }
+                        const auto nx = *r * 2.0f - 1.0f, nz = *g * 2.0f - 1.0f;
+                        const auto ny = std::sqrt(std::clamp(1.0f - (nx * nx + nz * nz), 0.0f, 1.0f));
+                        optical.normal = terrain_blend_normal(optical.normal, {nx, ny, nz}, distance_blend);
+                        optical.ao = mix_distance(optical.ao, *ao);
+                        optical.colour_alpha = mix_distance(optical.colour_alpha, *opacity);
+                    }
+                    if (layer == 18) {
+                        // %20289..20391，斜向坐标、原始高程和两种法线共同决定色带 U。
+                        if (!height_page || !source.noise || !source.palette) {
+                            return;
+                        }
+                        const auto elevation = height_page->sample(world, 0, 0);
+                        const auto slope = terrain_height_normal(*height_page, world);
+                        const auto noise =
+                            terrain_world_texture_sample(*source.noise, expanded, x, z, lane, 0.1f, 0.1f, 0);
+                        if (!elevation || !slope || !noise) {
+                            return;
+                        }
+                        const auto axis = (world[0] * 0.7410392165f - world[1] * 0.6714619398f) * 0.008381339721f;
+                        const auto vertical = *elevation * height_page->height_range * 0.03365999833f;
+                        const auto tilt = (1.0f - (*slope)[1]) * 0.164f + (1.0f - prior.optical->normal[1]);
+                        // %20410..20447。t23.R 同时选择色带的 V 和色调强度，t48 明确取零级。
+                        const auto amount = std::clamp(*noise, 0.0f, 1.0f);
+                        const asset::Vec2 coordinate{axis + vertical + tilt, 0.4f + amount * 0.019f};
+                        const auto strength = ((amount - 1.0f) * 0.901f + 1.0f) * 0.674f;
+                        for (std::uint32_t c = 0; c < optical.colour.size(); ++c) {
+                            const auto pigment = source.palette->sample(coordinate, {}, {}, c);
+                            if (!pigment) {
+                                return;
+                            }
+                            auto &channel = optical.colour[c];
+                            channel += strength * (channel * (*pigment - 0.786f) * 2.0f - channel);
+                        }
+                    }
+                    if (stage.tint) {
+                        // %22606..22638。去饱和与乘色在 ColorMap 叠加之前。
+                        auto &rgb = optical.colour;
+                        const auto grey = rgb[0] * 0.2125999928f + rgb[1] * 0.715200007f + rgb[2] * 0.07220000029f;
+                        for (std::size_t c = 0; c < rgb.size(); ++c) {
+                            const auto tinted = (rgb[c] + (grey - rgb[c]) * stage.desaturate) * (*stage.tint)[c];
+                            rgb[c] += tinted - rgb[c];
+                        }
+                    }
+                    if (*stage.colour_weight != 0.0f) {
+                        const auto map = colour_page->sample(world);
+                        if (!map) {
+                            return;
+                        }
+                        for (std::size_t channel = 0; channel < optical.colour.size(); ++channel) {
+                            auto &component = optical.colour[channel];
+                            component = terrain_overlay_weight(component, (*map)[channel], *stage.colour_weight);
+                        }
+                    }
+                    if (stage.modulation) {
+                        // %11849..11878 和 %31938..31975。在原始颜色叠加之后、细节之前调制。
+                        const auto scale = layer == 33 ? 0.05f : 0.03f;
+                        const auto channel = terrain_world_texture_sample(
+                            *stage.modulation, expanded, x, z, lane, scale, scale, layer == 33 ? 1 : 0);
+                        if (!channel) {
+                            return;
+                        }
+                        const auto factor = layer == 33 ? *channel * 0.5f : *channel;
+                        const auto strength = layer == 33 ? 0.5f : 0.35f;
+                        for (auto &component : optical.colour) {
+                            component += (component * factor - component) * strength;
+                        }
+                    }
+                    // %1348..1365。在局部 XZ 上加有符号细节，不提前归一化或重建 Y。
+                    if (detail_active) {
+                        const auto detail = [&](std::uint32_t channel) {
+                            return terrain_world_texture_sample(
+                                *stage.detail, expanded, x, z, lane, frequency, frequency, channel);
+                        };
+                        const auto r = detail(0), g = detail(1), b = detail(2);
+                        if (!r || !g || !b) {
+                            return;
+                        }
+                        for (auto &component : optical.colour) {
+                            component += colour_fade * (component * *b * 2.0f - component);
+                        }
+                        optical.normal[0] += normal_fade * (*r * 2.0f - 1.0f);
+                        optical.normal[2] += normal_fade * (*g * 2.0f - 1.0f);
+                    }
+                    const auto &previous = blend ? *prior.optical : terrain_initial_surface;
+                    if (layer == 11) {
+                        // %12682..12898。颜色采用补数乘积，AO 和颜色 A 则直接相乘。
+                        for (std::size_t c = 0; c < optical.colour.size(); ++c) {
+                            optical.colour[c] = 1.0f - (1.0f - optical.colour[c]) * (1.0f - previous.colour[c]);
+                        }
+                        optical.ao *= previous.ao;
+                        optical.colour_alpha *= previous.colour_alpha;
+                    }
+                    auto shared =
+                        terrain_mix_surface_channels(previous, optical, weight * (masked ? masked->colour : 1.0f));
+                    if (masked) {
+                        // %22980..23023。AO 与颜色 A 有独立权重。
+                        const auto mix = [&](float old, float next, float factor) {
+                            return model::half_float(model::float_half(old + weight * factor * (next - old)));
+                        };
+                        shared.ao = mix(previous.ao, optical.ao, masked->ao);
+                        shared.colour_alpha = mix(previous.colour_alpha, optical.colour_alpha, masked->alpha);
+                    }
+                    if (layer == 11) {
+                        shared.normal = previous.normal;
+                        shared.normal[0] += optical.normal[0] * (weight * masked->normal);
+                        shared.normal[2] += optical.normal[2] * (weight * masked->normal);
+                        shared.normal = terrain_half_normal(shared.normal);
+                    } else {
+                        shared.normal = terrain_half_normal(terrain_blend_normal(
+                            previous.normal, optical.normal, weight * (masked ? masked->normal : 1.0f)));
+                    }
+                    shared.normal_alpha = *state.scalar;
+                    state.optical = shared;
+                });
+            }
+            // 第 39 层 %34452..34677 不写回高度，仅用修正后的权重修改标量和选择字。
+            const auto next = terrain_height_interval(source.center, source.width, 0.5f);
+            const auto finish = [&](std::uint32_t lane) {
+                auto &state = lanes[lane];
+                const auto world = terrain_lane_position(expanded, x, z, lane);
+                if (!state.optical || !state.level || !state.scalar) {
+                    return;
+                }
+                auto shared = *state.optical;
+                if (finish_scalar) {
+                    const auto mask = terrain_composition_mask(masks, 39, world);
+                    if (!mask) {
+                        return;
+                    }
+                    const auto raw = static_cast<float>(*mask);
+                    const auto weight =
+                        terrain_corrected_height(*state.level, next, raw, source.exponent, source.gain).second;
+                    if (!std::isfinite(weight)) {
+                        return;
+                    }
+                    const auto before = selection.bytes[lane];
+                    if (source.layer_mode < 4) {
+                        terrain_update_blend_selection(
+                            selection, static_cast<std::uint8_t>(lane), source.layer_mode, raw, weight);
+                    }
+                    ++coverage.height_selection_lanes;
+                    coverage.height_selection_changed += selection.bytes[lane] != before;
+                    coverage.corrected_weights += weight != raw;
+                    if (!source.scalar || !source.scalar_weight) {
+                        return;
+                    }
+                    const auto old = *state.scalar;
+                    const auto updated = model::half_float(
+                        model::float_half(old + weight * *source.scalar_weight * (*source.scalar - old)));
+                    if (!std::isfinite(updated)) {
+                        return;
+                    }
+                    ++coverage.scalar_lanes;
+                    coverage.scalar_changes += updated != old;
+                    shared.normal_alpha = updated;
+                } else {
+                    ++coverage.compact_without_finish;
+                }
+                ++coverage.compact_optical_lanes;
+                if (!height_page) {
+                    return;
+                }
+                auto lane_wetness = wetness[lane];
+                if (derived_lanes & (std::uint64_t{1} << lane)) {
+                    if (!colour_page || !generated || !(*generated)[lane] ||
+                        !terrain_compact_derived_surface(inputs,
+                            source,
+                            range,
+                            *(*generated)[lane],
+                            selection.bytes[lane],
+                            *height_page,
+                            *colour_page,
+                            masks,
+                            expanded,
+                            x,
+                            z,
+                            lane,
+                            mip_level,
+                            shared,
+                            *state.level,
+                            lane_wetness,
+                            coverage)) {
+                        return;
+                    }
+                }
+                // %44100..44128、%44204..44211、%44356..44367。第 42 层更新共享字 %448 的低两字节。
+                TerrainSecondaryNormal secondary_normal = neutral_secondary_normal;
+                float inner_retention = 1.f;
+                if (generated) {
+                    const auto &stamp = (*generated)[lane];
+                    if (!stamp) {
+                        return;
+                    }
+                    secondary_normal = {stamp->direction_and_normal[0], stamp->direction_and_normal[1]};
+                    inner_retention = 1.f - std::clamp(stamp->height_and_inner[1], 0.f, 1.f);
+                }
+                asset::Vec2 detail;
+                auto normal =
+                    terrain_composed_world_normal(*height_page, shared.normal, world, false, secondary_normal, &detail);
+                if (!normal) {
+                    return;
+                }
+                ++coverage.compact_normal_lanes;
+                if (coverage.compact_witness.empty()) {
+                    coverage.compact_witness = std::format(
+                        "XZ ({}, {}), shared RGB ({}, {}, {}), AO {}, scalar {}, colour alpha {}, world normal ({}, {}, {})",
+                        world[0],
+                        world[1],
+                        shared.colour[0],
+                        shared.colour[1],
+                        shared.colour[2],
+                        shared.ao,
+                        shared.normal_alpha,
+                        shared.colour_alpha,
+                        (*normal)[0],
+                        (*normal)[1],
+                        (*normal)[2]);
+                }
+                if (!colour_page) {
+                    return;
+                }
+                // %43625..43714。有效额外颜色页的 R 不超过 0.01 时，三个水位因子均乘零。
+                const auto red = additional_colour.red(world);
+                coverage.compact_colour_samples += red.has_value();
+                const auto gated = red && *red <= 0.01f;
+                coverage.compact_colour_gated += gated;
+                float colour_amount = 0, smooth_amount = 0, retention = 1;
+                const auto resolve_water = [&]() {
+                    const auto primary = height_page->sample(world, 0, 0);
+                    const auto secondary = auxiliary_height.sample(world);
+                    if (!primary || !secondary) {
+                        return false;
+                    }
+                    ++coverage.compact_height_pairs;
+                    // 83ee2324 %43597、%43715..43894。第 39 层不回写共享高度。
+                    // t21.A 夹取后最低贡献 -0.03，像素散列最多扣 0.02。下界足够时，
+                    // 三个水位因子均为零，与额外颜色页的取值无关。
+                    const auto noise = source.water
+                        ? terrain_world_texture_sample(*source.water, expanded, x, z, lane, 0.3711f, 0.3711f, 3)
+                        : std::nullopt;
+                    coverage.compact_noise_samples += noise.has_value();
+                    if (!bias) {
+                        return false;
+                    }
+                    const auto offset = noise ? std::clamp(*noise, 0.0f, 1.0f) * 0.06f - 0.03f : 0.0f;
+                    const auto height = (state.level->value - *bias) * 1.8f + *primary * height_page->height_range;
+                    const auto water = *secondary;
+                    const auto lower = (height + (noise ? offset : -0.03f)) - 0.02f - water;
+                    const auto upper = (height + (noise ? offset : 0.03f)) - water;
+                    ++coverage.compact_height_intervals;
+                    coverage.compact_min_relative = std::min(coverage.compact_min_relative, lower);
+                    coverage.compact_max_relative = std::max(coverage.compact_max_relative, upper);
+                    // %43712..43714、%43890..43894、%44022..44027、%44234..44240。
+                    if (lower > 0.06f) {
+                        return true;
+                    }
+                    if (!red) {
+                        return false;
+                    }
+                    const auto gate = std::clamp((*red - 0.01f) * 1073741824.0f, 0.0f, 1.0f);
+                    if (upper < -0.03f) {
+                        colour_amount = gate;
+                        smooth_amount = std::min(gate, 1.0f - gate);
+                        retention = 1.0f - gate;
+                        return true;
+                    }
+                    if (!noise) {
+                        return false;
+                    }
+                    const auto distance = (height + offset) - terrain_water_jitter(seed, x, z, lane) - water;
+                    colour_amount = std::clamp((distance - 0.06f) * -50.0f, 0.0f, 1.0f) * gate;
+                    retention = 1.0f - std::clamp((distance - 0.03f) * -0x1.0aaaacp+4f, 0.0f, 1.0f) * gate;
+                    smooth_amount =
+                        std::min(retention, std::clamp((distance - 0.05f) * -0x1.0aaaaap+5f, 0.0f, 1.0f) * gate);
+                    return true;
+                };
+                if (!gated && !resolve_water()) {
+                    return;
+                }
+                float darken = colour_amount;
+                float pool_depth = 0;
+                if (lane_wetness) {
+                    // %43540..43624、%43912..44047。%44016..44031 在坡度门后乘第 42 层内部权重的补数。
+                    const auto ground = terrain_height_normal(*height_page, world);
+                    if (!bias || !source.wetness_noise || !ground) {
+                        return;
+                    }
+                    asset::Vec3 root;
+                    for (std::uint32_t i = 0; i < root.size(); ++i) {
+                        const auto channel =
+                            terrain_world_texture_sample(*source.wetness_noise, expanded, x, z, lane, 0.1f, 0.1f, i);
+                        if (!channel) {
+                            return;
+                        }
+                        root[i] = *channel;
+                    }
+                    const auto angle = std::acos(std::min((*ground)[1], 1.0f));
+                    const auto slope = std::clamp((angle - 0.1745329201f) * -5.729578018f, 0.0f, 1.0f);
+                    const auto response = terrain_correct_displacement(
+                        *state.level, lane_wetness, root, slope, *bias, inner_retention * retention);
+                    const auto film = terrain_film_weights(response);
+                    darken = std::max(darken, film[0]);
+                    smooth_amount = std::min(retention, std::max(smooth_amount, film[1]));
+                    pool_depth = response.pool_depth;
+                    ++coverage.compact_wetness_finished;
+                }
+                if (darken > 0 || retention < 1 || smooth_amount > 0) {
+                    for (auto &channel : shared.colour) {
+                        const auto darkened = ((channel * channel - channel) * 0.15f + channel) * 0.9f;
+                        const auto mixed = (darkened - channel) * darken + channel;
+                        channel = (-0.1999999881f * colour_amount) * mixed + mixed;
+                    }
+                    const auto gloss = shared.normal_alpha;
+                    const auto target = std::min(gloss + 0.3f, std::max(gloss, 0.85f));
+                    shared.normal_alpha = (gloss + smooth_amount * (target - gloss)) * retention;
+                    if (retention == 0 && colour_amount == 1) {
+                        ++coverage.compact_submerged_lanes;
+                    } else {
+                        ++coverage.compact_transition_lanes;
+                    }
+                } else {
+                    ++coverage.compact_dry_lanes;
+                }
+                // %44048..44091、%44245..44272。颜色 A 参与水面吸收之后才把 AO 和 A 提到 1。
+                if (pool_depth > 0) {
+                    constexpr asset::Vec3 pool_colour{0.2677715719f, 0.201648578f, 0.117259562f};
+                    constexpr asset::Vec3 transmission{0.7649861574f, 0.7425713539f, 0.6976425052f};
+                    const auto absorption = 1.0f - std::exp2(pool_depth * -43.28085327f);
+                    const auto square = shared.colour_alpha * shared.colour_alpha;
+                    for (std::size_t c = 0; c < shared.colour.size(); ++c) {
+                        auto &value = shared.colour[c];
+                        const auto tint = (value + (pool_colour[c] - value) * absorption) * transmission[c];
+                        value = tint + (tint * square - tint) * 0.3f;
+                    }
+                    shared.normal_alpha = 0.95f;
+                    shared.ao = 1.0f;
+                    shared.colour_alpha = 1.0f;
+                    ++coverage.compact_pooled;
+                }
+                if (generated) {
+                    // %44257..44272、%44413..44414。共享字 %525 的 B 在积水混合后分别调制 AO 和颜色 A。
+                    const auto &stamp = *(*generated)[lane];
+                    coverage.compact_generated_stored += stamp != TerrainAlignedGeneratedState{};
+                    coverage.compact_generated_positive += stamp.coverage != 0;
+                    const auto mask = static_cast<float>(stamp.material_mask[2]) / 255.f;
+                    shared.ao += (mask * shared.ao - shared.ao) * 0.5f;
+                    shared.colour_alpha += (mask * shared.colour_alpha - shared.colour_alpha) * 0.25f;
+                }
+                shared.water_coverage = std::clamp(pool_depth * 100.0f, 0.0f, 1.0f);
+                if (!slice.raster_mask.empty()) {
+                    const auto [u, v] = terrain_lane_texel(lane);
+                    const auto px = x * terrain_group_side + u;
+                    const auto pz = z * terrain_group_side + v;
+                    if (slice.raster_mask[pz * terrain_tile_side + px]) {
+                        // e2eb35e4 %21..34 的 SV_Position 按 1/255 缩放。与合成器的线程坐标分开。
+                        const auto axis = [&](unsigned index, std::uint32_t pixel) {
+                            const auto uv = (static_cast<float>(pixel) + 0.5f) * 0x1.010102p-8f;
+                            return expanded[index] + uv * (expanded[index + 2] - expanded[index]);
+                        };
+                        const auto terrain_normal = terrain_height_normal(*height_page, {axis(0, px), axis(1, pz)});
+                        if (!terrain_normal) {
+                            return;
+                        }
+                        // e2eb35e4 Target0.A 为 1。83ee2324 %44387..44407 对 t4 至 t7 取完整表面。
+                        // u4 的局部法线和扩展字节不参与这次覆盖。
+                        shared.colour = {0.5f, 0.5f, 0.5f};
+                        shared.normal_alpha = 0.5f;
+                        shared.water_coverage = 0.5f;
+                        shared.ao = 1.f;
+                        shared.colour_alpha = 1.f;
+                        *normal = terrain_unit_direction(*terrain_normal);
+                        ++slice.compact_raster_texels;
+                    }
+                }
+                store_terrain_surface_sample(
+                    slice, expanded, x, z, lane, *normal, &shared, extended_virtual_texture ? &detail : nullptr);
+            };
+            for (std::uint32_t lane = 0; lane < count; ++lane) {
+                if (!(clipped & (std::uint64_t{1} << lane))) {
+                    finish(lane);
+                }
+            }
+        }
+
+        /** @brief 核对裁剪项引用的文件生成四边形、图元和图层声明。 */
+        bool matches_generated_layer(const TerrainClipPair *geometry,
+            const TerrainDecalSource &decals,
+            std::span<const FileTerrainDecal> generated,
+            std::uint64_t bit) {
+            const bool valid_instance = geometry && geometry->instance >= decals.projected.size() &&
+                geometry->instance - decals.projected.size() < generated.size() && geometry->first_vertex % 3 == 0 &&
+                geometry->first_vertex / 3 < FileTerrainDecal::triangles.size();
+            const auto *source = valid_instance ? &generated[geometry->instance - decals.projected.size()] : nullptr;
+            return source && source->material == geometry->material && (source->layers & bit);
+        }
+
+        /** @brief 核对一条合成记录涉及的图层与几何实例声明。 */
+        bool terrain_range_declarations(std::uint8_t layer,
+            const std::optional<TerrainFieldValues> &layer_fields,
+            const TerrainClipPair *pair,
+            const TerrainDecalInputs &decal_inputs,
+            const TerrainDecalSource &decals,
+            std::uint64_t derived_layers,
+            TerrainCompositionCoverage &coverage) {
+            auto available = layer_fields && !layer_fields->ambiguous;
+            if (!pair) {
+                coverage.ordinary += available;
+            } else if (pair->instance < decal_inputs.baked.size()) {
+                available &= !decal_inputs.baked[pair->instance].ambiguous;
+                if (available) {
+                    ++coverage.baked;
+                    coverage.baked_records.insert(decals.projected[pair->instance].source_record);
+                }
+            } else if (derived_layers & (std::uint64_t{1} << layer)) {
+                coverage.derived += available;
+            } else {
+                const auto instance = decal_inputs.templates.find(pair->material);
+                available &=
+                    instance != decal_inputs.templates.end() && instance->second && !instance->second->ambiguous;
+                if (available) {
+                    ++coverage.templates;
+                    coverage.template_keys.insert(pair->material);
+                }
+            }
+            return available;
+        }
+
         /** @brief 在合成读取顺序绑定范围元素的根、图层及当前几何声明。 */
         void bind_terrain_composition_range(const TerrainInitialBin &range,
             const TerrainLayerInputs &inputs,
@@ -16081,10 +20826,192 @@ namespace qcodex::asset_readers::frostbite {
             std::uint32_t x,
             std::uint32_t z,
             std::optional<float> damp_surface_bias,
+            TerrainAdditionalColour &additional_colour,
+            const TerrainWaterHeight &auxiliary_height,
             TerrainAlignedPrimaryState *primary_state,
+            std::uint64_t raster_lanes,
             TerrainCompositionCoverage &coverage,
             TerrainDynamicPageCoverage &page_coverage) {
             if (!range.size) {
+                return;
+            }
+            if (inputs.layout.compact_layers) {
+                // t12 从列表尾向前消费，三角形层先计算 64 个线程的有效位，未核验的着色写回保持缺失。
+                bool bound = inputs.root && !inputs.root->ambiguous;
+                std::optional<TerrainAlignedGeneratedLanes> stamps;
+                std::array<std::uint8_t, terrain_group_side * terrain_group_side> wetness{};
+                std::uint64_t evaluated = 0;
+                std::uint64_t clipped = 0;
+                std::uint64_t selected = 0;
+                for (auto i = range.size; i != 0; --i) {
+                    const auto layer = range.layers[i - 1];
+                    const auto bit = std::uint64_t{1} << layer;
+                    const auto *pair = range.geometry[i - 1];
+                    selected |= bit;
+                    bound &= terrain_range_declarations(
+                        layer, inputs.layers[layer], pair, decal_inputs, decals, derived_layers, coverage);
+                    if (inputs.layout.triangle_layers & bit) {
+                        if (!pair) {
+                            bound = false;
+                            continue;
+                        }
+                        ++coverage.triangle_pairs;
+                        const auto lanes = terrain_triangle_lanes(pair->triangle, expanded, x, z);
+                        coverage.covered_lanes += std::popcount(lanes);
+                        if (layer == 10 && pair->instance < decal_inputs.projected_world.size() &&
+                            decal_inputs.projected_world[pair->instance]) {
+                            continue;
+                        }
+                        if (layer == 32 && pair->instance < decal_inputs.baked_tints.size() &&
+                            decal_inputs.baked_tints[pair->instance] &&
+                            decal_inputs.baked_tints[pair->instance]->blend.texture && decal_inputs.height_selection &&
+                            decal_inputs.height_selection->projected_tint_noise) {
+                            ++coverage.compact_projected_pairs[5];
+                            continue;
+                        }
+                        if (layer >= 27 && layer <= 31 && pair->instance < decal_inputs.projected_surfaces.size() &&
+                            (layer >= 29 ||
+                                (decal_inputs.height_selection &&
+                                    decal_inputs.height_selection->projected_mask_noise[layer - 27])) &&
+                            decal_inputs.projected_surfaces[pair->instance]) {
+                            ++coverage.compact_projected_pairs[layer - 27];
+                            continue;
+                        }
+                        if (layer == 40 && pair->instance < decal_inputs.projected_wetness_sources.size()) {
+                            ++coverage.compact_wetness_pairs;
+                            const auto &input = decal_inputs.projected_wetness_sources[pair->instance];
+                            const auto &projection = decals.projected[pair->instance];
+                            const auto triangle = pair->first_vertex / 3;
+                            if (input && input->texture && input->texture->complete_2d(98) &&
+                                triangle < projection.surface_vertices.size()) {
+                                evaluated |= sample_baked_wetness(*input,
+                                    pair->triangle,
+                                    projection.surface_vertices[triangle],
+                                    expanded,
+                                    x,
+                                    z,
+                                    lanes & ~clipped,
+                                    wetness,
+                                    clipped);
+                                continue;
+                            }
+                        }
+                        if (layer == 42 && pair->instance >= decals.projected.size() &&
+                            pair->instance - decals.projected.size() < generated.size() &&
+                            pair->first_vertex % 3 == 0 &&
+                            pair->first_vertex / 3 < FileTerrainDecal::triangles.size()) {
+                            const auto &placement = generated[pair->instance - decals.projected.size()];
+                            const auto source = decal_inputs.aligned_generated_inputs.find(pair->material);
+                            if (placement.material == pair->material && (placement.layers & bit) &&
+                                source != decal_inputs.aligned_generated_inputs.end()) {
+                                if (!stamps) {
+                                    stamps.emplace().fill(TerrainAlignedGeneratedState{});
+                                }
+                                terrain_aligned_generated_bin(source->second,
+                                    decal_inputs.aligned_generated_textures,
+                                    placement,
+                                    *pair,
+                                    expanded,
+                                    x,
+                                    z,
+                                    lanes & ~clipped,
+                                    *stamps,
+                                    coverage.generated_samples);
+                                continue;
+                            }
+                        }
+                        ++coverage.compact_missing_pairs[layer];
+                        clipped |= lanes;
+                    }
+                }
+                coverage.ready_bins += bound;
+                coverage.missing_bins += !bound;
+                if (bound) {
+                    if (terrain_compact_sequence(range, inputs.layout.triangle_layers, derived_layers)) {
+                        // %34859..34889 对所有覆盖图元依次截断，终端读取最后一个共享字节。
+                        for (auto bits = evaluated & ~clipped; bits; bits &= bits - 1) {
+                            const auto lane = std::countr_zero(bits);
+                            ++coverage.compact_wetness_lanes;
+                            if (wetness[lane]) {
+                                ++coverage.compact_wetness_nonzero;
+                            }
+                        }
+                        const auto excluded = clipped | raster_lanes;
+                        std::uint64_t derived_lanes = 0;
+                        if (const auto derived = selected & compact_derived_layers) {
+                            ++coverage.compact_derived_bins;
+                            const auto *noise = decal_inputs.aligned_derived_noise;
+                            bool verified = noise && noise->complete_2d(80);
+                            // %37572、39367、40811、41947。零遮罩仅在高度幂为正时保留原高度。
+                            for (auto bits = derived & ~(std::uint64_t{1} << 47); bits && verified; bits &= bits - 1) {
+                                const auto index = std::countr_zero(bits);
+                                const auto &layer = inputs.layers[index];
+                                verified = layer && terrain_scalar(inputs.layout, *layer, 64).value_or(0.f) > 0.f;
+                                if (index == 43 || index == 44) {
+                                    const auto *height = decal_inputs.aligned_derived_height[index - 43];
+                                    verified &= height && height->complete_2d(98);
+                                }
+                            }
+                            for (auto bits = ~excluded; bits; bits &= bits - 1) {
+                                const auto lane = std::countr_zero(bits);
+                                if (verified &&
+                                    (!stamps ||
+                                        ((*stamps)[lane] && terrain_compact_inactive_surface(*(*stamps)[lane])))) {
+                                    ++coverage.compact_derived_inactive;
+                                } else {
+                                    derived_lanes |= std::uint64_t{1} << lane;
+                                }
+                            }
+                        }
+                        coverage.compact_clipped += std::popcount(clipped);
+                        ++coverage.height_selection_bins;
+                        coverage.compact_finish_bins += (selected & (std::uint64_t{1} << 39)) != 0;
+                        if (decal_inputs.height_selection) {
+                            terrain_compact_surface_bin(*decal_inputs.height_selection,
+                                inputs,
+                                decal_inputs,
+                                decals,
+                                range,
+                                wetness,
+                                stamps,
+                                derived_lanes,
+                                excluded,
+                                height_page,
+                                additional_colour,
+                                auxiliary_height,
+                                damp_surface_bias,
+                                extended_virtual_texture,
+                                colour_page,
+                                slice,
+                                mip_level,
+                                masks,
+                                expanded,
+                                x,
+                                z,
+                                coverage);
+                        }
+                    } else {
+                        auto remaining = selected & ~inputs.layout.triangle_layers;
+                        for (const auto id : compact_layer_ids) {
+                            remaining &= ~(std::uint64_t{1} << id);
+                        }
+                        for (const auto id : compact_scatter_layers) {
+                            remaining &= ~(std::uint64_t{1} << id);
+                        }
+                        for (const auto id : {21u, 22u, 34u, 35u, 36u, 38u, 39u}) {
+                            remaining &= ~(std::uint64_t{1} << id);
+                        }
+                        if (!remaining) {
+                            std::string order;
+                            for (std::size_t n = range.size; n > 0; --n) {
+                                order += std::format(" {}{}", range.geometry[n - 1] ? "T" : "", range.layers[n - 1]);
+                            }
+                            ++coverage.compact_missing_order[order];
+                        }
+                        ++coverage.compact_missing_layers[remaining];
+                    }
+                    ++coverage.layer_sets[selected];
+                }
                 return;
             }
             const auto *aligned_selectors = primary_state;
@@ -16111,13 +21038,7 @@ namespace qcodex::asset_readers::frostbite {
                 const auto *geometry = range.geometry[index];
                 if (inputs.layout.generated_samplers_clamp && (generated_surface_layers & bit)) {
                     // 派生层由同一个文件参考四边形进入裁剪列表，经共享字消费覆盖。
-                    const bool valid_instance = geometry && geometry->instance >= decals.projected.size() &&
-                        geometry->instance - decals.projected.size() < generated.size() &&
-                        geometry->first_vertex % 3 == 0 &&
-                        geometry->first_vertex / 3 < FileTerrainDecal::triangles.size();
-                    const auto *source =
-                        valid_instance ? &generated[geometry->instance - decals.projected.size()] : nullptr;
-                    const bool original = source && source->material == geometry->material && (source->layers & bit) &&
+                    const bool original = matches_generated_layer(geometry, decals, generated, bit) &&
                         (bit == generated_crater_layer || (derived_layers & bit));
                     optical_occurrences &= original;
                     normal_overlap |= !original;
@@ -16252,7 +21173,7 @@ namespace qcodex::asset_readers::frostbite {
                             return true;
                         }
                         if ((layer == 52 || layer == 53) && inputs.layers[layer] && !inputs.layers[layer]->ambiguous) {
-                            const auto exponent = terrain_scalar(inputs.layout, *inputs.layers[layer], 56);
+                            const auto exponent = terrain_scalar(inputs.layout, *inputs.layers[layer], 60);
                             return exponent && *exponent > 0.0f;
                         }
                     }
@@ -16417,26 +21338,8 @@ namespace qcodex::asset_readers::frostbite {
                 const auto layer = range.layers[i - 1];
                 const auto &layer_fields = inputs.layers[layer];
                 const auto *pair = range.geometry[i - 1];
-                auto available = layer_fields && !layer_fields->ambiguous;
-                if (!pair) {
-                    coverage.ordinary += available;
-                } else if (pair->instance < decal_inputs.baked.size()) {
-                    available &= !decal_inputs.baked[pair->instance].ambiguous;
-                    if (available) {
-                        ++coverage.baked;
-                        coverage.baked_records.insert(decals.projected[pair->instance].source_record);
-                    }
-                } else if (derived_layers & (std::uint64_t{1} << layer)) {
-                    coverage.derived += available;
-                } else {
-                    const auto instance = decal_inputs.templates.find(pair->material);
-                    available &=
-                        instance != decal_inputs.templates.end() && instance->second && !instance->second->ambiguous;
-                    if (available) {
-                        ++coverage.templates;
-                        coverage.template_keys.insert(pair->material);
-                    }
-                }
+                const auto available = terrain_range_declarations(
+                    layer, layer_fields, pair, decal_inputs, decals, derived_layers, coverage);
                 ready &= available;
                 const auto triangle = pair && (inputs.layout.triangle_layers & (std::uint64_t{1} << layer));
                 const auto mask = triangle ? terrain_triangle_lanes(pair->triangle, expanded, x, z) : ~std::uint64_t{0};
@@ -16841,9 +21744,9 @@ namespace qcodex::asset_readers::frostbite {
                                 z,
                                 mask,
                                 *aligned_generated,
-                                coverage);
+                                coverage.generated_samples);
                         } else {
-                            coverage.aligned_generated_unavailable += std::popcount(mask);
+                            coverage.generated_samples.unavailable += std::popcount(mask);
                             for (auto remaining = mask; remaining; remaining &= remaining - 1) {
                                 (*aligned_generated)[std::countr_zero(remaining)].reset();
                             }
@@ -17232,7 +22135,7 @@ namespace qcodex::asset_readers::frostbite {
                                 return;
                             }
                             const auto corrected =
-                                terrain_correct_displacement(*height, gate, {*r, *g, *b}, *slope, profile->bias);
+                                terrain_correct_displacement(*height, gate, {*r, *g, *b}, *slope, profile->bias, 1.0f);
                             coverage.displacement_gate_corrections += corrected.height != height->value;
                             if (corrected.pool_depth > 0.0f) {
                                 displaced_normals |= std::uint64_t{1} << lane;
@@ -17424,6 +22327,7 @@ namespace qcodex::asset_readers::frostbite {
             std::uint32_t layer,
             bool single,
             bool mixed_materials,
+            bool scatter,
             const ColourPages::Rect &bin,
             std::size_t &cursor,
             std::uint32_t &wanted,
@@ -17445,7 +22349,13 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     if (mixed_materials) {
                         if (selected_material && *selected_material != pair.material) {
-                            return false;
+                            // 17d7d966 的派生层只消费共享字。根层不截断时，可以逐纹素核对所有模板组序。
+                            const bool shared_projection =
+                                (layer == 40 && !single) || (single && layer >= 41 && layer <= 45);
+                            if (!scatter || !pair.material || !*selected_material || !shared_projection) {
+                                return false;
+                            }
+                            result.check_generated_order = true;
                         }
                         selected_material = pair.material;
                     }
@@ -17487,7 +22397,7 @@ namespace qcodex::asset_readers::frostbite {
             std::uint32_t z,
             TerrainInitialBin &result,
             const TerrainClipPrefix *clip = nullptr,
-            bool complete_candidate_mask = false) {
+            bool scatter = false) {
             auto wanted = contract.initial_wanted;
             std::size_t cursor = 0;
             for (auto present = patch.layers & ~std::uint64_t{1};
@@ -17496,7 +22406,8 @@ namespace qcodex::asset_readers::frostbite {
                 const auto bit = std::uint64_t{1} << layer;
                 present ^= bit;
                 const auto &input = contract.layers[layer];
-                if (!((input.output_usage | input.required_usage) & wanted)) {
+                const auto usage = input.output_usage | input.required_usage;
+                if (!(usage & wanted)) {
                     continue;
                 }
                 if ((contract.decal_layers | contract.additional_layers) & bit) {
@@ -17506,6 +22417,7 @@ namespace qcodex::asset_readers::frostbite {
                                 layer,
                                 (contract.additional_layers & bit) != 0,
                                 clip->mixed_generated_materials,
+                                scatter,
                                 terrain_bin(expanded, x, z),
                                 cursor,
                                 wanted,
@@ -17515,9 +22427,7 @@ namespace qcodex::asset_readers::frostbite {
                         }
                         continue;
                     }
-                    const auto unresolved = complete_candidate_mask ? 0 : contract.additional_layers;
-                    if ((decal_candidates | unresolved) & bit) {
-                        result.gap = TerrainInitialBinGap::clip_prefix;
+                    if ((decal_candidates | contract.additional_layers) & bit) {
                         return false;
                     }
                     continue;
@@ -17527,7 +22437,9 @@ namespace qcodex::asset_readers::frostbite {
                     result.gap = TerrainInitialBinGap::mask_footprint;
                     return false;
                 }
-                if (!*score && !(input.required_usage & wanted)) {
+                // 有分数时检查任一输出，无分数时只看强制位。
+                const auto required = *score ? usage : input.required_usage;
+                if (!(required & wanted)) {
                     continue;
                 }
                 result.layers[result.size] = static_cast<std::uint8_t>(layer);
@@ -17539,7 +22451,8 @@ namespace qcodex::asset_readers::frostbite {
                 wanted |= input.input_usage;
             }
             const auto &base = contract.layers.front();
-            if ((base.output_usage | base.required_usage) & wanted) {
+            const auto base_usage = base.output_usage | base.required_usage;
+            if (base_usage & wanted) {
                 const auto at = std::min(result.size, result.layers.size() - 1);
                 result.layers[at] = 0;
                 result.geometry[at] = nullptr;
@@ -17549,13 +22462,1571 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
+        /** @brief ee86b0f5 %46..88。按瓦片和页内序号读取前三行，转为场景列向量布局再加回原点。
+         * @note 文件预览直接遍历瓦片，不把文件顺序冒充 GPU 间接绘制顺序。
+         */
+        asset::SceneTransform scatter_transform(const TerrainScatterLayer25::Tile &tile, std::size_t index) {
+            const auto &record = tile.records[index];
+            auto local = identity;
+            for (std::size_t row = 0; row < 3; ++row) {
+                for (std::size_t col = 0; col < 4; ++col) {
+                    local[col * 4 + row] = model::half_float(record[row][col]);
+                }
+                local[12 + row] += tile.origin[row];
+            }
+            return local;
+        }
+
+        /** @brief 用独立散布库的材质加数结果绑定原始网格。文件预览与静态放置均使用首级 LOD。
+         * @note 未能准备全部表面、相机深度与阴影区段时不向场景发布部分几何。
+         */
+        bool bind_scatter_tiles(ContentRead &read,
+            BundleMaterials &materials,
+            const ScatterSources &sources,
+            std::span<const TerrainScatterLayer25::Tile> tiles,
+            const asset::SceneTransform &placement,
+            std::uint32_t partition,
+            asset::SceneGeometry &scene,
+            asset::AppearanceData &appearance,
+            diagnostics::Failure &failure) {
+            constexpr auto type = TerrainScatterLayer25::type_index;
+            if (type >= sources.meshes.size()) {
+                return unavailable_content(failure, "Scatter tile type exceeds the original database");
+            }
+            const auto &mesh = sources.meshes[type];
+            Body owner, resource;
+            if (!read.typed_body(sources.owner, mesh_asset_types, mesh.guid, owner, failure) ||
+                !read.body(owner.ref, mesh_set_type, mesh.resource, resource, failure)) {
+                return false;
+            }
+            asset::ModelGeometry geometry;
+            std::vector<MeshSectionSource> sections;
+            if (!mesh_geometry(read, resource, 0, geometry, failure, false, nullptr, &sections, true)) {
+                return false;
+            }
+            std::vector<asset::SceneTransform> transforms;
+            for (const auto &tile : tiles) {
+                if (read.stop().stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                if (tile.records.size() > 4096) {
+                    return unavailable_content(failure, "Scatter tile exceeds the 12-bit local instance index");
+                }
+                for (std::size_t i = 0; i < tile.records.size(); ++i) {
+                    transforms.push_back(compose(placement, scatter_transform(tile, i)));
+                }
+            }
+            std::vector<std::size_t> prepared;
+            std::size_t requested = 0;
+            bool surface = false;
+            for (std::size_t i = 0; i < geometry.meshes.size(); ++i) {
+                auto &part = geometry.meshes[i];
+                if (part.surface_index >= sections.size()) {
+                    return invalid_content(failure, "Scatter section index exceeds mesh declarations");
+                }
+                auto &source = sections[part.surface_index];
+                source.conditions.scatter_transform = true;
+                if (!source.surface && !source.depth && !source.shadow) {
+                    continue;
+                }
+                ++requested;
+                const auto match = std::ranges::find_if(mesh.sections, [&](const ScatterSection &row) {
+                    return row.lod == 0 && row.section == part.surface_index && row.base_key == source.compiled_key;
+                });
+                if (match == mesh.sections.end() || !match->compiled_key ||
+                    !sources.programs.contains(match->compiled_key)) {
+                    return unavailable_content(failure, "Scatter mesh section has no verified compiled material key");
+                }
+                const auto index = static_cast<std::uint32_t>(scene.meshes.size() + prepared.size());
+                part.material_slot = static_cast<std::uint32_t>(scene.material_keys.size() + prepared.size());
+                diagnostics::Failure issue;
+                if (!materials.bind(
+                        sources.owner, owner.ref, match->compiled_key, source, index, part, appearance, issue)) {
+                    if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                        issue.code != "ambiguous_dependency") {
+                        failure = std::move(issue);
+                        return false;
+                    }
+                    scene.diagnostics.push_back({"terrain_scatter_section_unavailable",
+                        localization::Text(std::format("Type {} section {}: ", type, part.surface_index)) +
+                            issue.message});
+                    continue;
+                }
+                const auto &binding = appearance.model_slots.back();
+                if (binding.diagnostic || !std::ranges::any_of(binding.vertex_candidates, [](const auto &v) {
+                    return v.selected && v.inputs && !v.diagnostic;
+                })) {
+                    const auto prefix =
+                        localization::Text(std::format("Type {} section {} ({} vertices, {} triangles): ",
+                            type,
+                            part.surface_index,
+                            part.positions.size(),
+                            part.triangles.size()));
+                    scene.diagnostics.push_back({"terrain_scatter_section_unavailable",
+                        prefix +
+                            (binding.diagnostic ? binding.diagnostic->message
+                                                : localization::Text("No prepared scatter vertex inputs"))});
+                    appearance.model_slots.pop_back();
+                    continue;
+                }
+                prepared.push_back(i);
+                surface |= source.surface;
+            }
+            scene.diagnostics.push_back({"terrain_scatter_mesh_preparation",
+                std::format("Type {} LOD 0, {} decoded placements, {}/{} sections prepared.",
+                    type,
+                    transforms.size(),
+                    prepared.size(),
+                    requested)});
+            if (!surface || prepared.size() != requested) {
+                return unavailable_content(failure, "Incomplete original scatter section bindings");
+            }
+            for (auto i : prepared) {
+                auto &part = geometry.meshes[i];
+                const auto index = static_cast<std::uint32_t>(scene.meshes.size());
+                scene.material_keys.push_back(std::move(geometry.material_keys.at(part.surface_index)));
+                scene.meshes.push_back(std::move(part));
+                for (const auto &world : transforms) {
+                    scene.instances.push_back({index, partition, world});
+                }
+            }
+            return true;
+        }
+
+        /** @brief %4161..4235、4408..4565。远景采用独立缩放的四元梯度，保留近景 B 参与高度过渡。 */
+        bool mix_scatter_distant(TerrainLayerSample &sample,
+            const TerrainLayerSurface &far,
+            const ColourPages::Rect &expanded,
+            unsigned x,
+            unsigned z,
+            unsigned lane,
+            float amount,
+            float frequency) {
+            const auto world = terrain_lane_position(expanded, x, z, lane);
+            const asset::Vec2 uv{world[0] * frequency, world[1] * frequency};
+            const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, .01f);
+            const auto normal = terrain_texture_normal(*far.detail, uv, dx, dz, {1.f, 0.f});
+            const auto smooth = far.detail->sample(uv, dx, dz, 3), alpha = far.colour->sample(uv, dx, dz, 3),
+                       ao = far.ao->sample(uv, dx, dz, 0);
+            if (!normal || !smooth || !alpha || !ao) {
+                return false;
+            }
+            const auto mix = [amount](float a, float b) {
+                return a + (b - a) * amount;
+            };
+            for (unsigned i = 0; i < 3; ++i) {
+                const auto value = far.colour->sample(uv, dx, dz, i);
+                if (!value) {
+                    return false;
+                }
+                sample.colour[i] = mix(sample.colour[i], *value);
+            }
+            sample.normal = terrain_blend_normal(sample.normal, *normal, amount);
+            sample.normal_alpha = mix(sample.normal_alpha, *smooth);
+            sample.colour_alpha = mix(sample.colour_alpha, *alpha);
+            sample.ao = mix(sample.ao, *ao);
+            return true;
+        }
+
+        /** @brief 同一纹素的半精度表面、高度区间与第 4 层写入的共享遮罩字节。 */
+        struct ScatterBaseSample {
+            TerrainFirstSurfaceSample surface = terrain_initial_surface;
+            TerrainHeightInterval interval{};
+            std::uint8_t intermediate = 0;
+        };
+
+        /** @brief %31631..32376 只读取根纹理、地形遮罩和前序表面，保留各层独立的光滑度权重。 */
+        std::optional<float> mix_scatter_weathering(ScatterBaseSample &state,
+            const TerrainDecalInputs &inputs,
+            const ColourPages::Rect &expanded,
+            unsigned x,
+            unsigned z,
+            unsigned lane,
+            unsigned id,
+            float mask) {
+            const auto &textures = inputs.scatter_weathering;
+            auto &surface = state.surface;
+            if (id == 38) {
+                if (!textures[0] || !textures[1]) {
+                    return {};
+                }
+                const auto weight = terrain_imperfection_weight(*textures[0], expanded, x, z, lane, mask, id);
+                if (!weight) {
+                    return {};
+                }
+                const auto target = terrain_imperfection_auxiliary_target(
+                    *textures[1], expanded, x, z, lane, surface, state.interval, *weight, 1.f);
+                if (!target) {
+                    return {};
+                }
+                terrain_mix_extended_mask(surface.extended_auxiliary, *target, *weight);
+                apply_imperfection_tint(surface, *weight);
+                return weight;
+            }
+            const bool first = id == 36;
+            auto *noise = textures[first ? 6 : 2];
+            auto *colour = textures[first ? 5 : 4];
+            if (!noise || !colour) {
+                return {};
+            }
+            const auto relief = std::clamp((state.interval.value - .03f) / -.03f, 0.f, 1.f);
+            mask += (mask * relief - mask) * (first ? .1f : 1.f);
+            const auto weight = terrain_imperfection_weight(*noise, expanded, x, z, lane, mask, id);
+            const auto sample = first ? terrain_world_texture_sample(*colour, expanded, x, z, lane, .1f, .02f, 0)
+                                      : terrain_world_texture_sample(*colour, expanded, x, z, lane, .005f, .005f, 3);
+            if (!weight || !sample) {
+                return {};
+            }
+            const auto vertical = surface.normal == asset::Vec3{} ? 0.f : terrain_unit_direction(surface.normal)[1];
+            const auto mix = [](float before, float after, float factor) {
+                return model::half_float(model::float_half(before + (after - before) * factor));
+            };
+            if (first) {
+                const auto red = *sample * 0x1.4d19dp-6f + 0x1.4f2d64p-5f;
+                const auto other = *sample * 0x1.8f0f04p-6f + 0x1.2e32cap-5f;
+                const auto influence = *weight + (*weight * vertical - *weight) * .48f;
+                for (unsigned i = 0; i < 3; ++i) {
+                    surface.colour[i] = mix(surface.colour[i], i == 0 ? red : other, influence);
+                }
+                surface.normal_alpha = mix(surface.normal_alpha, *sample * 0x1.1eb85p-3f + .1f, *weight * .5f);
+            } else {
+                if (!textures[3]) {
+                    return {};
+                }
+                const auto gloss = terrain_world_texture_sample(*textures[3], expanded, x, z, lane, .06f, .02f, 0);
+                if (!gloss) {
+                    return {};
+                }
+                const auto tint = 0x1.6e6f62p-1f - *sample * 0x1.2d2fep-1f;
+                const auto influence = 1.f + (vertical - 1.f) * .7f;
+                for (auto &c : surface.colour) {
+                    c = mix(c, c + (tint - c) * influence, *weight);
+                }
+                surface.normal_alpha = mix(surface.normal_alpha, .2f - *gloss * .1f, *weight * .25f);
+                surface.colour_alpha = mix(surface.colour_alpha, 1.f, *weight * .1f);
+            }
+            return weight;
+        }
+
+        /** @brief 17d7d966 非三角形表面层逐纹素更新共享 RGB、法线、遮蔽与两种 alpha。
+         *  @return 输入不完整则返回空值，调用者丢弃此纹素的中间结果。
+         */
+        std::optional<float> mix_scatter_base_layer(ScatterBaseSample &state,
+            const TerrainDecalInputs &inputs,
+            const TerrainCompositionMasks &masks,
+            TerrainCompositorColourPage &colour_page,
+            const ColourPages::Rect &expanded,
+            unsigned x,
+            unsigned z,
+            unsigned lane,
+            unsigned id,
+            float mip,
+            const std::optional<TerrainCompositionHeightPage> &height,
+            std::size_t &outside_map,
+            std::size_t &outside_mask,
+            std::optional<float> &selection_coverage) {
+            auto &surface = state.surface;
+            const auto attenuation = id == 2 ? std::clamp((5.f - mip) * .5f, 0.f, 1.f)
+                : id == 5                    ? std::clamp(4.f - mip, 0.f, 1.f)
+                                             : 1.f;
+            const auto world = terrain_lane_position(expanded, x, z, lane);
+            if (id && !masks.patch.samples[id]) {
+                return {};
+            }
+            const auto mask =
+                id ? terrain_composition_mask(masks, static_cast<std::uint8_t>(id), world) : std::optional{1.0};
+            if (!mask) {
+                ++outside_mask;
+                return {};
+            }
+            float weight = static_cast<float>(*mask);
+            if (id == 5) {
+                const auto intermediate = state.intermediate * 0x1.010102p-8f;
+                weight *= std::clamp(intermediate * 0x1.2dfcecp+0f - 0x1.ee37bp-4f, 0.f, 1.f);
+                selection_coverage = weight;
+                weight *= attenuation;
+            }
+            // %3713、6219、12664、13596、14541、16164、17609、22669、24192、29803、31583。
+            // 修正高度或距离衰减不会覆盖用于选择字的原始遮罩。
+            if (id == 2 || id == 4 || (id >= 10 && id <= 13) || id == 15 || id == 21 || id == 22 || id == 33 ||
+                id == 35) {
+                selection_coverage = weight;
+            }
+            if (attenuation == 0 || (weight == 0.f && id != 4 && id != 33)) {
+                return 0.f;
+            }
+            if (id >= 36 && id <= 38) {
+                return mix_scatter_weathering(state, inputs, expanded, x, z, lane, id, weight);
+            }
+            if (id == 1 || id == 3 || id == 6 || id == 7) {
+                auto *noise = inputs.scatter_noise[id == 1 ? 0 : id == 3 ? 1 : id - 4];
+                if (!noise) {
+                    return {};
+                }
+                const auto overlay = terrain_imperfection_weight(*noise, expanded, x, z, lane, weight, id);
+                if (!overlay) {
+                    return {};
+                }
+                weight = std::clamp(*overlay, 0.f, 1.f);
+                if (id == 3) {
+                    selection_coverage = weight;
+                }
+                if (weight == 0.f) {
+                    return 0.f;
+                }
+            }
+            const auto &layer = inputs.scatter_layers[id];
+            const auto &textures = inputs.scatter_surfaces[id];
+            const auto &colour = inputs.scatter_colours[id];
+            if (!textures || !colour) {
+                return {};
+            }
+            if (id == 23) {
+                if (!height || !inputs.scatter_slope || !inputs.scatter_slope->optics) {
+                    return {};
+                }
+                const auto &slope = *inputs.scatter_slope;
+                const auto rotation = inputs.scatter_slope_rotation;
+                const auto scale = slope.coordinate_scale;
+                const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, scale);
+                const auto sample =
+                    terrain_slope_sample(slope, *height, world, {world[0] * scale, world[1] * scale}, dx, dz, rotation);
+                if (!sample) {
+                    return {};
+                }
+                TerrainDynamicSurfaceLane result{surface};
+                apply_dynamic_slope_optics(*slope.optics,
+                    static_cast<std::uint8_t>(id),
+                    sample->uv_a,
+                    sample->uv_b,
+                    dx,
+                    dz,
+                    sample->blend,
+                    weight,
+                    result,
+                    &*colour);
+                const auto normal = terrain_slope_normal(slope, *sample, dx, dz, rotation, weight, surface.normal);
+                if (!result.surface || !normal) {
+                    return {};
+                }
+                surface = *result.surface;
+                surface.normal = *normal;
+                const auto delta = terrain_height_interval(slope.center, slope.width, sample->height);
+                state.interval =
+                    terrain_half_height(terrain_add_height(state.interval, delta, weight * slope.height_gain));
+                return weight;
+            }
+            if (id == 14) {
+                // %16227..16662 不读取高度参数。颜色来自 ColorMap 的 2.2 次幂和双采样 RGB。
+                if (!inputs.scatter_two_tap) {
+                    return {};
+                }
+                const auto &transform = *inputs.scatter_two_tap;
+                const auto scale = transform.scale[0];
+                const asset::Vec2 uv{world[0] * scale + transform.offset[0], world[1] * scale + transform.offset[1]};
+                const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, scale);
+                const auto taps = terrain_aligned_two_sample_projection(uv, .5f, transform.angle);
+                auto value = terrain_layer_surface_sample(*textures, taps, dx, dz);
+                if (!value) {
+                    return {};
+                }
+                const auto map = colour_page.sample(world, true);
+                if (!map) {
+                    ++outside_map;
+                    return {};
+                }
+                for (unsigned c = 0; c < 3; ++c) {
+                    const auto base = (*map)[c] > 0 ? std::exp2(std::log2((*map)[c]) * 2.2f) : 0.f;
+                    value->colour[c] = base + (base * value->colour[c] * 2.f - base) * .8f;
+                }
+                value->normal_alpha = (value->normal_alpha - .3f) * .5f + .3f;
+                value->ao = (value->ao - 1.f) * .3f + 1.f;
+                value->colour_alpha = 1.f;
+                weight = std::clamp(weight, 0.f, 1.f);
+                state.interval = terrain_half_height(terrain_linear_height(state.interval, {}, weight));
+                surface = terrain_mix_surface_channels(surface, *value, weight);
+                surface.normal = terrain_half_normal(terrain_blend_normal(surface.normal, value->normal, weight));
+                return weight;
+            }
+            if (!layer) {
+                return {};
+            }
+            const auto factor = layer->coordinate_scale;
+            const asset::Vec2 uv{world[0] * factor + layer->uv_offset[0], world[1] * factor + layer->uv_offset[1]};
+            const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, factor);
+            TerrainStochasticProjection projection;
+            const bool rotated_modulation = id == 21 || id == 22;
+            if (id == 33 || id == 34) {
+                projection = terrain_stochastic_projection(uv, aligned_layer49_scales);
+            } else if (rotated_modulation) {
+                projection = terrain_stochastic_projection(uv, scatter_projection_scales(id));
+            } else if (id == 13) {
+                if (!height) {
+                    return {};
+                }
+                const auto slope =
+                    terrain_slope_projection(*height, world, uv, factor, {0x1.fadaa8p-1f, 0.7f, 0.7f}, 0.f);
+                if (!slope) {
+                    return {};
+                }
+                projection = *slope;
+            } else {
+                projection = terrain_stochastic_projection(uv, id == 1 ? fixed_breakup_scales : base_projection_scales);
+            }
+            auto sample = terrain_layer_surface_sample(*textures, projection, dx, dz);
+            if (!sample) {
+                return {};
+            }
+            if (id == 33 || id == 34) {
+                TerrainAlignedLayerSurface source{};
+                source.scale = factor;
+                source.height_center = layer->center;
+                source.height_width = layer->width;
+                source.channel_gains = inputs.scatter_add_channels[id - 33];
+                const auto scale = terrain_blended_projection_scale(projection);
+                if (!source.channel_gains || !(scale * factor > 0.f)) {
+                    return {};
+                }
+                if (id == 33) {
+                    // %29381..29428 即便修正权重为零，仍以 +176 累加修正区间。
+                    const auto &correction = inputs.scatter_corrections[id];
+                    if (!correction) {
+                        return {};
+                    }
+                    source.height_exponent = correction->exponent;
+                    source.height_gain = correction->gain;
+                }
+                return apply_terrain_additive_surface(source,
+                    id == 33 ? TerrainAdditiveMode::corrected : TerrainAdditiveMode::screen,
+                    *sample,
+                    scale,
+                    weight,
+                    surface,
+                    state.interval);
+            }
+            if (id == 0) {
+                // %896..1095，五次双线性高度给出高程和坡度，t22.R 同时控制色带行与强度。
+                if (!height || !inputs.scatter_palette || !inputs.scatter_palette_noise) {
+                    return {};
+                }
+                if (!terrain_base_palette_colour(*sample,
+                        *height,
+                        {inputs.scatter_palette_noise, inputs.scatter_palette},
+                        expanded,
+                        x,
+                        z,
+                        lane,
+                        surface.normal[1],
+                        true)) {
+                    return {};
+                }
+            }
+            if (id == 2 || id == 11) {
+                weight = terrain_threshold_weight(weight, sample->height) * attenuation;
+                if (weight == 0.f) {
+                    return 0.f;
+                }
+            }
+            if (id == 3 || id == 24) {
+                weight =
+                    terrain_linear_transition_weight(TerrainTransitionProfile::height_overlay, weight, sample->height);
+                if (weight == 0.f) {
+                    return 0.f;
+                }
+            }
+            if (id == 24) {
+                // %25188、25274、25399、25440、26023..26057。+72.G 控制另一组共享字节，保留大于 1 的目标值到插值之后。
+                const auto green = terrain_stochastic_texture(*textures->ao, 1, projection, dx, dz);
+                if (!green || !std::isfinite(*green) || !surface.extended_auxiliary) {
+                    return {};
+                }
+                const auto target = 2.f * std::clamp((*green - 0x1.df3b64p-4f) / 0x1.c41894p-1f, 0.f, 1.f);
+                surface.extended_auxiliary =
+                    terrain_extended_auxiliary_byte(*surface.extended_auxiliary, target, weight);
+            }
+            if (id == 3 || id == 6 || id == 7 || id == 13) {
+                const auto amount = std::clamp(id == 7 ? mip - 2.f : (mip - (id == 6 ? 3.f : 2.f)) * .5f, 0.f, 1.f);
+                const auto &far = inputs.scatter_distant[id];
+                if (amount > 0 &&
+                    (!far ||
+                        !mix_scatter_distant(*sample,
+                            *far,
+                            expanded,
+                            x,
+                            z,
+                            lane,
+                            amount,
+                            id == 13      ? .05f
+                                : id == 7 ? .0125f
+                                          : .025f))) {
+                    return {};
+                }
+                if (id == 3) {
+                    sample->ao = std::clamp(sample->ao, 0.f, 1.f);
+                    sample->colour_alpha = std::clamp(sample->colour_alpha, 0.f, 1.f) * .5f + .5f;
+                }
+            }
+            auto width = layer->width;
+            if (id == 13 || id == 15 || id == 21) {
+                const auto scale = factor * terrain_blended_projection_scale(projection);
+                if (!(scale > 0)) {
+                    return {};
+                }
+                width = std::min(id == 13 ? .2f : id == 21 ? .3f : .05f, width / scale);
+            }
+            const auto next = terrain_height_interval(layer->center, width, sample->height);
+            if (id == 4) {
+                if (!inputs.scatter_fourth || !inputs.scatter_intermediate) {
+                    return {};
+                }
+                const auto green = terrain_stochastic_texture(*inputs.scatter_intermediate, 1, projection, dx, dz);
+                if (!green || !std::isfinite(*green)) {
+                    return {};
+                }
+                state.intermediate =
+                    terrain_extended_auxiliary_byte(state.intermediate, std::clamp(*green, 0.f, 1.f), 1.f);
+                weight *= std::clamp(mip - 3.f, 0.f, 1.f);
+            }
+            if (id == 4 || id == 10 || id == 12 || id == 13 || id == 15 || rotated_modulation || id == 35) {
+                const auto &response = id == 4 ? inputs.scatter_fourth : inputs.scatter_corrections[id];
+                if (!response) {
+                    return {};
+                }
+                auto gain = response->gain;
+                if (id == 10 || id == 13 || rotated_modulation) {
+                    // %12038..12050 仅在近景保留完整增益，mip 6 起固定为 0.01。
+                    const auto near_factor = std::clamp((6.f - mip) * .25f, 0.f, 1.f);
+                    const auto amount = near_factor > 0 ? std::exp2(std::log2(near_factor) * 4.f) : 0.f;
+                    gain = (gain - .01f) * amount + .01f;
+                }
+                weight = TerrainScatterLayer25::correct(state.interval, next, weight, response->exponent, gain);
+            } else {
+                state.interval = terrain_half_height(terrain_linear_height(state.interval, next, weight));
+            }
+            if (id == 4 || id == 9 || id == 10 || id == 13 || id == 15 || rotated_modulation) {
+                tint_scatter_rgb(sample->colour, *colour);
+            }
+            if (colour->colour_map_weight != 0.f) {
+                const auto map = colour_page.sample(world, true);
+                if (!map) {
+                    ++outside_map;
+                    return {};
+                }
+                for (unsigned channel = 0; channel < 3; ++channel) {
+                    sample->colour[channel] = terrain_overlay_weight(sample->colour[channel],
+                        (id == 7 || id == 35)       ? (*map)[0]
+                            : (id == 4 || id == 13) ? (*map)[channel] + ((*map)[0] - (*map)[channel]) * .5f
+                                                    : (*map)[channel],
+                        colour->colour_map_weight);
+                }
+            }
+            if (id == 7) {
+                // %9064..9095、9174..9185 在 ColorMap 之后用 +116 的 RG 调制三个颜色分量。
+                auto *modulation = inputs.scatter_colour_modulation[id];
+                if (!modulation) {
+                    return {};
+                }
+                const auto red = terrain_world_texture_sample(*modulation, expanded, x, z, lane, .02f, .02f, 0);
+                const auto green = terrain_world_texture_sample(*modulation, expanded, x, z, lane, .02f, .02f, 1);
+                if (!red || !green) {
+                    return {};
+                }
+                const auto gain = 1.25f * *red + .2f * *green;
+                for (auto &channel : sample->colour) {
+                    channel += (channel * gain - channel) * .4f;
+                }
+            }
+            if (rotated_modulation) {
+                // %21625..21721、%23205..23301。先旋转四元组各自的世界坐标，再取差分。
+                auto *texture = inputs.scatter_colour_modulation[id];
+                if (!texture) {
+                    return {};
+                }
+                const auto cosine = id == 21 ? 0x1.9a4b5ap-1f : 0x1.5ec658p-1f;
+                const auto sine = id == 21 ? 0x1.3245a4p-1f : -0x1.74f668p-1f;
+                const auto scale = id == 21 ? 0x1.4b0636p-7f : 0x1.436c8cp-7f;
+                const auto rotate = [&](unsigned n) {
+                    const auto point = terrain_lane_position(expanded, x, z, n);
+                    return asset::Vec2{
+                        (point[0] * cosine - point[1] * sine) * scale, (point[1] * cosine + point[0] * sine) * scale};
+                };
+                const auto position = rotate(lane);
+                const auto gradient = [&](unsigned bit) {
+                    const auto a = rotate(lane & ~bit), b = rotate(lane | bit);
+                    return asset::Vec2{b[0] - a[0], b[1] - a[1]};
+                };
+                const auto du = gradient(1), dv = gradient(2);
+                std::array<float, 4> channels;
+                for (unsigned c = 0; c < 4; ++c) {
+                    const auto value = texture->sample(position, du, dv, c);
+                    if (!value) {
+                        return {};
+                    }
+                    channels[c] = *value;
+                }
+                for (auto &channel : sample->colour) {
+                    channel = terrain_overlay_weight(channel, channels[0] * channels[1] * 2.f, .05f);
+                    channel += (channel * channels[3] - channel) * .3f;
+                    channel += (channel * channels[2] - channel) * .1f;
+                }
+            }
+            if (((id >= 11 && id <= 13) || rotated_modulation || id == 35) && mip < 7.f) {
+                // %13177..13203、13315..13329 与 %14054..14080、14241..14255。
+                auto *micro = inputs.scatter_micro_detail[id];
+                if (!micro) {
+                    return {};
+                }
+                const auto amount = 1.f - std::clamp((mip - 3.f) * .25f, 0.f, 1.f);
+                const auto frequency = id == 13 || rotated_modulation ? 3.f : 2.f;
+                const auto [du, dv] = terrain_world_gradients(expanded, x, z, lane, frequency);
+                const asset::Vec2 position{frequency * world[0], frequency * world[1]};
+                const auto red = micro->sample(position, du, dv, 0), green = micro->sample(position, du, dv, 1);
+                if (!red || !green) {
+                    return {};
+                }
+                if (id != 35) {
+                    const auto blue = micro->sample(position, du, dv, 2);
+                    if (!blue) {
+                        return {};
+                    }
+                    const auto tint = id == 13 ? amount * .75f : rotated_modulation ? amount * .5f : amount;
+                    for (auto &channel : sample->colour) {
+                        channel += tint * (channel * *blue * 2.f - channel);
+                    }
+                }
+                if (id == 13 || rotated_modulation) {
+                    const auto alpha = micro->sample(position, du, dv, 3);
+                    if (!alpha) {
+                        return {};
+                    }
+                    auto &smooth = sample->normal_alpha;
+                    smooth += amount * .5f * (smooth * *alpha * 2.f - smooth);
+                }
+                const auto normal_gain = id == 35 ? amount * .5f : amount;
+                sample->normal[0] += (*red * 2.f - 1.f) * normal_gain;
+                sample->normal[2] += (*green * 2.f - 1.f) * normal_gain;
+            }
+            surface = terrain_mix_surface_channels(surface, *sample, weight);
+            surface.normal = terrain_half_normal(terrain_blend_normal(surface.normal, sample->normal, weight));
+            return weight;
+        }
+
+        /** @brief 第 16..20 层只对重心测试命中的纹素写回。整组 UV 梯度在裁剪前求取。 */
+        std::optional<float> mix_scatter_projection(ScatterBaseSample &state,
+            const TerrainDecalInputs &inputs,
+            const TerrainCompositionMasks &masks,
+            TerrainCompositorColourPage &page,
+            const ColourPages::Rect &expanded,
+            unsigned x,
+            unsigned z,
+            unsigned lane,
+            const TerrainClipPair &pair,
+            const std::array<TerrainDecalProjection::SurfaceVertex, 3> &vertices,
+            const BakedTextureSample &projected,
+            std::size_t &outside_map,
+            std::size_t &outside_mask,
+            std::optional<float> &selection_coverage) {
+            const auto id = pair.layer;
+            const auto index = pair.instance;
+            const auto world = terrain_lane_position(expanded, x, z, lane);
+            if (!masks.patch.samples[id]) {
+                return {};
+            }
+            if (id == 20) {
+                const auto &tint = *inputs.baked_tints[index];
+                if (!inputs.scatter_tint_noise) {
+                    return {};
+                }
+                const auto weight = terrain_baked_tint_weight(
+                    tint.blend, projected, inputs.scatter_tint_noise, 20, masks, expanded, x, z, lane);
+                if (!weight || !std::isfinite(*weight)) {
+                    return {};
+                }
+                apply_terrain_baked_tint(state.surface, tint, *weight);
+                return weight;
+            }
+            const auto raw = terrain_composition_mask(masks, static_cast<std::uint8_t>(id), world);
+            if (!raw) {
+                ++outside_mask;
+                return {};
+            }
+            auto weight = static_cast<float>(*raw);
+            if (weight == 0) {
+                return 0.f;
+            }
+            const auto &binding = *inputs.scatter_projected[index];
+            if (!binding.surface || !binding.colour) {
+                return {};
+            }
+            const auto &transform = binding.transform;
+            const auto &parameters = binding.displacement;
+            std::optional<TerrainLayerSample> sample;
+            if (id == 16) {
+                // %17674..17806 以世界 XZ 投影，只取几何覆盖，不乘烘焙顶点系数。
+                const auto factor = transform.scale[0], c = std::cos(transform.angle), sine = std::sin(transform.angle);
+                const auto u = world[0] * factor + transform.offset[0], v = world[1] * factor + transform.offset[1];
+                const auto projection = terrain_stochastic_projection(
+                    {u * c - v * sine, v * c + u * sine}, base_projection_scales, transform.angle);
+                const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, factor);
+                sample = terrain_layer_surface_sample(*binding.surface, projection, dx, dz);
+                weight = std::clamp(weight, 0.f, 1.f);
+            } else {
+                TerrainAlignedLayerSurface source{};
+                source.textures = *binding.surface;
+                source.projected_uv = transform;
+                source.opacity = binding.opacity;
+                // %18969..19005、19772..19817、20520..20556 的方向基底先 X 后带符号的 YZ 长度。
+                sample =
+                    terrain_baked_layer_surface_sample(source, projected, vertices, pair.triangle, world, weight, true);
+                if (!sample || !std::isfinite(weight)) {
+                    return {};
+                }
+                if (id == 17 || id == 19) {
+                    if (!binding.gains) {
+                        return {};
+                    }
+                    source.channel_gains = binding.gains;
+                    source.height_center = parameters.center;
+                    source.height_width = parameters.width;
+                    return apply_terrain_additive_surface(
+                        source, TerrainAdditiveMode::projected, *sample, 1.f, weight, state.surface, state.interval);
+                }
+            }
+            if (!sample || !binding.modulation) {
+                return {};
+            }
+            const auto next = terrain_height_interval(parameters.center, parameters.width, sample->height);
+            if (id == 18) {
+                selection_coverage = weight;
+                weight =
+                    TerrainScatterLayer25::correct(state.interval, next, weight, parameters.exponent, parameters.gain);
+            } else {
+                state.interval = terrain_half_height(terrain_linear_height(state.interval, next, weight));
+            }
+            if (weight == 0) {
+                return 0.f;
+            }
+            const auto colour = page.sample(world, true);
+            if (!colour) {
+                ++outside_map;
+                return {};
+            }
+            const auto frequency = id == 16 ? .03f : .06f;
+            const auto red =
+                terrain_world_texture_sample(*binding.modulation, expanded, x, z, lane, frequency, frequency, 0);
+            if (!red) {
+                return {};
+            }
+            tint_scatter_rgb(sample->colour, *binding.colour);
+            for (unsigned channel = 0; channel < 3; ++channel) {
+                auto &component = sample->colour[channel];
+                component = terrain_overlay_weight(component, (*colour)[channel], binding.colour->colour_map_weight);
+                component += (component * *red - component) * (id == 16 ? .35f : .5f);
+            }
+            state.surface = terrain_mix_surface_channels(state.surface, *sample, weight);
+            state.surface.normal =
+                terrain_half_normal(terrain_blend_normal(state.surface.normal, sample->normal, weight));
+            return weight;
+        }
+
+        /** @brief 17d7d966 与 ad67b0f9 的地表写入范围。按裁剪结果剔除纯散布层，
+         * 再按每个图元的重心覆盖区分同一分箱内不同纹素所需的输入。 */
+        struct ScatterSurfaceCoverage {
+            TerrainGeneratedSamples generated_samples;
+            std::size_t selector_missing = 0, selector_nonzero = 0;
+            std::size_t order_checked = 0, order_pending = 0;
+            std::array<std::size_t, 2> crack_evaluated{}, crack_positive{}, crack_missing{};
+            std::size_t projected_ready = 0, debris_samples = 0, debris_missing = 0;
+            std::array<std::size_t, 2> auxiliary_evaluated{}, auxiliary_positive{}, auxiliary_missing{};
+            std::size_t crack_inputs = 0, raised_inputs = 0, occlusion_inputs = 0;
+            std::map<std::uint64_t, std::size_t> sets;
+            std::size_t bins = 0, unbound = 0, raster = 0;
+            std::size_t base_texels = 0, mixed = 0, missing_page = 0;
+            static constexpr unsigned layer_count = 40;
+            std::size_t wet_texels = 0, stored = 0, damp = 0, pooled = 0, missing_terminal = 0, later = 0;
+            unsigned peak_wetness = 0;
+            std::array<std::size_t, layer_count> nonzero{}, missing{}, visited{};
+            std::size_t outside_map = 0, outside_mask = 0, nonzero_auxiliary = 0;
+            float min_ao = 1, max_ao = 0;
+            float min_mip = std::numeric_limits<float>::max(), max_mip = std::numeric_limits<float>::lowest();
+            /** @brief %364..374、%41288..41299 从裁剪列表尾部向前取层。第 0 层需要额外高度采样。 */
+            static bool starts_with_base(const TerrainInitialBin &list) {
+                if (list.variant_bits != 1 || !list.size) {
+                    return false;
+                }
+                const auto first = list.layers[list.size - 1];
+                return first < layer_count;
+            }
+            /** @brief 只收集已通过全部图层和终端校验的纹素，串行写回时再分配图集。 */
+            struct Pixel {
+                unsigned x, lane;
+                asset::Vec3 normal;
+                TerrainFirstSurfaceSample surface;
+                asset::Vec2 detail;
+            };
+
+            /** @brief %33748..37790。沿原生列表依次处理低字节和其补数，保留两层间的 FP16 写回。 */
+            bool mix_cracks(ScatterBaseSample &state,
+                const TerrainAlignedGeneratedState &stamp,
+                const TerrainDecalInputs &inputs,
+                const TerrainCompositionMasks &masks,
+                const TerrainCompositionHeightPage &height_page,
+                const ColourPages::Rect &expanded,
+                unsigned x,
+                unsigned z,
+                unsigned lane,
+                const TerrainGeneratedBlendSelection &selection,
+                std::uint64_t active) {
+                const auto bit = std::uint64_t{1} << lane;
+                if (!(selection.valid & bit)) {
+                    ++selector_missing;
+                    return false;
+                }
+                const auto &bytes = selection.bytes[lane];
+                selector_nonzero += (selection.nonzero & bit) != 0;
+                const auto world = terrain_lane_position(expanded, x, z, lane);
+                const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, 0.2f);
+                const auto apply = [&](unsigned route) {
+                    const auto &source = inputs.aligned_crack_surfaces[route];
+                    auto *noise = inputs.aligned_derived_noise;
+                    const auto id = static_cast<std::uint8_t>(41 + route);
+                    if (!source || !noise || !noise->complete_2d(80) || !masks.patch.samples[id]) {
+                        return false;
+                    }
+                    const auto mask = terrain_composition_mask(masks, id, world);
+                    const asset::Vec2 uv{world[0] * 0.2f, world[1] * 0.2f};
+                    const auto concrete = terrain_layer_surface_sample(
+                        source->concrete, terrain_aligned_two_sample_projection(uv, 1.3f), dx, dz);
+                    const auto red = terrain_world_noise(*noise, expanded, x, z, lane, route == 0 ? 0.319f : 0.115f);
+                    if (!mask || !concrete || !red) {
+                        return false;
+                    }
+                    const auto weights = terrain_crack_factors(route,
+                        bytes,
+                        stamp.coverage,
+                        stamp.height_and_inner[1],
+                        concrete->height,
+                        *red,
+                        static_cast<float>(*mask),
+                        0.f);
+                    if (!terrain_aligned_crack_primary(*source,
+                            stamp,
+                            weights,
+                            *concrete,
+                            route,
+                            bytes,
+                            world,
+                            dx,
+                            dz,
+                            terrain_world_gradients(expanded, x, z, lane, source->gravel_scale),
+                            state.surface,
+                            state.interval,
+                            route == 0 ? &height_page : nullptr)) {
+                        return false;
+                    }
+                    crack_positive[route] += weights.coverage > 0.f || weights.fine > 0.f;
+                    return true;
+                };
+                for (unsigned route = 0; route < 2; ++route) {
+                    if (!(active & (std::uint64_t{1} << (41 + route))) || bytes[0] == (route == 0 ? 0 : 255)) {
+                        continue;
+                    }
+                    if (!apply(route)) {
+                        ++crack_missing[route];
+                        return false;
+                    }
+                    ++crack_evaluated[route];
+                }
+                return true;
+            }
+
+            /** @brief %38343..38463、39554..39721 从同一低半字独立求两层权重，按列表顺序混合表面。 */
+            bool mix_auxiliary(ScatterBaseSample &state,
+                const TerrainAlignedGeneratedState &stamp,
+                const TerrainDecalInputs &inputs,
+                const TerrainCompositionMasks &masks,
+                const std::optional<TerrainCompositionHeightPage> &height,
+                TerrainCompositorColourPage &page,
+                const ColourPages::Rect &expanded,
+                unsigned x,
+                unsigned z,
+                unsigned lane,
+                float mip,
+                std::uint64_t active) {
+                const auto world = terrain_lane_position(expanded, x, z, lane);
+                const auto apply = [&](unsigned route) {
+                    const auto id = static_cast<std::uint8_t>(43 + route);
+                    const auto *section = masks.patch.samples[id];
+                    auto *breakup = inputs.aligned_auxiliary_breakup;
+                    if (!section || !breakup) {
+                        return false;
+                    }
+                    const auto mask = terrain_composition_mask(masks, id, world);
+                    const auto red = terrain_world_noise(*breakup, expanded, x, z, lane, 0x1.df3b64p-3f);
+                    const auto blue =
+                        terrain_world_texture_sample(*breakup, expanded, x, z, lane, 0x1.9c2268p+1f, 0x1.9c2268p+1f, 2);
+                    if (!mask || !red || !blue) {
+                        return false;
+                    }
+                    const auto weight = terrain_auxiliary_mask(route,
+                        stamp.height_and_inner[0],
+                        stamp.material_mask[3],
+                        *red,
+                        *blue,
+                        static_cast<float>(*mask));
+                    if (weight <= 0.f) {
+                        return true;
+                    }
+                    const auto &source = inputs.aligned_auxiliary_layers[route];
+                    auto *gradient = inputs.aligned_auxiliary_gradients[route];
+                    auto *noise = inputs.scatter_palette_noise;
+                    if (!source || !gradient || !noise || !noise->complete_2d(80) || !height) {
+                        return false;
+                    }
+                    const asset::Vec2 uv{
+                        world[0] * source->scale + source->offset[0], world[1] * source->scale + source->offset[1]};
+                    const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, source->scale);
+                    if (!terrain_auxiliary_primary(*source,
+                            gradient,
+                            noise,
+                            *height,
+                            page,
+                            expanded,
+                            x,
+                            z,
+                            lane,
+                            uv,
+                            dx,
+                            dz,
+                            route,
+                            weight,
+                            mip,
+                            state.surface,
+                            state.interval,
+                            true)) {
+                        return false;
+                    }
+                    ++auxiliary_positive[route];
+                    return true;
+                };
+                for (unsigned route = 0; route < 2; ++route) {
+                    if (!(active & (std::uint64_t{1} << (43 + route)))) {
+                        continue;
+                    }
+                    if (!apply(route)) {
+                        ++auxiliary_missing[route];
+                        return false;
+                    }
+                    ++auxiliary_evaluated[route];
+                }
+                return true;
+            }
+
+            /** @brief 归并独立行的逐层求值统计，分箱集合已在准备时按页累计。 */
+            void merge_samples(const ScatterSurfaceCoverage &row) {
+                generated_samples.merge(row.generated_samples);
+                order_checked += row.order_checked;
+                order_pending += row.order_pending;
+                selector_missing += row.selector_missing;
+                selector_nonzero += row.selector_nonzero;
+                projected_ready += row.projected_ready;
+                for (std::size_t route = 0; route < auxiliary_evaluated.size(); ++route) {
+                    crack_evaluated[route] += row.crack_evaluated[route];
+                    crack_positive[route] += row.crack_positive[route];
+                    crack_missing[route] += row.crack_missing[route];
+                    auxiliary_evaluated[route] += row.auxiliary_evaluated[route];
+                    auxiliary_positive[route] += row.auxiliary_positive[route];
+                    auxiliary_missing[route] += row.auxiliary_missing[route];
+                }
+                debris_samples += row.debris_samples;
+                debris_missing += row.debris_missing;
+                crack_inputs += row.crack_inputs;
+                raised_inputs += row.raised_inputs;
+                occlusion_inputs += row.occlusion_inputs;
+                base_texels += row.base_texels;
+                mixed += row.mixed;
+                missing_page += row.missing_page;
+                wet_texels += row.wet_texels;
+                stored += row.stored;
+                damp += row.damp;
+                pooled += row.pooled;
+                missing_terminal += row.missing_terminal;
+                later += row.later;
+                peak_wetness = std::max(peak_wetness, row.peak_wetness);
+                outside_map += row.outside_map;
+                outside_mask += row.outside_mask;
+                nonzero_auxiliary += row.nonzero_auxiliary;
+                min_ao = std::min(min_ao, row.min_ao);
+                max_ao = std::max(max_ao, row.max_ao);
+                min_mip = std::min(min_mip, row.min_mip);
+                max_mip = std::max(max_mip, row.max_mip);
+                for (std::size_t i = 0; i < layer_count; ++i) {
+                    nonzero[i] += row.nonzero[i];
+                    missing[i] += row.missing[i];
+                    visited[i] += row.visited[i];
+                }
+            }
+            void mix_base(const TerrainInitialBin &list,
+                std::span<const FileTerrainDecal> generated,
+                std::uint64_t derived_layers,
+                const TerrainDecalSource &decals,
+                const TerrainDecalInputs &inputs,
+                const TerrainCompositionMasks &masks,
+                std::optional<TerrainCompositorColourPage> &page,
+                const ColourPages::Rect &expanded,
+                unsigned x,
+                unsigned z,
+                float mip,
+                const std::optional<TerrainCompositionHeightPage> &height,
+                std::optional<float> bias,
+                std::vector<Pixel> &pixels) {
+                base_texels += 64;
+                min_mip = std::min(min_mip, mip);
+                max_mip = std::max(max_mip, mip);
+                if (!page) {
+                    missing_page += 64;
+                    return;
+                }
+                std::array<ScatterBaseSample, 64> states{};
+                // %213..226 与 %32558..32588。偏移 144 的湿度字节与偏移 704 的扩展遮罩独立。
+                std::array<std::uint8_t, 64> wetness{};
+                TerrainGeneratedBlendSelection selection{};
+                // %299 随层写回，41/42 之前的普通层、投影层共 25 个写入点。
+                const bool reads_selection = std::ranges::any_of(std::span(list.layers).first(list.size), [](auto id) {
+                    return id == 41 || id == 42;
+                });
+                std::optional<TerrainAlignedGeneratedLanes> stamps;
+                std::vector<TerrainGeneratedHit> hits;
+                std::uint64_t projected_lanes = 0;
+                std::uint64_t active_derived = 0;
+                std::uint64_t valid = UINT64_MAX, pending = 0;
+                for (auto i = list.size; i && valid; --i) {
+                    const auto id = list.layers[i - 1];
+                    if (id >= layer_count) {
+                        // %32713、%32986 只允许命中的纹素更新共享字。同一位置可能叠加多个生成图元。
+                        const auto *entry = list.geometry[i - 1];
+                        if (id == 40 && entry && entry->layer == id) {
+                            const auto hit = terrain_triangle_lanes(entry->triangle, expanded, x, z) & valid;
+                            if (!hit) {
+                                continue;
+                            }
+                            const auto source = inputs.aligned_generated_inputs.find(entry->material);
+                            if (source == inputs.aligned_generated_inputs.end() ||
+                                !matches_generated_layer(entry, decals, generated, std::uint64_t{1} << 40)) {
+                                pending |= hit;
+                                generated_samples.unavailable += std::popcount(hit);
+                                continue;
+                            }
+                            if (!stamps) {
+                                stamps.emplace().fill(TerrainAlignedGeneratedState{});
+                            }
+                            projected_lanes |= hit;
+                            terrain_aligned_generated_bin(source->second,
+                                inputs.aligned_generated_textures,
+                                generated[entry->instance - decals.projected.size()],
+                                *entry,
+                                expanded,
+                                x,
+                                z,
+                                hit,
+                                *stamps,
+                                generated_samples,
+                                list.check_generated_order ? &hits : nullptr);
+                            continue;
+                        }
+                        // 派生层只复用根层几何。裁剪保留首个图元，但遮罩读取第 40 层写出的共享字。
+                        const auto bit = id < 64 ? std::uint64_t{1} << id : 0;
+                        if ((inputs.scatter_unprojected_layers & bit) &&
+                            (!entry ||
+                                (entry->layer == id && (derived_layers & bit) &&
+                                    matches_generated_layer(entry, decals, generated, bit)))) {
+                            active_derived |= bit;
+                            continue;
+                        }
+                        pending = UINT64_MAX;
+                        break;
+                    }
+                    if (id == 8 || (id >= 25 && id <= 32)) {
+                        continue;
+                    }
+                    auto lanes = valid;
+                    const auto *pair = list.geometry[i - 1];
+                    std::array<BakedTextureSample, 64> projected;
+                    const std::array<TerrainDecalProjection::SurfaceVertex, 3> *vertices = nullptr;
+                    if ((id >= 16 && id <= 20) || id == 39) {
+                        if (!pair || pair->layer != id) {
+                            missing[id] += std::popcount(valid);
+                            return;
+                        }
+                        lanes &= terrain_triangle_lanes(pair->triangle, expanded, x, z);
+                        if (!lanes) {
+                            continue;
+                        }
+                        const auto index = pair->instance, triangle = pair->first_vertex / 3;
+                        const auto available = id == 39
+                            ? index < inputs.scatter_wetness.size() && inputs.scatter_wetness[index].has_value()
+                            : id == 20
+                            ? index < inputs.baked_tints.size() && inputs.baked_tints[index].has_value()
+                            : index < inputs.scatter_projected.size() && inputs.scatter_projected[index].has_value();
+                        if (!available || index >= decals.projected.size() || pair->first_vertex % 3 ||
+                            triangle >= decals.projected[index].surface_vertices.size()) {
+                            visited[id] += std::popcount(lanes);
+                            missing[id] += std::popcount(lanes);
+                            valid &= ~lanes;
+                            continue;
+                        }
+                        vertices = &decals.projected[index].surface_vertices[triangle];
+                        if (id == 39) {
+                            std::uint64_t unresolved = 0;
+                            const auto evaluated = sample_baked_wetness(*inputs.scatter_wetness[index],
+                                pair->triangle,
+                                *vertices,
+                                expanded,
+                                x,
+                                z,
+                                lanes,
+                                wetness,
+                                unresolved);
+                            visited[id] += std::popcount(lanes);
+                            missing[id] += std::popcount(unresolved);
+                            valid &= ~unresolved;
+                            for (auto bits = evaluated; bits; bits &= bits - 1) {
+                                nonzero[id] += wetness[std::countr_zero(bits)] != 0;
+                            }
+                            continue;
+                        }
+                        if (id != 16) {
+                            const auto &transform = id == 20 ? inputs.baked_tints[index]->blend.transform
+                                                             : inputs.scatter_projected[index]->transform;
+                            baked_texture_samples(pair->triangle, *vertices, transform, expanded, x, z, projected);
+                        }
+                    }
+                    const bool writes_selection =
+                        reads_selection && id < inputs.scatter_selection.size() && id != 14 && id != 24;
+                    std::optional<std::uint32_t> mode;
+                    if (writes_selection) {
+                        mode = pair ? inputs.scatter_instance_selection[pair->instance] : inputs.scatter_selection[id];
+                    }
+                    for (; lanes; lanes &= lanes - 1) {
+                        const auto lane = static_cast<unsigned>(std::countr_zero(lanes));
+                        ++visited[id];
+                        std::optional<float> selection_coverage;
+                        const auto weight = vertices ? mix_scatter_projection(states[lane],
+                                                           inputs,
+                                                           masks,
+                                                           *page,
+                                                           expanded,
+                                                           x,
+                                                           z,
+                                                           lane,
+                                                           *pair,
+                                                           *vertices,
+                                                           projected[lane],
+                                                           outside_map,
+                                                           outside_mask,
+                                                           selection_coverage)
+                                                     : mix_scatter_base_layer(states[lane],
+                                                           inputs,
+                                                           masks,
+                                                           *page,
+                                                           expanded,
+                                                           x,
+                                                           z,
+                                                           lane,
+                                                           id,
+                                                           mip,
+                                                           height,
+                                                           outside_map,
+                                                           outside_mask,
+                                                           selection_coverage);
+                        if (!weight) {
+                            ++missing[id];
+                            valid &= ~(1ull << lane);
+                            continue;
+                        }
+                        if (writes_selection) {
+                            if (!mode) {
+                                selection.valid &= ~(std::uint64_t{1} << lane);
+                            } else if (*mode < 4) {
+                                terrain_update_blend_selection(selection,
+                                    static_cast<std::uint8_t>(lane),
+                                    *mode,
+                                    selection_coverage.value_or(*weight),
+                                    *weight);
+                            }
+                        }
+                        nonzero[id] += *weight > 0.f;
+                    }
+                }
+                const auto finish = [&](ScatterSurfaceCoverage &stats,
+                                        unsigned lane,
+                                        const TerrainAlignedGeneratedState *stamp) -> std::optional<Pixel> {
+                    auto state = states[lane];
+                    auto wet = wetness[lane];
+                    const auto world = terrain_lane_position(expanded, x, z, lane);
+                    float inner = 0.f;
+                    std::uint8_t occlusion = 255;
+                    auto secondary = neutral_secondary_normal;
+                    if (projected_lanes & (1ull << lane)) {
+                        if (stamp) {
+                            stats.crack_inputs += stamp->coverage || stamp->height_and_inner[1] > 0.f;
+                            stats.raised_inputs += stamp->height_and_inner[0] > 0.f;
+                            stats.occlusion_inputs += stamp->material_mask[2] != 255;
+                        }
+                        if (!stamp || !std::isfinite(stamp->height_and_inner[0]) ||
+                            !std::isfinite(stamp->height_and_inner[1])) {
+                            ++stats.later;
+                            return std::nullopt;
+                        }
+                        inner = stamp->height_and_inner[1];
+                        occlusion = stamp->material_mask[2];
+                        if ((active_derived & (std::uint64_t{3} << 41)) && (stamp->coverage || inner > 0.f) &&
+                            (!height ||
+                                !stats.mix_cracks(state,
+                                    *stamp,
+                                    inputs,
+                                    masks,
+                                    *height,
+                                    expanded,
+                                    x,
+                                    z,
+                                    lane,
+                                    selection,
+                                    active_derived))) {
+                            ++stats.later;
+                            return std::nullopt;
+                        }
+                        // 低半字非正时 %38401、39625、39655 都为零，与 %39563 无关。
+                        if (stamp->height_and_inner[0] > 0.f &&
+                            !stats.mix_auxiliary(state,
+                                *stamp,
+                                inputs,
+                                masks,
+                                height,
+                                *page,
+                                expanded,
+                                x,
+                                z,
+                                lane,
+                                mip,
+                                active_derived)) {
+                            ++stats.later;
+                            return std::nullopt;
+                        }
+                        // %40291..40296 以 G 通道控制第 45 层的光学写回。%40322..40342 用 t22 的梯度。
+                        if ((active_derived & (std::uint64_t{1} << 45)) && stamp->material_mask[1]) {
+                            const auto [dx, dz] = terrain_world_gradients(expanded, x, z, lane, 0.1f);
+                            if (!inputs.aligned_debris_surface || !inputs.scatter_palette_noise ||
+                                !inputs.scatter_palette_noise->complete_2d(80) ||
+                                !terrain_aligned_debris_primary(*inputs.aligned_debris_surface,
+                                    *inputs.scatter_palette_noise,
+                                    world,
+                                    {world[0] * 0.1f, world[1] * 0.1f},
+                                    dx,
+                                    dz,
+                                    *stamp,
+                                    state.surface,
+                                    state.interval,
+                                    wet)) {
+                                ++stats.debris_missing;
+                                ++stats.later;
+                                return std::nullopt;
+                            }
+                            ++stats.debris_samples;
+                        }
+                        secondary = {stamp->direction_and_normal[0], stamp->direction_and_normal[1]};
+                        ++stats.projected_ready;
+                    }
+                    if (!height || !bias || !state.surface.extended_auxiliary) {
+                        ++stats.missing_terminal;
+                        return std::nullopt;
+                    }
+                    asset::Vec2 detail;
+                    // %41699..41818 中积水不替换主法线。%41707 取共享字低两字节。
+                    float ground_vertical = 0.f;
+                    const auto normal = terrain_composed_world_normal(
+                        *height, state.surface.normal, world, false, secondary, &detail, &ground_vertical);
+                    if (!normal) {
+                        ++stats.missing_terminal;
+                        return std::nullopt;
+                    }
+                    auto surface = state.surface;
+                    if (wet) {
+                        const auto [u, v] = terrain_lane_texel(lane);
+                        float depth = 0.f;
+                        if (!TerrainScatterLayer25::compose_height(ground_vertical,
+                                inputs.scatter_wetness_noise,
+                                expanded,
+                                x * terrain_group_side + u,
+                                z * terrain_group_side + v,
+                                state.interval,
+                                wet,
+                                *bias,
+                                depth,
+                                &surface,
+                                inner)) {
+                            ++stats.missing_terminal;
+                            return std::nullopt;
+                        }
+                        stats.damp += depth <= 0.f;
+                        stats.pooled += depth > 0.f;
+                    }
+                    // %41858..41873 在积水写回后分别以一半、四分之一强度应用 B 通道。
+                    if (occlusion != 255) {
+                        const auto value = static_cast<float>(occlusion) / 255.f;
+                        surface.ao += (surface.ao * value - surface.ao) * .5f;
+                        surface.colour_alpha += (surface.colour_alpha * value - surface.colour_alpha) * .25f;
+                    }
+                    return Pixel{x, lane, *normal, surface, detail};
+                };
+                if (stamps && !hits.empty()) {
+                    // 第 40 层输入不等时，继续执行派生层和积水。试算不计入发布统计。
+                    const auto same_output = [&](unsigned lane, const auto &left, const auto &right) {
+                        if (!(valid & ~pending & (1ull << lane))) {
+                            return false;
+                        }
+                        ScatterSurfaceCoverage probe;
+                        const auto first = finish(probe, lane, &left);
+                        const auto second = finish(probe, lane, &right);
+                        return first && second &&
+                            terrain_surface_bytes(first->normal, first->surface, first->detail) ==
+                            terrain_surface_bytes(second->normal, second->surface, second->detail);
+                    };
+                    const auto uncertain = terrain_unordered_lanes(hits, *stamps, active_derived, same_output) & valid;
+                    pending |= uncertain;
+                    order_pending += std::popcount(uncertain);
+                    order_checked += std::popcount(projected_lanes & valid);
+                }
+                for (; valid; valid &= valid - 1) {
+                    const auto lane = std::countr_zero(valid);
+                    auto &state = states[lane];
+                    wet_texels += wetness[lane] != 0;
+                    peak_wetness = std::max<unsigned>(peak_wetness, wetness[lane]);
+                    ++mixed;
+                    nonzero_auxiliary += state.surface.extended_auxiliary.value_or(0) != 0;
+                    min_ao = std::min(min_ao, state.surface.ao);
+                    max_ao = std::max(max_ao, state.surface.ao);
+                    if (pending & (1ull << lane)) {
+                        ++later;
+                        continue;
+                    }
+                    const auto *stamp = stamps && (*stamps)[lane] ? &*(*stamps)[lane] : nullptr;
+                    if (const auto pixel = finish(*this, lane, stamp)) {
+                        pixels.push_back(*pixel);
+                        ++stored;
+                    }
+                }
+            }
+
+            void include(const TerrainInitialBin &list,
+                const ColourPages::Rect &expanded,
+                unsigned x,
+                unsigned z,
+                std::uint64_t raster_lanes) {
+                if (list.variant_bits != 1 || !list.size) {
+                    return;
+                }
+                std::array<std::uint64_t, 64> projected{};
+                std::uint64_t ordinary = 0;
+                for (std::size_t i = 0; i < list.size; ++i) {
+                    const auto layer = list.layers[i];
+                    if (layer == 8 || (layer >= 25 && layer <= 32)) {
+                        continue;
+                    }
+                    if (layer > 45) {
+                        ++unbound;
+                        return;
+                    }
+                    const auto bit = std::uint64_t{1} << layer;
+                    // %393..495 只在 16..20、39 和 40 层执行重心裁剪。
+                    if (((0x180001f0000ull >> layer) & 1) == 0) {
+                        ordinary |= bit;
+                        continue;
+                    }
+                    const auto *pair = list.geometry[i];
+                    if (!pair) {
+                        ++unbound;
+                        return;
+                    }
+                    for (auto lanes = terrain_triangle_lanes(pair->triangle, expanded, x, z); lanes;
+                        lanes &= lanes - 1) {
+                        projected[std::countr_zero(lanes)] |= bit;
+                    }
+                }
+                ++bins;
+                raster += std::popcount(raster_lanes);
+                for (auto lanes = ~raster_lanes; lanes; lanes &= lanes - 1) {
+                    ++sets[ordinary | projected[std::countr_zero(lanes)]];
+                }
+            }
+
+            void report(asset::SceneGeometry &scene, const TerrainDecalInputs &inputs) const {
+                if (!bins && !unbound) {
+                    return;
+                }
+                std::vector<std::pair<std::uint64_t, std::size_t>> ordered(sets.begin(), sets.end());
+                std::ranges::sort(ordered, [](auto a, auto b) {
+                    return a.second != b.second ? a.second > b.second : a.first < b.first;
+                });
+                auto message = std::format(
+                    "{} static bins, {} missing geometry or unknown layer, {} raster texels excluded, {} distinct layer sets outside raster. Counts precede per-layer weights.",
+                    bins,
+                    unbound,
+                    raster,
+                    sets.size());
+                for (std::size_t i = 0; i < std::min<std::size_t>(ordered.size(), 8); ++i) {
+                    const auto [layers, count] = ordered[i];
+                    message += std::format("\n{} texels, layers", count);
+                    for (auto bits = layers; bits; bits &= bits - 1) {
+                        message += std::format(" {}", std::countr_zero(bits));
+                    }
+                }
+                std::uint64_t used = 0;
+                std::array<std::size_t, 6> remaining{};
+                for (const auto &[mask, count] : sets) {
+                    used |= mask;
+                    for (unsigned i = 0; i < remaining.size(); ++i) {
+                        if (mask & (1ull << (40 + i))) {
+                            remaining[i] += count;
+                        }
+                    }
+                }
+                message += std::format("\nLayers 40..45 texels before weights: {} / {} / {} / {} / {} / {}.",
+                    remaining[0],
+                    remaining[1],
+                    remaining[2],
+                    remaining[3],
+                    remaining[4],
+                    remaining[5]);
+                message += "\nComplete base colour / detail / AO mip chains (layer: DXGI formats)";
+                for (std::size_t i = 0; i < inputs.scatter_surfaces.size(); ++i) {
+                    const auto &surface = inputs.scatter_surfaces[i];
+                    if (surface && (used & (1ull << i))) {
+                        message += std::format("\n{}: {} / {} / {}",
+                            i,
+                            surface->colour->format(),
+                            surface->detail->format(),
+                            surface->ao->format());
+                    }
+                }
+                std::size_t prepared = 0, parameters = 0;
+                for (std::size_t i = 0; i < inputs.scatter_surfaces.size(); ++i) {
+                    if (inputs.scatter_surfaces[i] && (used & (1ull << i))) {
+                        ++prepared;
+                        parameters += inputs.scatter_colours[i].has_value();
+                    }
+                }
+                message += std::format(
+                    "\n{} / {} base layers have all active tint and ColorMap parameters.", parameters, prepared);
+                std::size_t projected_parameters = 0;
+                std::size_t projected = 0, complete = 0;
+                for (const auto &record : inputs.scatter_projected) {
+                    if (record) {
+                        ++projected;
+                        complete += record->surface.has_value();
+                        projected_parameters += record->colour.has_value();
+                    }
+                }
+                message +=
+                    std::format("\n{} / {} prepared projected displacement records have complete base texture triples.",
+                        complete,
+                        projected);
+                message += std::format("\n{} / {} projected records have all active tint and ColorMap parameters.",
+                    projected_parameters,
+                    projected);
+                if (base_texels) {
+                    message += std::format(
+                        "\nLayers 0..{} optical prefix only: {}/{} texels, {} without ColorMap page. ColorMap / mask sampling gaps {} / {}.",
+                        layer_count - 1,
+                        mixed,
+                        base_texels,
+                        missing_page,
+                        outside_map,
+                        outside_mask);
+                    message += std::format(
+                        " Mip {}..{}. Verified zero-weight layers outside layer 40 projections:", min_mip, max_mip);
+                    for (unsigned id = 41; id <= 45; ++id) {
+                        if (inputs.scatter_unprojected_layers & (std::uint64_t{1} << id)) {
+                            message += std::format(" {}", id);
+                        }
+                    }
+                    message += std::format(
+                        "\nLayer 40 generated samples: {} evaluated, {} unavailable, {} changed, {} nonzero coverage. "
+                        "{} projected texels resolved. Layer 45 samples: {} evaluated, {} unavailable. "
+                        "Projected inputs (overlapping): {} crack masks, {} positive heights, {} AO modifiers.",
+                        generated_samples.updates,
+                        generated_samples.unavailable,
+                        generated_samples.changes,
+                        generated_samples.covered,
+                        projected_ready,
+                        debris_samples,
+                        debris_missing,
+                        crack_inputs,
+                        raised_inputs,
+                        occlusion_inputs);
+                    message += std::format(
+                        "\nCrack selection: {} nonzero, {} unavailable.", selector_nonzero, selector_missing);
+                    for (unsigned route = 0; route < 2; ++route) {
+                        message += std::format(
+                            "\nLayer {} crack inputs: {} evaluated, {} positive coverage or fine weights, {} unavailable.",
+                            41 + route,
+                            crack_evaluated[route],
+                            crack_positive[route],
+                            crack_missing[route]);
+                        message += std::format(
+                            "\nLayer {} positive-height inputs: {} evaluated, {} positive masks, {} unavailable.",
+                            43 + route,
+                            auxiliary_evaluated[route],
+                            auxiliary_positive[route],
+                            auxiliary_missing[route]);
+                    }
+                    for (unsigned id = 0; id < layer_count; ++id) {
+                        if (id == 8 || (id >= 25 && id <= 32)) {
+                            continue;
+                        }
+                        if (id == 39) {
+                            message += std::format(
+                                "\nLayer 39 hits / missing / nonzero after write: {} / {} / {}. Wet texels {}, peak byte {}.",
+                                visited[id],
+                                missing[id],
+                                nonzero[id],
+                                wet_texels,
+                                peak_wetness);
+                            continue;
+                        }
+                        message += std::format("\nLayer {} visited / missing / nonzero weight: {} / {} / {}.",
+                            id,
+                            visited[id],
+                            missing[id],
+                            nonzero[id]);
+                    }
+                    if (mixed) {
+                        message += std::format(
+                            " FP16 AO {}..{}. Nonzero auxiliary bytes {}.", min_ao, max_ao, nonzero_auxiliary);
+                        message += std::format(
+                            "\nStatic surface u1..4: {} written ({} damp, {} pooled), {} pending later layers, {} missing terminal inputs.",
+                            stored,
+                            damp,
+                            pooled,
+                            later,
+                            missing_terminal);
+                    }
+                }
+                scene.diagnostics.push_back({"terrain_scatter_surface_inputs", std::move(message)});
+            }
+        };
+
         /** @brief 为原始输入可完整解释的普通分箱准备裁剪列表。专用候选在后续裁剪阶段处理。 */
         bool prepare_initial_culling(const HeightTree &tree,
+            std::vector<TerrainScatterLayer25::Tile> &scatter_tiles,
+            const ScatterSources *scatter,
             Pages &pages,
             const TerrainCullingContract &contract,
             const TerrainLayerInputs &layer_inputs,
             const TerrainDecalInputs &decal_inputs,
             const ColourPlan &colour_plan,
+            TerrainAdditionalColour &additional_colour,
             const TerrainMaskPreparation &prepared,
             const TerrainDecalSource &decals,
             const std::set<std::uint64_t> &verified_ordinary_raster,
@@ -17563,8 +24034,8 @@ namespace qcodex::asset_readers::frostbite {
             const std::optional<TerrainDisplacementProfile> &profile,
             std::optional<float> damp_surface_bias,
             const VisualLayers &visual,
-            const asset::AppearanceData *receiver_appearance,
-            const asset::SceneTransform &terrain_transform,
+            bool refine_ground_pages,
+            const std::optional<std::array<float, 2>> &terrain_focus_xz,
             TerrainDisplacementSlices &displacement_slices,
             asset::SceneGeometry &scene,
             diagnostics::Failure &failure,
@@ -17582,12 +24053,129 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 if (!page.empty()) {
-                    decoded.emplace(section, terrain_bc4_values(page, masks.side));
+                    decoded.emplace(section, terrain_mask_values(page, masks));
+                }
+            }
+            TerrainScatterLayer25 scatter_layer;
+            std::size_t scatter_pages = 0, unavailable_scatter_pages = 0;
+            if (layer_inputs.layout.scatter_type_selection) {
+                const auto records = masks.sections.find(25);
+                if (records != masks.sections.end()) {
+                    // 只使用末级显式遮罩。每页 64×64 核心纹素覆盖同尺寸世界区域。
+                    for (const auto &section : records->second) {
+                        if (!section.any_depth || !section.page) {
+                            continue;
+                        }
+                        if (stop.stop_requested()) {
+                            failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
+                        const auto &[left, top, right, bottom] = section.rect;
+                        if (masks.core != 64 || right - left != masks.core || bottom - top != masks.core ||
+                            std::fmod(left, 2.0f) != 0 || std::fmod(top, 2.0f) != 0) {
+                            ++unavailable_scatter_pages;
+                            continue;
+                        }
+                        diagnostics::Failure issue;
+                        View bytes;
+                        if (!pages.mask(masks, section, bytes, issue)) {
+                            if (issue.code != "missing_dependency" && issue.code != "unsupported_content" &&
+                                issue.code != "ambiguous_dependency") {
+                                failure = std::move(issue);
+                                return false;
+                            }
+                            ++unavailable_scatter_pages;
+                            continue;
+                        }
+                        const auto samples = terrain_mask_values(bytes, masks);
+                        // 先核对末级列表，再解析 VisualTerrain 的遮罩别名。读取失败不能视作无区段。
+                        TerrainMaskPatch early;
+                        for (std::size_t i = 1; i < decal_inputs.scatter_layers.size(); ++i) {
+                            if (i == 8 || (i >= 25 && i <= 32)) {
+                                continue;
+                            }
+                            const auto entries = masks.sections.find(static_cast<std::uint16_t>(i));
+                            if (entries == masks.sections.end()) {
+                                continue;
+                            }
+                            for (const auto &candidate : entries->second) {
+                                if (!candidate.any_depth || candidate.key != section.key ||
+                                    candidate.rect != section.rect) {
+                                    continue;
+                                }
+                                const auto bit = 1ull << i;
+                                if (early.layers & bit) {
+                                    early.samples[i] = nullptr;
+                                    break;
+                                }
+                                early.layers |= bit;
+                                if (i >= visual.mask_sources.size()) {
+                                    continue;
+                                }
+                                const auto alias = visual.mask_sources[i];
+                                if (alias != UINT32_MAX) {
+                                    if (alias < i && visual.mask_sources[alias] == UINT32_MAX) {
+                                        early.samples[i] = early.samples[alias];
+                                    }
+                                    continue;
+                                }
+                                early.samples[i] = &candidate;
+                                if (candidate.page && !decoded.contains(&candidate)) {
+                                    View raw_mask;
+                                    if (pages.mask(masks, candidate, raw_mask, issue)) {
+                                        decoded.emplace(&candidate, terrain_mask_values(raw_mask, masks));
+                                    } else if (issue.code != "missing_dependency" &&
+                                        issue.code != "unsupported_content" && issue.code != "ambiguous_dependency") {
+                                        failure = std::move(issue);
+                                        return false;
+                                    }
+                                }
+                            }
+                        }
+                        std::vector<TerrainCompositionHeightPage> heights;
+                        for (const auto &[key, node] : tree.nodes) {
+                            const auto &bounds = node.bounds;
+                            if (node.children || (!node.external && node.inline_page.empty()) || bounds[0] >= right ||
+                                bounds[3] <= left || bounds[2] >= bottom || bounds[5] <= top) {
+                                continue;
+                            }
+                            View raw;
+                            diagnostics::Failure height_issue;
+                            if (!pages.get(key, node, raw, height_issue)) {
+                                if (height_issue.code != "missing_dependency" &&
+                                    height_issue.code != "unsupported_content" &&
+                                    height_issue.code != "ambiguous_dependency") {
+                                    failure = std::move(height_issue);
+                                    return false;
+                                }
+                                continue;
+                            }
+                            if (const auto height = terrain_height_page(tree, bounds, raw)) {
+                                heights.push_back(*height);
+                            }
+                        }
+                        const auto items = TerrainScatterLayer25::triangles(decals, decal_inputs, section.rect);
+                        ++scatter_pages;
+                        for (unsigned row = 0; row < masks.core; row += 2) {
+                            for (unsigned col = 0; col < masks.core; col += 2) {
+                                const auto x = left + col, z = top + row;
+                                scatter_layer.sample({x, z, x + 2, z + 2},
+                                    decal_inputs,
+                                    damp_surface_bias,
+                                    {early, masks, decoded},
+                                    items,
+                                    heights,
+                                    section,
+                                    masks,
+                                    samples);
+                            }
+                        }
+                    }
                 }
             }
             std::size_t ready = 0, total = 0, ordered_layers = 0, generated_pairs = 0, generated_bins = 0;
             std::size_t file_lists = 0, file_geometry = 0, file_entries = 0, capped = 0, mixed_templates = 0;
-            std::size_t unresolved_mixed_bins = 0, recovered_capped_bins = 0;
+            std::size_t unresolved_mixed_bins = 0, capped_bins = 0;
             std::size_t ordinary_raster_pages = 0, graph_raster_pages = 0, shared_raster_pages = 0;
             std::size_t applied_raster_pages = 0, applied_raster_texels = 0, changed_raster_texels = 0;
             std::size_t base_surface_bins = 0, base_surface_full_pages = 0;
@@ -17595,8 +24183,28 @@ namespace qcodex::asset_readers::frostbite {
             std::map<std::uint64_t, std::size_t> base_surface_layer_sets;
             std::string applied_raster_keys;
             std::map<unsigned, std::size_t> file_variants;
+            ScatterSurfaceCoverage base_scatter_surface, refined_scatter_surface;
             TerrainCompositionCoverage coverage;
             const auto &colour = colour_plan.colour;
+            // 按 256² 地址表选取中心单元及周围两圈，保留各级父页用于距离混合。
+            ColourPages::Rect focus_bounds{};
+            if (terrain_focus_xz) {
+                const auto &root = colour.root_bounds;
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    const auto center = (*terrain_focus_xz)[axis];
+                    if (!extended_virtual_texture || !(center >= root[axis] && center < root[axis + 2])) {
+                        return unavailable_content(failure, "Terrain focus outside the extended virtual texture");
+                    }
+                    const auto step = (root[axis + 2] - root[axis]) / 256.0f;
+                    const auto cell = std::floor((center - root[axis]) / step);
+                    focus_bounds[axis] = root[axis] + (cell - 2) * step;
+                    focus_bounds[axis + 2] = root[axis] + (cell + 3) * step;
+                }
+            }
+            const auto focused = [&](const ColourPages::Rect &bounds) {
+                return terrain_focus_xz && bounds[0] < focus_bounds[2] && bounds[1] < focus_bounds[3] &&
+                    bounds[2] > focus_bounds[0] && bounds[3] > focus_bounds[1];
+            };
             const auto surface_recipe = terrain_first_surface_recipe(layer_inputs, decal_inputs);
             auto supported_surface_layers = local_surface_base_mask | local_surface_auxiliary_mask;
             std::uint64_t verified_road_layers = 0;
@@ -17628,7 +24236,7 @@ namespace qcodex::asset_readers::frostbite {
                         continue;
                     }
                     const auto &fields = *layer_inputs.layers[layer];
-                    const auto exponent = terrain_scalar(layer_inputs.layout, fields, 56);
+                    const auto exponent = terrain_scalar(layer_inputs.layout, fields, 60);
                     if (layer == 54 || (exponent && *exponent > 0.0f)) {
                         verified_road_layers |= std::uint64_t{1} << layer;
                     }
@@ -17682,10 +24290,12 @@ namespace qcodex::asset_readers::frostbite {
                 baked_additive_surface | lawn_surface | layer23 | layer27 | cracked_concrete | layer31 | layer33 |
                 burnt_ground | layer35 | layer41 | construction_rubble | dark_ash_debris | height_corrected_multiply |
                 distant_surface | dusty_ground;
-            const auto raster_reference = profile && !layer_inputs.layout.fixed_height_headers.front().empty() &&
-                !decals.unavailable_raster_records && decals.templates.empty() && !contract.additional_layers;
+            const auto raster_reference = layer_inputs.layout.composition_supported &&
+                !layer_inputs.layout.fixed_height_headers.front().empty() && !decals.unavailable_raster_records &&
+                decals.templates.empty() && !contract.additional_layers;
             const auto clipped_reference = layer_inputs.layout.aligned_clipped_surface &&
                 !decals.unavailable_raster_records && tree.side == 265 && tree.border == 4;
+            const bool compact_raster = decal_inputs.height_selection && !decals.unavailable_raster_records;
             const auto clip_reference = decals.direct_clip_vertices &&
                 (!contract.additional_layers || (!generated.empty() && generated.size() == decals.templates.size())) &&
                 std::ranges::none_of(contract.layers, [](const auto &layer) {
@@ -17704,15 +24314,14 @@ namespace qcodex::asset_readers::frostbite {
                 std::ranges::any_of(decal_inputs.dynamic_ordinary_surfaces, [](const auto &source) {
                 return source.has_value();
             });
-            const auto compositor_colour_layout = colour.dxgi == 98 || (dynamic_ordinary_sources && colour.dxgi == 71);
-            struct RefinementCandidate {
-                std::string key;
-                bool ground;
-            };
-            std::vector<RefinementCandidate> refinement_candidates;
+            const auto compositor_colour_layout = colour.dxgi == 98 ||
+                ((dynamic_ordinary_sources || layer_inputs.layout.compact_layers ||
+                     layer_inputs.layout.scatter_type_selection) &&
+                    colour.dxgi == 71);
+            std::vector<std::string> refinement_candidates;
             const auto report_refinement_gap = [&](std::string_view page, std::string_view reason) {
-                scene.diagnostics.push_back({"terrain_receiver_refinement_gap",
-                    std::format("Original receiver atlas page {}: {}.", page, reason)});
+                scene.diagnostics.push_back(
+                    {"terrain_ground_refinement_gap", std::format("Original ground atlas page {}: {}.", page, reason)});
             };
             const auto compose_page = [&](const std::string &key,
                                           const TerrainMaskPatch &patch,
@@ -17730,6 +24339,10 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 const auto &height_node = tree.nodes.at(height_key);
                 const auto refined_page = key != height_key;
+                auto &scatter_surface = refined_page ? refined_scatter_surface : base_scatter_surface;
+                const auto previous_pending = scatter_surface.later;
+                const auto previous_checked = scatter_surface.order_checked;
+                const auto previous_uncertain = scatter_surface.order_pending;
                 constexpr auto core = terrain_tile_side - 2 * terrain_tile_border;
                 const auto dx = ((request[2] - request[0]) / core) * terrain_tile_border;
                 const auto dz = ((request[3] - request[1]) / core) * terrain_tile_border;
@@ -17738,6 +24351,7 @@ namespace qcodex::asset_readers::frostbite {
                     return true;
                 }
                 std::vector<const TerrainDecalRasterRecord *> ordinary_raster;
+                std::array<std::uint64_t, terrain_bins_per_tile> raster_bins{};
                 bool graph_raster = false;
                 for (const auto &record : decals.raster) {
                     if (record.triangles.empty() || record.bounds[0] >= expanded[2] ||
@@ -17754,9 +24368,15 @@ namespace qcodex::asset_readers::frostbite {
                     if (record.material_key) {
                         ordinary_raster.push_back(&record);
                     }
-                    graph_raster |= record.has_other_graphs || std::ranges::any_of(record.graph_keys, [](auto key) {
+                    const bool graph = record.has_other_graphs || std::ranges::any_of(record.graph_keys, [](auto key) {
                         return key != 0;
                     });
+                    graph_raster |= graph;
+                    if ((clipped_reference || raster_reference || compact_raster ||
+                            layer_inputs.layout.scatter_type_selection) &&
+                        (record.material_key || graph)) {
+                        mark_raster_bins(record, expanded, raster_bins);
+                    }
                 }
                 ordinary_raster_pages += !ordinary_raster.empty();
                 graph_raster_pages += graph_raster;
@@ -17765,11 +24385,17 @@ namespace qcodex::asset_readers::frostbite {
                 TerrainDynamicPageCoverage page_coverage;
                 const auto source_colour_page = compositor_colour_layout &&
                         (clipped_reference || (raster_reference && decal_inputs.early_surfaces.front()) ||
-                            dynamic_ordinary_sources)
+                            dynamic_ordinary_sources || decal_inputs.height_selection ||
+                            layer_inputs.layout.scatter_type_selection)
                     ? colour.composition_page(displacement_slice.core, terrain_tile_side)
                     : colour.pages.end();
-                const auto map_page = ordinary_raster.empty() && !graph_raster ? source_colour_page : colour.pages.end();
-                if (refined_page && (map_page == colour.pages.end() || map_page->first != key)) {
+                const auto map_page =
+                    ordinary_raster.empty() && !graph_raster ? source_colour_page : colour.pages.end();
+                // 05A83A15..05A83BFD 的合成矩形可以小于颜色树叶。颜色采样保持原叶的坐标。
+                const bool subpage = layer_inputs.layout.scatter_type_selection && key.size() > height_key.size() + 1;
+                if (refined_page &&
+                    (map_page == colour.pages.end() ||
+                        (subpage ? map_page->first != key.substr(0, height_key.size() + 1) : map_page->first != key))) {
                     if (!ordinary_raster.empty() || graph_raster) {
                         report_refinement_gap(key, "the source raster pass has no verified refined compositor route");
                     } else {
@@ -17777,24 +24403,44 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     return true;
                 }
-                base_colour_page_candidates += map_page != colour.pages.end();
+                const bool raster_page = map_page == colour.pages.end() && source_colour_page != colour.pages.end();
+                const bool compact_partial = compact_raster && raster_page && !graph_raster;
+                const bool partial_page = raster_page && (clipped_reference || raster_reference || compact_partial);
+                base_colour_page_candidates += map_page != colour.pages.end() ||
+                    (partial_page && std::ranges::contains(raster_bins, std::uint64_t{0}));
                 std::size_t base_surface_page_bins = 0;
                 std::optional<TerrainCompositorColourPage> compositor_colour;
                 std::optional<TerrainCompositorColourPage> pre_raster_colour;
                 bool tried_colour_page = false;
                 bool tried_pre_raster_page = false;
-                if (raster_reference && !ordinary_raster.empty() && !graph_raster &&
+                if ((raster_reference || compact_partial) && !ordinary_raster.empty() && !graph_raster &&
                     std::ranges::all_of(ordinary_raster, [&](const auto *record) {
                     return !record->has_parameters && verified_ordinary_raster.contains(record->material_key);
                 })) {
-                    terrain_ordinary_raster_mask(ordinary_raster, expanded, displacement_slice.raster_mask);
-                    if (!displacement_slice.raster_mask.empty()) {
-                        displacement_slice.raster_color_bounds = expanded;
+                    if (compact_partial) {
+                        auto &inside = displacement_slice.raster_mask;
+                        terrain_ordinary_raster_mask(ordinary_raster, expanded, inside, &raster_bins);
+                        const auto interior = std::ranges::count(inside, 1);
+                        std::size_t possible = interior;
+                        for (const auto bits : raster_bins) {
+                            possible += std::popcount(bits);
+                        }
+                        scene.diagnostics.push_back({"terrain_compact_raster_footprint",
+                            std::format("Page {} has {} strict interior texels and {} possible covered texels "
+                                        "including unresolved edges.",
+                                key,
+                                interior,
+                                possible)});
+                    } else {
+                        terrain_ordinary_raster_mask(ordinary_raster, expanded, displacement_slice.raster_mask);
+                        if (!displacement_slice.raster_mask.empty()) {
+                            displacement_slice.raster_color_bounds = expanded;
+                        }
                     }
                 }
                 std::optional<TerrainCompositionHeightPage> height_page;
                 std::optional<TerrainCompositionHeightPage> pre_raster_height;
-                std::optional<TerrainCompositionHeightPage> wetness_height_page;
+                TerrainWaterHeight wetness_height_page;
                 bool tried_wetness_height = false;
                 if ((patch.layers & height_layers) && tree.side == 265 && tree.border == 4 && tree.scale > 0.0f) {
                     View samples;
@@ -17842,6 +24488,13 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     return prepare_height_page(surface_height);
                 };
+                // 未解栅格不进入完整页缓存。固定路径只发布与栅格范围分离的纹素，其他路径仍按整组核验。
+                auto &prefix_colour = raster_page ? pre_raster_colour : compositor_colour;
+                auto &prefix_height = raster_page ? pre_raster_height : height_page;
+                auto &prefix_tried = raster_page ? tried_pre_raster_page : tried_colour_page;
+                const auto prepare_prefix_page = [&]() {
+                    return prepare_surface_page(source_colour_page, prefix_tried, prefix_colour, prefix_height);
+                };
                 const auto prepare_colour_page = [&]() {
                     return prepare_surface_page(map_page, tried_colour_page, compositor_colour, height_page);
                 };
@@ -17851,6 +24504,8 @@ namespace qcodex::asset_readers::frostbite {
                 std::array<std::uint64_t, terrain_bins_per_tile> file_decal_bins{};
                 TerrainClipPrefix prefix;
                 auto *clip = clip_reference ? &prefix : nullptr;
+                // 5aac700..834 按实例下标提交，每项按 ceil(图元数 / 64) 分派。
+                // 文件视图选取线程号递增的串行次序，不推断特定运行帧的完成先后。
                 mark_decal_bins(decals, expanded, decal_bins, clip);
                 if (!generated.empty()) {
                     generated_pairs += mark_generated_decal_bins(generated,
@@ -17863,24 +24518,30 @@ namespace qcodex::asset_readers::frostbite {
                     }));
                 }
                 if (clip) {
-                    capped += clip->overflow_pairs != 0;
+                    capped += clip->overflowed();
                     mixed_templates += clip->mixed_generated_materials;
-                    if (clip->overflow_pairs) {
-                        if (refined_page) {
-                            report_refinement_gap(key,
-                                std::format("{} clip candidates exceed capacity {}",
-                                    clip->entries.size() + clip->overflow_pairs,
-                                    TerrainClipPrefix::capacity));
-                        }
-                        // 粗页和细页共用已核验的容量回退。只合成无需溢出裁剪前缀的分箱。
-                        clip = nullptr;
-                    } else {
-                        std::ranges::sort(clip->entries, [](const TerrainClipPair &a, const TerrainClipPair &b) {
-                            return std::tie(a.layer, a.instance, a.first_vertex) >
-                                std::tie(b.layer, b.instance, b.first_vertex);
-                        });
+                    if (clip->overflowed()) {
+                        scene.diagnostics.push_back({"terrain_clip_capacity",
+                            std::format("Terrain page {} allocated {} of {} candidates in static file instance and "
+                                        "thread order before sorting. Runtime atomic order may differ.",
+                                key,
+                                clip->entries.size(),
+                                clip->candidates)});
                     }
+                    std::ranges::sort(clip->entries, [](const TerrainClipPair &a, const TerrainClipPair &b) {
+                        return std::tie(a.layer, a.instance, a.first_vertex) >
+                            std::tie(b.layer, b.instance, b.first_vertex);
+                    });
                 }
+                // geometry 借用已排好序的 prefix，所有行在本页内同步完成。
+                struct ScatterRow {
+                    unsigned z;
+                    std::array<TerrainInitialBin, terrain_bins_per_side> bins;
+                    ScatterSurfaceCoverage samples;
+                    std::vector<ScatterSurfaceCoverage::Pixel> pixels;
+                };
+                static_assert(terrain_bins_per_side == TerrainSamplingRow::count);
+                std::vector<ScatterRow> scatter_rows;
                 for (std::uint32_t z = 0; z < terrain_bins_per_side; ++z) {
                     for (std::uint32_t x = 0; x < terrain_bins_per_side; ++x) {
                         TerrainInitialBin list;
@@ -17891,7 +24552,7 @@ namespace qcodex::asset_readers::frostbite {
                             ++ready;
                             ordered_layers += list.size;
                         }
-                        if (clip || prefix.overflow_pairs) {
+                        if (clip) {
                             TerrainInitialBin file_list;
                             if (initial_culling_bin(contract,
                                     patch,
@@ -17903,19 +24564,38 @@ namespace qcodex::asset_readers::frostbite {
                                     z,
                                     file_list,
                                     clip,
-                                    prefix.overflow_pairs != 0)) {
+                                    layer_inputs.layout.scatter_type_selection)) {
                                 ++file_lists;
-                                recovered_capped_bins += prefix.overflow_pairs != 0;
+                                if (layer_inputs.layout.scatter_type_selection) {
+                                    scatter_surface.include(file_list, expanded, x, z, raster_bins[bin_index]);
+                                    if (ordinary_raster.empty() && !graph_raster &&
+                                        ScatterSurfaceCoverage::starts_with_base(file_list)) {
+                                        if (map_page != colour.pages.end() && !prepare_colour_page()) {
+                                            return false;
+                                        }
+                                        if (scatter_rows.empty()) {
+                                            scatter_rows.resize(terrain_bins_per_side);
+                                            for (unsigned row = 0; row < terrain_bins_per_side; ++row) {
+                                                scatter_rows[row].z = row;
+                                            }
+                                        }
+                                        scatter_rows[z].bins[x] = file_list;
+                                    }
+                                }
+                                capped_bins += prefix.overflowed();
                                 file_entries += file_list.size;
-                                if (raster_reference && map_page != colour.pages.end() && file_list.size &&
-                                    file_list.variant_bits == 1) {
+                                const bool isolated_bin = partial_page && !raster_bins[bin_index];
+                                // bb9a9011 %49044..49061 只用当前线程的 %153、%155 读取五张栅格目标。
+                                const auto fixed_lanes = partial_page ? ~raster_bins[bin_index] : UINT64_MAX;
+                                if (raster_reference && (map_page != colour.pages.end() || partial_page) &&
+                                    fixed_lanes && file_list.size && file_list.variant_bits == 1) {
                                     std::uint64_t layers = 0;
                                     for (const auto layer : std::span(file_list.layers).first(file_list.size)) {
                                         layers |= std::uint64_t{1} << layer;
                                     }
-                                    ++base_surface_layer_sets[layers];
-                                    base_surface_page_bins +=
-                                        layers == 1 && file_list.size == 1 && !file_list.geometry[0];
+                                    base_surface_layer_sets[layers] += std::popcount(fixed_lanes);
+                                    base_surface_page_bins += fixed_lanes == UINT64_MAX && layers == 1 &&
+                                        file_list.size == 1 && !file_list.geometry[0];
                                     // 原始 Wanted 裁剪可省去第 0 层。没有主表面贡献的辅助列表不发布为地表。
                                     if (surface_recipe &&
                                         (layers &
@@ -17927,7 +24607,7 @@ namespace qcodex::asset_readers::frostbite {
                                         std::ranges::is_sorted(
                                             std::span(file_list.layers).first(file_list.size), std::greater{})) {
                                         // 这五个固定原始投影分支通过 %535 保留三角形覆盖外的共享字。
-                                        auto uncovered_lanes = UINT64_MAX;
+                                        auto uncovered_lanes = fixed_lanes;
                                         std::size_t ordinary_layers = 0;
                                         for (std::size_t index = 0; index < file_list.size; ++index) {
                                             const auto *pair = file_list.geometry[index];
@@ -17946,27 +24626,27 @@ namespace qcodex::asset_readers::frostbite {
                                         }
                                         if (uncovered_lanes &&
                                             ordinary_layers == std::popcount(layers & ~fixed_clipped_surface_layers)) {
-                                            const auto first_page_sample = !tried_colour_page;
-                                            if (!prepare_colour_page()) {
+                                            const auto first_page_sample = !prefix_tried;
+                                            if (!prepare_prefix_page()) {
                                                 return false;
                                             }
-                                            if (first_page_sample && compositor_colour) {
+                                            if (first_page_sample && prefix_colour) {
                                                 ++surface_coverage.tiles;
                                             }
-                                            if (compositor_colour) {
+                                            if (prefix_colour) {
                                                 sample_first_surface_group(*surface_recipe,
                                                     decal_inputs,
                                                     file_list,
                                                     decals,
                                                     {patch, masks, decoded},
-                                                    *compositor_colour,
+                                                    *prefix_colour,
                                                     expanded,
                                                     x,
                                                     z,
                                                     key,
                                                     layers,
                                                     uncovered_lanes,
-                                                    height_page ? &*height_page : nullptr,
+                                                    prefix_height ? &*prefix_height : nullptr,
                                                     extended_virtual_texture,
                                                     displacement_slice,
                                                     surface_coverage);
@@ -17977,8 +24657,8 @@ namespace qcodex::asset_readers::frostbite {
                                 std::optional<TerrainAlignedPrimaryState> aligned_primary;
                                 const auto has_generated_prefix = layer_inputs.layout.aligned_clipped_surface &&
                                     std::ranges::contains(std::span(file_list.layers).first(file_list.size), 55);
-                                const auto raster_pending = has_generated_prefix && map_page == colour.pages.end() &&
-                                    source_colour_page != colour.pages.end();
+                                const bool raster_pending =
+                                    has_generated_prefix && raster_page && raster_bins[bin_index];
                                 if (has_generated_prefix) {
                                     auto &generated_prefix = coverage.aligned_prefix;
                                     ++generated_prefix.selected_bins;
@@ -17990,7 +24670,8 @@ namespace qcodex::asset_readers::frostbite {
                                         ++generated_prefix.colour_page;
                                     }
                                 }
-                                if (clipped_reference && (map_page != colour.pages.end() || raster_pending) &&
+                                if (clipped_reference &&
+                                    (map_page != colour.pages.end() || isolated_bin || raster_pending) &&
                                     file_list.size && file_list.variant_bits == 1) {
                                     std::uint64_t layers = 0;
                                     for (const auto layer : std::span(file_list.layers).first(file_list.size)) {
@@ -18031,16 +24712,9 @@ namespace qcodex::asset_readers::frostbite {
                                     } else if (layers == clipped_only || layers == layer27 ||
                                         layers == projected_only || layers == (projected_clip | projected_only) ||
                                         layers == aligned_surface_layers || ordinary_aligned) {
-                                        const auto loaded = raster_pending ? prepare_surface_page(source_colour_page,
-                                                                                 tried_pre_raster_page,
-                                                                                 pre_raster_colour,
-                                                                                 pre_raster_height)
-                                                                           : prepare_colour_page();
-                                        if (!loaded) {
+                                        if (!prepare_prefix_page()) {
                                             return false;
                                         }
-                                        auto &prefix_colour = raster_pending ? pre_raster_colour : compositor_colour;
-                                        const auto &prefix_height = raster_pending ? pre_raster_height : height_page;
                                         if (prefix_colour && prefix_height) {
                                             // 第 52 层读取前序主位移及区间，包括原始零值和第 24 层的过渡。
                                             const auto wetness_bias = (layers & projected_wetness) &&
@@ -18050,7 +24724,7 @@ namespace qcodex::asset_readers::frostbite {
                                             if (!raster_pending && wetness_bias && !tried_wetness_height) {
                                                 tried_wetness_height = true;
                                                 if (!prepare_wetness_height(
-                                                        colour_plan, pages, key, wetness_height_page, failure)) {
+                                                        colour_plan, pages, expanded, wetness_height_page, failure)) {
                                                     return false;
                                                 }
                                             }
@@ -18068,7 +24742,7 @@ namespace qcodex::asset_readers::frostbite {
                                                 (layers & aligned_height_blend_layers) != 0 ||
                                                     wetness_bias.has_value() || aligned_primary.has_value(),
                                                 wetness_bias,
-                                                wetness_height_page ? &*wetness_height_page : nullptr,
+                                                wetness_height_page,
                                                 mip_level,
                                                 extended_virtual_texture,
                                                 displacement_slice,
@@ -18095,11 +24769,29 @@ namespace qcodex::asset_readers::frostbite {
                                     [](const auto *entry) {
                                     return entry != nullptr;
                                 }));
-                                if (layer_inputs.layout.binding) {
-                                    if (height_page && dynamic_ordinary_sources && file_list.size &&
+                                if (layer_inputs.layout.composition_supported || layer_inputs.layout.compact_layers) {
+                                    const bool compact_pair = decal_inputs.height_selection &&
+                                        terrain_compact_sequence(
+                                            file_list, layer_inputs.layout.triangle_layers, contract.additional_layers);
+                                    if ((compact_pair || (height_page && dynamic_ordinary_sources && file_list.size)) &&
                                         file_list.variant_bits == 1 && map_page != colour.pages.end() &&
                                         !prepare_colour_page()) {
                                         return false;
+                                    }
+                                    // 83ee2324 %44369..44386 的五张栅格目标只按当前线程坐标读取。
+                                    if (compact_partial && compact_pair && fixed_lanes && file_list.variant_bits == 1 &&
+                                        !prepare_prefix_page()) {
+                                        return false;
+                                    }
+                                    auto &selected_colour = compact_partial ? pre_raster_colour : compositor_colour;
+                                    auto &selected_height = compact_partial ? pre_raster_height : height_page;
+                                    if (compact_pair && file_list.variant_bits == 1 && selected_colour &&
+                                        !tried_wetness_height) {
+                                        tried_wetness_height = true;
+                                        if (!prepare_wetness_height(
+                                                colour_plan, pages, expanded, wetness_height_page, failure)) {
+                                            return false;
+                                        }
                                     }
                                     bind_terrain_composition_range(file_list,
                                         layer_inputs,
@@ -18107,8 +24799,8 @@ namespace qcodex::asset_readers::frostbite {
                                         decals,
                                         generated,
                                         {patch, masks, decoded},
-                                        height_page ? &*height_page : nullptr,
-                                        compositor_colour ? &*compositor_colour : nullptr,
+                                        selected_height ? &*selected_height : nullptr,
+                                        selected_colour ? &*selected_colour : nullptr,
                                         key,
                                         mip_level,
                                         profile,
@@ -18121,37 +24813,122 @@ namespace qcodex::asset_readers::frostbite {
                                         x,
                                         z,
                                         damp_surface_bias,
+                                        additional_colour,
+                                        wetness_height_page,
                                         aligned_primary ? &*aligned_primary : nullptr,
+                                        ~fixed_lanes,
                                         coverage,
                                         page_coverage);
                                 }
                             } else {
-                                page_coverage.clip_prefix += file_list.gap == TerrainInitialBinGap::clip_prefix;
                                 page_coverage.template_order += file_list.gap == TerrainInitialBinGap::template_order;
                                 page_coverage.mask_footprint += file_list.gap == TerrainInitialBinGap::mask_footprint;
-                                unresolved_mixed_bins += clip && clip->mixed_generated_materials;
+                                unresolved_mixed_bins += clip->mixed_generated_materials;
                             }
                         }
                     }
+                }
+                if (!scatter_rows.empty()) {
+                    std::for_each(std::execution::par, scatter_rows.begin(), scatter_rows.end(), [&](ScatterRow &row) {
+                        const TerrainSamplingRow sampling(row.z);
+                        row.pixels.reserve(terrain_tile_side * terrain_group_side);
+                        for (unsigned x = 0; x < terrain_bins_per_side; ++x) {
+                            if (stop.stop_requested()) {
+                                return;
+                            }
+                            if (row.bins[x].size) {
+                                row.samples.mix_base(row.bins[x],
+                                    generated,
+                                    contract.additional_layers,
+                                    decals,
+                                    decal_inputs,
+                                    {patch, masks, decoded},
+                                    compositor_colour,
+                                    expanded,
+                                    x,
+                                    row.z,
+                                    mip_level,
+                                    height_page,
+                                    damp_surface_bias,
+                                    row.pixels);
+                            }
+                        }
+                    });
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    for (const auto &row : scatter_rows) {
+                        scatter_surface.merge_samples(row.samples);
+                        for (const auto &pixel : row.pixels) {
+                            store_terrain_surface_sample(displacement_slice,
+                                expanded,
+                                pixel.x,
+                                row.z,
+                                pixel.lane,
+                                pixel.normal,
+                                &pixel.surface,
+                                &pixel.detail);
+                        }
+                    }
+                }
+                if (scatter_surface.order_checked > previous_checked) {
+                    scene.diagnostics.push_back({"terrain_scatter_template_order",
+                        std::format(
+                            "Page {}: {} projected texels checked in mixed bins, {} unresolved by template order.",
+                            key,
+                            scatter_surface.order_checked - previous_checked,
+                            scatter_surface.order_pending - previous_uncertain)});
+                }
+                if (scatter_surface.later > previous_pending) {
+                    scene.diagnostics.push_back({"terrain_scatter_pending_page",
+                        std::format(
+                            "Page {} (height {}), core XZ [{}, {}] to [{}, {}], mip {}: {} texels pending layers 40..45 including border.",
+                            key,
+                            height_key,
+                            request[0],
+                            request[1],
+                            request[2],
+                            request[3],
+                            mip_level,
+                            scatter_surface.later - previous_pending)});
                 }
                 base_surface_bins += base_surface_page_bins;
                 base_surface_full_pages += base_surface_page_bins == terrain_bins_per_tile;
                 if (!refined_page && source_colour_page != colour.pages.end() && source_colour_page->first == key &&
                     (clipped_reference || map_page != colour.pages.end()) &&
-                    (prefix.overflow_pairs || page_coverage.template_order)) {
-                    // 前序栅格覆盖父页时，仍按子页各自的范围核对栅格、裁剪与分箱顺序。
-                    const auto refine_ground = (prefix.overflow_pairs || clipped_reference) &&
-                        colour_bounds(colour, key) == request;
-                    refinement_candidates.push_back({key, refine_ground});
+                    (prefix.overflowed() || (clipped_reference && page_coverage.template_order) ||
+                        layer_inputs.layout.scatter_type_selection) &&
+                    colour_bounds(colour, key) == request) {
+                    // 子页按自己的范围重做遮罩、栅格、裁剪和分箱，保留父页的高度坐标系。
+                    refinement_candidates.push_back(key);
                 }
-                if (page_coverage.clip_prefix || page_coverage.template_order || page_coverage.mask_footprint) {
+                if (partial_page) {
+                    if (compact_partial && !displacement_slice.raster_mask.empty()) {
+                        scene.diagnostics.push_back({"terrain_compact_raster_surface",
+                            std::format(
+                                "Page {} composed {} ordinary interior surface texels using the static file reference.",
+                                key,
+                                displacement_slice.compact_raster_texels)});
+                    }
+                    scene.diagnostics.push_back({"terrain_raster_bin_coverage",
+                        std::format(
+                            "Page {}: {}/{} bins intersect unresolved raster bounds; {} surface texels composed outside them.",
+                            key,
+                            std::ranges::count_if(raster_bins,
+                                [](auto bits) {
+                        return bits != 0;
+                    }),
+                            terrain_bins_per_tile,
+                            displacement_slice.surface_texels)});
+                }
+                if (page_coverage.template_order || page_coverage.mask_footprint) {
                     scene.diagnostics.push_back({"terrain_file_clip_page_gaps",
                         std::format("Original terrain page {} has {} clip candidates with capacity {}. "
-                                    "Unprepared bins: clip prefix {}, generated order {}, mask footprint {}.",
+                                    "Unprepared bins: generated order {}, mask footprint {}.",
                             key,
-                            prefix.entries.size() + prefix.overflow_pairs,
+                            prefix.candidates,
                             TerrainClipPrefix::capacity,
-                            page_coverage.clip_prefix,
                             page_coverage.template_order,
                             page_coverage.mask_footprint)});
                 }
@@ -18182,14 +24959,25 @@ namespace qcodex::asset_readers::frostbite {
                             missing_layers)});
                 }
                 if (refined_page) {
+                    if (layer_inputs.layout.scatter_type_selection &&
+                        displacement_slice.surface_texels != terrain_tile_side * terrain_tile_side) {
+                        if (height_page && !displacement_slice.surface_images[1].empty() &&
+                            !displacement_slice.extended_surface.empty() &&
+                            scatter_surface.order_pending > previous_uncertain) {
+                            displacement_slice.partial_surface = true;
+                            displacement_slices.emplace(key, std::move(displacement_slice));
+                        }
+                        report_refinement_gap(key, "scatter composition did not cover the entire child page");
+                        return true;
+                    }
                     if (!height_page || displacement_slice.surface_images[1].empty() ||
                         displacement_slice.extended_surface.empty()) {
                         report_refinement_gap(key, "original height or complete optical layers are unavailable");
                         return true;
                     }
                     displacement_slice.refinement_height_page = height_key;
-                    scene.diagnostics.push_back({"terrain_receiver_refined_page",
-                        std::format("Original receiver atlas page {} composes {} texels from ColorMap {} and height "
+                    scene.diagnostics.push_back({"terrain_ground_refined_page",
+                        std::format("Original ground atlas page {} composes {} texels from ColorMap {} and height "
                                     "page {} with {} clip candidates.",
                             key,
                             displacement_slice.surface_texels,
@@ -18214,28 +25002,66 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
             }
-            if (receiver_appearance && extended_virtual_texture && !refinement_candidates.empty() &&
-                (clipped_reference || layer_inputs.layout.generated_samplers_clamp)) {
-                std::set<std::string> refinement_pages;
-                for (const auto &candidate : refinement_candidates) {
-                    refinement_pages.insert(candidate.key);
-                }
-                const auto receivers = terrain_receiver_pages(scene,
-                    *receiver_appearance,
-                    displacement_slices,
-                    terrain_transform,
-                    terrain_receiver_algorithm,
-                    true,
-                    &refinement_pages);
-                for (const auto &[height_key, ground] : refinement_candidates) {
-                    const auto partial_footprints = receivers.refinement_footprints.find(height_key);
-                    std::vector<ColourRegion> ground_regions;
-                    if (ground) {
-                        std::size_t limited = 0;
-                        const auto cells = tree.side - 2 * tree.border - 1;
-                        colour_regions(colour, height_key, {0, 0, cells}, nullptr, ground_regions, limited);
+            if (refine_ground_pages && extended_virtual_texture && !refinement_candidates.empty() &&
+                (clipped_reference || layer_inputs.layout.generated_samplers_clamp || decal_inputs.height_selection ||
+                    layer_inputs.layout.scatter_type_selection)) {
+                // 按投影模板次序或近景请求拆分，256² 地址表最多表示八级象限。
+                const auto refine = [&](const auto &self,
+                                        const std::string &key,
+                                        const std::string &height_key,
+                                        const ColourPages::Rect &request) -> bool {
+                    TerrainMaskPatch patch;
+                    if (!initial_mask_patch(masks, visual, request, patch)) {
+                        report_refinement_gap(key, "the original initial mask footprint is ambiguous or unsupported");
+                        return true;
                     }
-                    for (const char child : std::string_view{"0123"}) {
+                    if (std::ranges::any_of(patch.samples, [&](const auto *sample) {
+                        return sample && sample->page && !decoded.contains(sample);
+                    })) {
+                        report_refinement_gap(key, "the original mask page was outside the prepared source set");
+                        return true;
+                    }
+                    const auto pending = refined_scatter_surface.order_pending;
+                    if (!compose_page(key, patch, height_key, request)) {
+                        return false;
+                    }
+                    const auto page = displacement_slices.find(key);
+                    if (page != displacement_slices.end() && page->second.refinement_height_page == height_key) {
+                        if (key.size() == height_key.size() + 1) {
+                            scene.diagnostics.push_back({"terrain_refined_ground_source",
+                                std::format("Original ColorMap {} composes a finer ground surface for height page {}.",
+                                    key,
+                                    height_key)});
+                        }
+                    }
+                    const bool composed =
+                        page != displacement_slices.end() && page->second.refinement_height_page == height_key;
+                    const bool resolve_order = !composed && refined_scatter_surface.order_pending > pending;
+                    if (key.size() < 9 && (resolve_order || (composed && focused(request))) &&
+                        colour_bounds(colour, key) == request) {
+                        for (const char quadrant : std::string_view{"0123"}) {
+                            const auto child = key + quadrant;
+                            const auto bounds = colour_bounds(colour, child);
+                            if ((resolve_order || focused(bounds)) && !self(self, child, height_key, bounds)) {
+                                return false;
+                            }
+                        }
+                    }
+                    return true;
+                };
+                for (const auto &height_key : refinement_candidates) {
+                    std::vector<ColourRegion> ground_regions;
+                    std::size_t limited = 0;
+                    const auto cells = tree.side - 2 * tree.border - 1;
+                    colour_regions(colour, height_key, {0, 0, cells}, nullptr, ground_regions, limited);
+                    constexpr std::string_view children = "0123";
+                    if (layer_inputs.layout.scatter_type_selection &&
+                        (limited || ground_regions.size() != children.size() || height_key.size() > 8)) {
+                        report_refinement_gap(height_key,
+                            "the resident table requires four direct ColorMap children within eight levels");
+                        continue;
+                    }
+                    for (const char child : children) {
                         const auto key = height_key + child;
                         const auto color_page = colour.pages.find(key);
                         if (color_page == colour.pages.end()) {
@@ -18245,36 +25071,11 @@ namespace qcodex::asset_readers::frostbite {
                         const auto ground_source =
                             std::ranges::find(ground_regions, &*color_page, &ColourRegion::page) !=
                             ground_regions.end();
-                        const auto intersects_source = [&](const ColourPages::Rect &bounds) {
-                            return bounds[0] <= request[2] && bounds[2] >= request[0] && bounds[1] <= request[3] &&
-                                bounds[3] >= request[1];
-                        };
-                        const auto receiver_source =
-                            (partial_footprints != receivers.refinement_footprints.end() &&
-                                std::ranges::any_of(partial_footprints->second, intersects_source)) ||
-                            std::ranges::any_of(receivers.uncovered, intersects_source, &UncoveredTerrainReceiver::bounds);
-                        if (!ground_source && !receiver_source) {
+                        if (!ground_source) {
                             continue;
                         }
-                        TerrainMaskPatch patch;
-                        if (!initial_mask_patch(masks, visual, request, patch)) {
-                            report_refinement_gap(key, "the original initial mask footprint is ambiguous or unsupported");
-                            continue;
-                        }
-                        if (std::ranges::any_of(patch.samples, [&](const auto *sample) {
-                                return sample && sample->page && !decoded.contains(sample);
-                            })) {
-                            report_refinement_gap(key, "the original mask page was outside the prepared source set");
-                            continue;
-                        }
-                        if (!compose_page(key, patch, height_key, request)) {
+                        if (!refine(refine, key, height_key, request)) {
                             return false;
-                        }
-                        if (ground_source && !receiver_source && displacement_slices.contains(key)) {
-                            scene.diagnostics.push_back({"terrain_refined_ground_source",
-                                std::format("Original ColorMap {} composes a finer ground surface for height page {}.",
-                                    key,
-                                    height_key)});
                         }
                     }
                 }
@@ -18402,10 +25203,10 @@ namespace qcodex::asset_readers::frostbite {
             }
             if (clipped_reference) {
                 std::array<std::size_t, 64> declared_sources{}, prepared_sources{};
-                for (std::size_t index = 0; index < decal_inputs.aligned_clipped_surfaces.size(); ++index) {
+                for (std::size_t index = 0; index < decal_inputs.projected_surfaces.size(); ++index) {
                     const auto layer = decals.projected[index].layer;
                     ++declared_sources[layer];
-                    prepared_sources[layer] += decal_inputs.aligned_clipped_surfaces[index].has_value();
+                    prepared_sources[layer] += decal_inputs.projected_surfaces[index].has_value();
                 }
                 for (const auto layer : {19u, 27u, 31u}) {
                     if (declared_sources[layer]) {
@@ -18422,10 +25223,10 @@ namespace qcodex::asset_readers::frostbite {
                     clipped == aligned_surface_coverage.end() ? empty : clipped->second;
                 std::size_t layer19_pixels = 0;
                 std::string_view layer19_witness;
-                for (const auto &[layers, surface_coverage] : aligned_surface_coverage) {
-                    layer19_pixels += surface_coverage.layer19_pixels;
+                for (const auto &[layers, layer_coverage] : aligned_surface_coverage) {
+                    layer19_pixels += layer_coverage.layer19_pixels;
                     if (layer19_witness.empty()) {
-                        layer19_witness = surface_coverage.layer19_witness;
+                        layer19_witness = layer_coverage.layer19_witness;
                     }
                 }
                 if (layer19_pixels) {
@@ -18494,7 +25295,7 @@ namespace qcodex::asset_readers::frostbite {
                             pixels)});
                 }
                 const auto wetness_sources =
-                    std::ranges::count_if(decal_inputs.aligned_baked_wetness, [](const auto &input) {
+                    std::ranges::count_if(decal_inputs.projected_wetness_sources, [](const auto &input) {
                     return input && input->texture && input->texture->complete_2d(98);
                 });
                 if (wetness_sources) {
@@ -18808,7 +25609,6 @@ namespace qcodex::asset_readers::frostbite {
                     base_surface_layer_sets.begin(), base_surface_layer_sets.end());
                 for (auto &[layers, count] : layer_sets) {
                     const auto coverage_entry = surface_coverage.by_layers.find(layers);
-                    count *= terrain_group_side * terrain_group_side;
                     if (coverage_entry != surface_coverage.by_layers.end()) {
                         count -= coverage_entry->second.pixels;
                     }
@@ -18830,6 +25630,14 @@ namespace qcodex::asset_readers::frostbite {
                             "{} file samples still require primary composition for original layers{}", count, ids)});
                 }
             }
+            for (const auto &[source, gap] : surface_coverage.projection_gaps) {
+                scene.diagnostics.push_back({"terrain_fixed_projection_gap",
+                    std::format("Fixed terrain layer {}: {} covered samples unavailable at {}; first {}.",
+                        source.first,
+                        gap.samples,
+                        source.second,
+                        gap.witness)});
+            }
             if (surface_coverage.published_without_base) {
                 scene.diagnostics.push_back({"terrain_fixed_surface_without_base",
                     std::format("Original fixed terrain lists that omit layer 0 supplied {} published surface texels.",
@@ -18841,7 +25649,7 @@ namespace qcodex::asset_readers::frostbite {
                         "Original base and selected transitions: {}/{} complete composed file-samples in {} colour pages; "
                         "linear RGB ranges [{:.7g},{:.7g},{:.7g}] to [{:.7g},{:.7g},{:.7g}], AO {:.7g} to {:.7g}; first {}",
                         surface_coverage.pixels,
-                        surface_coverage.groups * terrain_group_side * terrain_group_side,
+                        surface_coverage.candidates,
                         surface_coverage.tiles,
                         surface_coverage.colour_min[0],
                         surface_coverage.colour_min[1],
@@ -18867,7 +25675,7 @@ namespace qcodex::asset_readers::frostbite {
                     std::format("Original layers{}: {}/{} file samples{}{}",
                         ids,
                         record.pixels,
-                        record.groups * terrain_group_side * terrain_group_side,
+                        base_surface_layer_sets.at(layers),
                         record.render_witness.empty() ? "" : ". Interior sample ",
                         record.render_witness)});
                 if (layers &
@@ -18948,15 +25756,191 @@ namespace qcodex::asset_readers::frostbite {
                         "Their independent auxiliary ranges remain unprepared.",
                         fixed_auxiliary_samples)});
             }
+            if (scatter_layer.tiles || unavailable_scatter_pages) {
+                scene.diagnostics.push_back({"terrain_scatter_layer_candidates",
+                    std::format(
+                        "Detailed file masks, layer 25 mip 1: {} pages, {} unavailable, {} tiles, {} missing samples, {} type 30 candidates before other layers and visibility.{}",
+                        scatter_pages,
+                        unavailable_scatter_pages,
+                        scatter_layer.tiles,
+                        scatter_layer.missing,
+                        scatter_layer.selected,
+                        scatter_layer.selected
+                            ? std::format(
+                                  " Packed scale range {}..{}.", scatter_layer.min_scale, scatter_layer.max_scale)
+                            : std::string{})});
+            }
+            if (scatter_layer.selected) {
+                scene.diagnostics.push_back({"terrain_scatter_layer_basis",
+                    std::format(
+                        "{}/{} type 30 candidate bases from primary height pages. Ground before normal displacement.{}",
+                        scatter_layer.oriented,
+                        scatter_layer.selected,
+                        scatter_layer.oriented ? std::format(" Ground range {}..{}. {}",
+                                                     scatter_layer.min_height,
+                                                     scatter_layer.max_height,
+                                                     scatter_layer.first_basis)
+                                               : std::string{})});
+            }
+            if (scatter_layer.selected && layer_inputs.layout.scatter_type_selection) {
+                auto detail = std::format("Isolated height writes in layers 0..15, {}/{} candidates, +224.G writes {}.",
+                    scatter_layer.early_samples,
+                    scatter_layer.selected,
+                    scatter_layer.intermediate_samples);
+                for (std::size_t i = 1; i < 16; ++i) {
+                    if (i == 8) {
+                        continue;
+                    }
+                    detail += std::format(
+                        " L{} positive/evaluated {}/{}.", i, scatter_layer.blended[i], scatter_layer.evaluated[i]);
+                }
+                if (scatter_layer.early_samples) {
+                    detail += std::format(" FP16 displacement {}..{} before subsequent layers.",
+                        scatter_layer.min_early,
+                        scatter_layer.max_early);
+                }
+                scene.diagnostics.push_back({"terrain_scatter_early_height", std::move(detail)});
+                auto projected =
+                    std::format("File triangle order, {}/{} candidate heights after layers 16..20, {} changed.",
+                        scatter_layer.projected_samples,
+                        scatter_layer.early_samples,
+                        scatter_layer.affected);
+                for (std::size_t i = 0; i < 4; ++i) {
+                    projected += std::format(" L{} covered/applied/changed {}/{}/{}.",
+                        i + 16,
+                        scatter_layer.covered[i],
+                        scatter_layer.applied[i],
+                        scatter_layer.changed[i]);
+                }
+                projected += std::format(" L20 tint covered/evaluated/nonzero gains {}/{}/{}.",
+                    scatter_layer.covered[4],
+                    scatter_layer.applied[4],
+                    scatter_layer.changed[4]);
+                if (scatter_layer.projected_samples) {
+                    projected += std::format(" FP16 interval of primary values {}..{} before later layers.",
+                        scatter_layer.projected_min,
+                        scatter_layer.projected_max);
+                }
+                if (!decal_inputs.scatter_direct_vertices) {
+                    projected += " Unverified non-sequential vertex indices.";
+                }
+                scene.diagnostics.push_back({"terrain_scatter_projected_height", std::move(projected)});
+                if (scatter_layer.projected_samples) {
+                    auto post = std::format(
+                        "After file projections, {}/{} candidates. L21 positive/evaluated {}/{}. L22 positive/evaluated {}/{}.",
+                        scatter_layer.post_samples,
+                        scatter_layer.projected_samples,
+                        scatter_layer.blended[21],
+                        scatter_layer.evaluated[21],
+                        scatter_layer.blended[22],
+                        scatter_layer.evaluated[22]);
+                    for (std::size_t i = 23; i <= 24; ++i) {
+                        post += std::format(
+                            " L{} positive/evaluated {}/{}.", i, scatter_layer.blended[i], scatter_layer.evaluated[i]);
+                    }
+                    if (scatter_layer.post_samples) {
+                        post += std::format(" FP16 primary displacement {}..{} before layer 25.",
+                            scatter_layer.post_min,
+                            scatter_layer.post_max);
+                    }
+                    scene.diagnostics.push_back({"terrain_scatter_post_projection_height", std::move(post)});
+                    if (scatter_layer.post_samples) {
+                        auto late = std::format("Layers 33..35, {}/{} candidate heights, {} changed.",
+                            scatter_layer.late_samples,
+                            scatter_layer.post_samples,
+                            scatter_layer.late_changed);
+                        for (std::size_t i = 33; i <= 35; ++i) {
+                            late += std::format(" L{} evaluated {}.", i, scatter_layer.evaluated[i]);
+                        }
+                        if (scatter_layer.late_samples) {
+                            late += std::format(" FP16 primary displacement {}..{} before layer 36.",
+                                scatter_layer.late_min,
+                                scatter_layer.late_max);
+                        }
+                        scene.diagnostics.push_back({"terrain_scatter_late_height", std::move(late)});
+                        scene.diagnostics.push_back({"terrain_scatter_wetness",
+                            std::format(
+                                "Layer 39 wetness before layer 40, {}/{} candidates resolved, {}/{} triangle hits evaluated, {} nonzero, peak byte {}.",
+                                scatter_layer.wet_ready,
+                                scatter_layer.selected,
+                                scatter_layer.wet_applied,
+                                scatter_layer.wet_hits,
+                                scatter_layer.wet_nonzero,
+                                scatter_layer.wet_max)});
+                        if (scatter_layer.composed) {
+                            scene.diagnostics.push_back({"terrain_scatter_static_height",
+                                std::format(
+                                    "File projection without dynamic decal commands, {}/{} candidate displacements, {} wet, {} pooled, range {}..{} before scale.",
+                                    scatter_layer.composed,
+                                    scatter_layer.selected,
+                                    scatter_layer.wet_composed,
+                                    scatter_layer.pooled,
+                                    scatter_layer.composed_min,
+                                    scatter_layer.composed_max)});
+                            auto translation = std::format(
+                                "Type 30 before dynamic commands, {} rejected by water depth, {} positions before origin subtraction and culling.",
+                                scatter_layer.rejected,
+                                scatter_layer.placed);
+                            if (scatter_layer.placed) {
+                                const auto &first = scatter_layer.first_position;
+                                translation += std::format(" Terrain Y {}..{}, first XYZ ({}, {}, {}).",
+                                    scatter_layer.low_y,
+                                    scatter_layer.high_y,
+                                    first[0],
+                                    first[1],
+                                    first[2]);
+                            }
+                            scene.diagnostics.push_back({"terrain_scatter_translation", std::move(translation)});
+                            scatter_layer.describe_instances(scatter, scene);
+                            if (scatter && scatter_layer.emitted + scatter_layer.outside == scatter_layer.placed &&
+                                scatter_layer.composed == scatter_layer.selected &&
+                                scatter_layer.placed + scatter_layer.rejected == scatter_layer.selected &&
+                                scatter_layer.evaluated[33] && scatter_layer.replaced[0] == 0 &&
+                                scatter_layer.replaced[1] == 0) {
+                                scatter_tiles = std::move(scatter_layer.instance_tiles);
+                            }
+                        }
+                        if (scatter_layer.evaluated[33]) {
+                            scene.diagnostics.push_back({"terrain_scatter_type_overrides",
+                                std::format(
+                                    "Layer 33 type 22 over layer 25 type 30 at mip 1, {} evaluated. Grid 1 replacements/coincident {}/{}, grid 2 {}/{}. Excludes subsequent type writes.",
+                                    scatter_layer.evaluated[33],
+                                    scatter_layer.replaced[0],
+                                    scatter_layer.coincident[0],
+                                    scatter_layer.replaced[1],
+                                    scatter_layer.coincident[1])});
+                        }
+                    }
+                }
+            }
+            if (decal_inputs.scatter_layers[0] && scatter_layer.selected) {
+                const auto &base = *decal_inputs.scatter_layers[0];
+                scene.diagnostics.push_back({"terrain_scatter_base_height",
+                    std::format(
+                        "Layer 0 alone at {}/{} scatter candidates, UV offset ({}, {}), scale {}, center {}, width {}, DXGI {}.{}",
+                        scatter_layer.base_samples,
+                        scatter_layer.selected,
+                        base.uv_offset[0],
+                        base.uv_offset[1],
+                        base.coordinate_scale,
+                        base.center,
+                        base.width,
+                        base.height->format(),
+                        scatter_layer.base_samples ? std::format(" FP16 displacement range {}..{} before other layers.",
+                                                         scatter_layer.min_base,
+                                                         scatter_layer.max_base)
+                                                   : std::string{})});
+            }
             scene.diagnostics.push_back({"terrain_initial_culling",
-                std::format("Aligned FF file reference: {}/{} original bins yield ordinary layer lists with {} entries",
+                std::format(
+                    "Aligned terrain file reference: {}/{} original bins yield ordinary layer lists with {} entries",
                     ready,
                     total,
                     ordered_layers)});
             if (!decals.raster.empty()) {
                 scene.diagnostics.push_back({"terrain_raster_file_candidates",
                     std::format(
-                        "Aligned FF file reference at the packaged 3-pixel threshold: {} pages intersect "
+                        "Aligned terrain file reference at the packaged 3-pixel threshold: {} pages intersect "
                         "ordinary raster records, {} pages intersect prepass graph records, {} pages intersect both",
                         ordinary_raster_pages,
                         graph_raster_pages,
@@ -18982,23 +25966,35 @@ namespace qcodex::asset_readers::frostbite {
             if (clip_reference) {
                 scene.diagnostics.push_back({"terrain_decal_file_clip_lists",
                     std::format("Initial file terrain decal reference: {}/{} prepared bin lists with {} entries and "
-                                "{} geometry pairs; {} capped pages with {} independent bins; {} mixed-template pages "
+                                "{} geometry pairs; {} capped pages with {} static-order bins; {} mixed-template pages "
                                 "with {} unprepared bins",
                         file_lists,
                         total,
                         file_entries,
                         file_geometry,
                         capped,
-                        recovered_capped_bins,
+                        capped_bins,
                         mixed_templates,
                         unresolved_mixed_bins)});
+                base_scatter_surface.report(scene, decal_inputs);
+                if (refined_scatter_surface.base_texels) {
+                    scene.diagnostics.push_back({"terrain_scatter_child_inputs",
+                        std::format("Child page evaluation before publication: {} of {} base texels written, "
+                                    "{} pending layers 40..45, {} missing terminal inputs. Mip {}..{}.",
+                            refined_scatter_surface.stored,
+                            refined_scatter_surface.base_texels,
+                            refined_scatter_surface.later,
+                            refined_scatter_surface.missing_terminal,
+                            refined_scatter_surface.min_mip,
+                            refined_scatter_surface.max_mip)});
+                }
                 for (const auto &[variant, count] : file_variants) {
                     scene.diagnostics.push_back({"terrain_decal_file_clip_variant",
                         std::format("Original terrain composition variant {}: {} prepared nonempty bin lists",
                             variant,
                             count)});
                 }
-                if (layer_inputs.layout.binding) {
+                if (layer_inputs.layout.composition_supported || layer_inputs.layout.compact_layers) {
                     scene.diagnostics.push_back({"terrain_composition_range_sources",
                         std::format("Original terrain composition ranges: {} nonempty bins with file declarations, "
                                     "{} bins missing declarations; {} ordinary entries, {} baked entries from {} "
@@ -19027,6 +26023,33 @@ namespace qcodex::asset_readers::frostbite {
                             }
                             return ids;
                         };
+                        if (!coverage.compact_missing_order.empty()) {
+                            const auto &common =
+                                *std::ranges::max_element(coverage.compact_missing_order, {}, [](const auto &entry) {
+                                return entry.second;
+                            });
+                            scene.diagnostics.push_back({"terrain_composition_unhandled_order",
+                                std::format("{} bins in most frequent unhandled execution order (T = triangle):{}",
+                                    common.second,
+                                    common.first)});
+                        }
+                        if (!coverage.compact_missing_layers.empty()) {
+                            std::vector<std::pair<std::uint64_t, std::size_t>> gaps(
+                                coverage.compact_missing_layers.begin(), coverage.compact_missing_layers.end());
+                            std::ranges::sort(gaps, [](const auto &a, const auto &b) {
+                                return a.second == b.second ? a.first < b.first : a.second > b.second;
+                            });
+                            for (const auto &[layers, count] :
+                                std::span(gaps).first(std::min<std::size_t>(8, gaps.size()))) {
+                                scene.diagnostics.push_back({"terrain_composition_unsupported_sequence",
+                                    layers ? std::format("{} terrain bins require unsupported non-triangle layers{}.",
+                                                 count,
+                                                 layer_names(layers))
+                                           : std::format(
+                                                 "{} terrain bins have unsupported layer order, endpoints or geometry.",
+                                                 count)});
+                            }
+                        }
                         for (const auto &[layers, count] :
                             std::span(layer_sets).first(std::min<std::size_t>(8, layer_sets.size()))) {
                             const auto ids = layer_names(layers);
@@ -19084,19 +26107,156 @@ namespace qcodex::asset_readers::frostbite {
                             }
                         }
                     }
+                    if (coverage.height_selection_bins) {
+                        scene.diagnostics.push_back({"terrain_composition_height_selection",
+                            std::format(
+                                "Layer 39 after the prepared ordinary layers: {}/{} lanes evaluated with original height maps and masks, {} changed the two selection bytes",
+                                coverage.height_selection_lanes,
+                                coverage.compact_finish_bins * 64,
+                                coverage.height_selection_changed)});
+                        scene.diagnostics.push_back({"terrain_composition_without_scalar_finish",
+                            std::format("{} of {} bins omit layer 39, retaining {} optical samples from prior layers",
+                                coverage.height_selection_bins - coverage.compact_finish_bins,
+                                coverage.height_selection_bins,
+                                coverage.compact_without_finish)});
+                        if (decal_inputs.height_selection) {
+                            const auto &source = *decal_inputs.height_selection;
+                            const auto &base = *source.stages[0];
+                            std::string layer_samples;
+                            for (std::size_t i = 0; i < compact_layer_ids.size(); ++i) {
+                                layer_samples +=
+                                    std::format(" {}={}", compact_layer_ids[i], coverage.compact_stage_lanes[i]);
+                            }
+                            scene.diagnostics.push_back({"terrain_composition_compact_layers",
+                                std::format(
+                                    "World-projected height lanes by layer:{}. Secondary height component: {} nodes, side {}, border {}, scale {}.",
+                                    layer_samples,
+                                    colour_plan.secondary.nodes.size(),
+                                    colour_plan.secondary.side,
+                                    colour_plan.secondary.border,
+                                    colour_plan.secondary.scale)});
+                            for (std::size_t i = 0; i < coverage.compact_missing_pairs.size(); ++i) {
+                                if (coverage.compact_missing_pairs[i]) {
+                                    scene.diagnostics.push_back({"terrain_composition_projected_unavailable",
+                                        std::format("Layer {}: {} triangle pairs without a prepared surface binding",
+                                            i,
+                                            coverage.compact_missing_pairs[i])});
+                                }
+                            }
+                            for (std::size_t i = 0; i < coverage.compact_projected_pairs.size(); ++i) {
+                                if (coverage.compact_projected_pairs[i]) {
+                                    scene.diagnostics.push_back({"terrain_composition_projected_surface",
+                                        std::format(
+                                            "Layer {}: {} bound pairs, {} evaluated optical samples, {} positive weights",
+                                            27 + i,
+                                            coverage.compact_projected_pairs[i],
+                                            coverage.compact_projected_lanes[i],
+                                            coverage.compact_projected_weighted[i])});
+                                }
+                            }
+                            if (coverage.compact_wetness_pairs) {
+                                scene.diagnostics.push_back({"terrain_composition_projected_wetness",
+                                    std::format(
+                                        "Layer 40: {} triangle pairs, {} wetness bytes evaluated, {} nonzero samples, {} with resolved film, {} pooled",
+                                        coverage.compact_wetness_pairs,
+                                        coverage.compact_wetness_lanes,
+                                        coverage.compact_wetness_nonzero,
+                                        coverage.compact_wetness_finished,
+                                        coverage.compact_pooled)});
+                            }
+                            scene.diagnostics.push_back({"terrain_composition_finish",
+                                std::format(
+                                    "Original layers 21/22 supplied {} optical samples, layer 34 supplied {} slope colour samples, layers 35/36 supplied {}/{} samples ({} nonzero auxiliary bytes), layer 38 supplied {} multiplicative samples. Excluded {} texels covered by projected triangles. Scatter outputs excluded.",
+                                    coverage.compact_finish_lanes,
+                                    coverage.compact_slope_lanes,
+                                    coverage.compact_weathering[0],
+                                    coverage.compact_weathering[1],
+                                    coverage.compact_auxiliary,
+                                    coverage.compact_multiply_lanes,
+                                    coverage.compact_clipped)});
+                            scene.diagnostics.push_back({"terrain_composition_shared_surface",
+                                std::format(
+                                    "Prepared ordinary layers: {} shared optical samples, {} composed normals, t72/t73/t74 DXGI {}/{}/{}, ColorMap weight {}, {} matching pages (DXGI {}). {}",
+                                    coverage.compact_optical_lanes,
+                                    coverage.compact_normal_lanes,
+                                    base.ao ? base.ao->format() : 0,
+                                    base.surface.height->format(),
+                                    base.colour ? base.colour->format() : 0,
+                                    base.colour_weight ? std::to_string(*base.colour_weight) : "unresolved",
+                                    base_colour_page_candidates,
+                                    colour.dxgi,
+                                    coverage.compact_witness)});
+                            scene.diagnostics.push_back({"terrain_composition_additional_color",
+                                std::format(
+                                    "Prepared ordinary layers: {} additional colour leaves, {} red samples, {} with zero water gate",
+                                    additional_colour.leaves.size(),
+                                    coverage.compact_colour_samples,
+                                    coverage.compact_colour_gated)});
+                            scene.diagnostics.push_back({"terrain_composition_height_bound",
+                                std::format(
+                                    "Prepared ordinary layers: {} primary and auxiliary height pairs, {} t21.A samples, {} dry surface samples written",
+                                    coverage.compact_height_pairs,
+                                    coverage.compact_noise_samples,
+                                    coverage.compact_dry_lanes)});
+                            if (coverage.compact_height_intervals) {
+                                scene.diagnostics.push_back({"terrain_composition_water_bounds",
+                                    std::format(
+                                        "Static initial-state height minus water: {} intervals spanning [{}, {}] source units, {} saturated submerged samples written, {} water transitions in page-local viewports",
+                                        coverage.compact_height_intervals,
+                                        coverage.compact_min_relative,
+                                        coverage.compact_max_relative,
+                                        coverage.compact_submerged_lanes,
+                                        coverage.compact_transition_lanes)});
+                            }
+                            scene.diagnostics.push_back({"terrain_composition_height_response",
+                                std::format(
+                                    "Layer 39 after the prepared ordinary layers: modes {} and {}, {} height-corrected weights, {} half-precision changes across {} scalar samples",
+                                    base.mode,
+                                    source.layer_mode,
+                                    coverage.corrected_weights,
+                                    coverage.scalar_changes,
+                                    coverage.scalar_lanes)});
+                        }
+                    }
                     scene.diagnostics.push_back({"terrain_composition_triangle_lanes",
                         std::format("Original terrain pre-switch triangle coverage: {} lanes across {} selected pairs",
                             coverage.covered_lanes,
                             coverage.triangle_pairs)});
-                    if (coverage.aligned_generated_updates || coverage.aligned_generated_unavailable) {
+                    if (coverage.compact_derived_bins) {
+                        scene.diagnostics.push_back({"terrain_composition_compact_derived",
+                            std::format("Layers 43-47 in {} bins leave {} surface lanes unchanged. "
+                                        "{} lanes evaluated the derived sequence.",
+                                coverage.compact_derived_bins,
+                                coverage.compact_derived_inactive,
+                                coverage.compact_derived_active)});
+                        for (std::size_t i = 0; i < coverage.compact_derived_changes.size(); ++i) {
+                            scene.diagnostics.push_back({"terrain_composition_compact_derived_layer",
+                                std::format(
+                                    "Derived layer {} had {} positive selection or mask values, changed {} surface, height or wetness states. "
+                                    "{} lanes stopped at missing inputs.",
+                                    43 + i,
+                                    coverage.compact_derived_selected[i],
+                                    coverage.compact_derived_changes[i],
+                                    coverage.compact_derived_missing[i])});
+                        }
+                    }
+                    if (coverage.generated_samples.updates || coverage.generated_samples.unavailable) {
                         scene.diagnostics.push_back({"terrain_composition_aligned_generated_sources",
-                            std::format("Original layer 53 prepared five intermediate values for {}/{} generated lanes "
+                            std::format("Original layer {} prepared five intermediate values for {}/{} generated lanes "
                                         "using the linear file reference. {} lanes updated the native values and {} "
                                         "have positive coverage.",
-                                coverage.aligned_generated_updates,
-                                coverage.aligned_generated_updates + coverage.aligned_generated_unavailable,
-                                coverage.aligned_generated_changes,
-                                coverage.aligned_generated_covered)});
+                                layer_inputs.layout.compact_layers ? 42 : 53,
+                                coverage.generated_samples.updates,
+                                coverage.generated_samples.updates + coverage.generated_samples.unavailable,
+                                coverage.generated_samples.changes,
+                                coverage.generated_samples.covered)});
+                        if (layer_inputs.layout.compact_layers) {
+                            scene.diagnostics.push_back({"terrain_composition_compact_generated_surface",
+                                std::format("Layer 42 reached the terrain surface store with {} noninitial states, "
+                                            "{} with positive coverage after sequence and footprint checks.",
+                                    coverage.compact_generated_stored,
+                                    coverage.compact_generated_positive)});
+                        }
                     }
                     if (!coverage.aligned_derived_prefixes.empty()) {
                         std::string prefixes, missing;
@@ -19561,6 +26721,190 @@ namespace qcodex::asset_readers::frostbite {
             }
             return mesh;
         }
+
+        /** @brief 流送块 10。按原始四叉树顺序解析常量页与内嵌 R8 页，保留各级原始边缘像素。 */
+        bool ocean_mask_source(
+            ContentRead &read, View block, asset::ProviderPayload &output, diagnostics::Failure &failure) {
+            if (block.empty()) {
+                return unavailable_content(failure, "BF water program requires a coarse wave mask tree");
+            }
+            Cursor cursor{block};
+            View header;
+            if (!cursor.take(44, header, failure)) {
+                return false;
+            }
+            const auto word = [&](unsigned at) {
+                return little<std::uint32_t>(header, at);
+            };
+            const auto side = word(0), count = word(24), layers = word(28), depth = word(32), border = word(36);
+            const auto half = std::bit_cast<float>(word(16));
+            if ((side != 259 && side != 515) || border != 1 || word(4) || word(40) || !std::isfinite(half) ||
+                half <= 0 || !std::isfinite(2 * half) || std::bit_cast<float>(word(8)) != -half ||
+                word(8) != word(12) || word(16) != word(20) || depth > 8 || !layers || layers > 2048 || !count ||
+                layers > count || layers > block.size() / (side * side)) {
+                return unavailable_content(failure, "Unsupported BF wave mask bounds, border or page layout");
+            }
+            const unsigned grid = 1u << depth;
+            Bytes table(grid * grid * 4);
+            std::vector<View> tiles;
+            std::size_t covered = 0;
+            unsigned visited = 0;
+            const auto walk = [&](this auto &&self, const std::string &key) -> bool {
+                if (read.stop().stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                View flags, child, body;
+                if (++visited > count) {
+                    return invalid_content(failure, "BF wave mask exceeds its node count");
+                }
+                if (!cursor.take(3, flags, failure)) {
+                    return false;
+                }
+                const bool tile = flags[0] == 1 && flags[1] == 1 && flags[2] == 0;
+                const bool constant = flags[0] == 0 && flags[1] == 1 && flags[2] == 1;
+                if (!tile && !constant && (flags[0] || flags[1] > 1 || flags[2])) {
+                    return unavailable_content(failure, "Unknown BF wave mask node flags");
+                }
+                if (!cursor.take(tile  ? side * side
+                            : constant ? 1
+                                       : 0,
+                        body,
+                        failure) ||
+                    !cursor.take(1, child, failure)) {
+                    return false;
+                }
+                if (child[0]) {
+                    if (child[0] != 1 || key.size() > depth || tile || constant) {
+                        return unavailable_content(failure, "Unsupported BF wave mask parent layout");
+                    }
+                    for (char c = '0'; c <= '3'; ++c) {
+                        if (!self(key + c)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                if (!constant && !tile) {
+                    return unavailable_content(failure, "BF wave mask leaf has no verified inline source at " + key);
+                }
+                const unsigned value = constant ? 0x8000u | body[0] : static_cast<unsigned>(tiles.size());
+                if (tile) {
+                    if (tiles.size() >= layers) {
+                        return invalid_content(failure, "BF wave mask exceeds declared layer count");
+                    }
+                    tiles.push_back(body);
+                }
+                if (!write_mesh_page(table, grid, key, value & 255, value >> 8, covered)) {
+                    return invalid_content(failure, "Invalid BF wave mask leaf coverage");
+                }
+                return true;
+            };
+            if (!walk("3")) {
+                return false;
+            }
+            if (cursor.at != block.size() || visited != count || tiles.size() != layers || covered != grid * grid) {
+                return invalid_content(failure, "Incomplete BF coarse wave mask tree");
+            }
+            // 1a4e653f %235..262 使用 R16G16_UINT。第二分量是当前页跨越格数的 log2。
+            for (std::size_t i = 0; i < table.size(); i += 4) {
+                table[i + 2] = static_cast<std::uint8_t>(depth - table[i + 2]);
+                table[i + 3] = 0;
+            }
+            const std::array fields{side, layers, grid, border, std::bit_cast<unsigned>(half * 2)};
+            asset::ProviderPayload result{"native", "bf.ocean_wave_mask", 1, {}};
+            result.bytes.resize(sizeof(fields) + table.size() + std::size_t(layers) * side * side);
+            auto *dst = result.bytes.data();
+            std::memcpy(dst, fields.data(), sizeof(fields));
+            std::memcpy(dst + sizeof(fields), table.data(), table.size());
+            dst += sizeof(fields) + table.size();
+            for (const auto tile : tiles) {
+                std::memcpy(dst, tile.data(), tile.size());
+                dst += tile.size();
+            }
+            output = std::move(result);
+            return true;
+        }
+    }
+
+    bool ocean_shore_source(ContentRead &read,
+        const Body &terrain,
+        bool coarse_mask,
+        asset::ProviderPayload &output,
+        diagnostics::Failure &failure) {
+        HeightTree tree;
+        if (!tree.parse(terrain.bytes, failure)) {
+            return false;
+        }
+        if (coarse_mask) {
+            return ocean_mask_source(read, tree.coarse_wave_mask, output, failure);
+        }
+        constexpr unsigned grid = 256;
+        const auto &bounds = tree.nodes.at("3").bounds;
+        const float span = bounds[3] - bounds[0];
+        if (tree.side != 265 || tree.border != 4 || !std::isfinite(span) || span <= 0 ||
+            bounds[5] - bounds[2] != span || bounds[0] != -0.5f * span || bounds[2] != -0.5f * span) {
+            return unavailable_content(failure, "BF ocean requires a centered, square terrain height tree");
+        }
+        const auto leaf = [](const auto &item) {
+            const auto &node = item.second;
+            return !node.children && (node.external || !node.inline_page.empty());
+        };
+        const auto count = static_cast<unsigned>(std::ranges::count_if(tree.nodes, leaf));
+        if (!count || count > (16384 / tree.side) * (16384 / tree.side)) {
+            return unavailable_content(failure, "BF ocean height page count outside atlas limits");
+        }
+        const auto columns = static_cast<unsigned>(std::ceil(std::sqrt(count)));
+        const auto dimension = [&](unsigned pages) {
+            return ((pages * tree.side + grid - 1) / grid) * grid;
+        };
+        const auto width = dimension(columns), height = dimension((count + columns - 1) / columns);
+        Bytes table(grid * grid * 4);
+        std::size_t covered = 0;
+        unsigned ordinal = 0;
+        for (const auto &item : tree.nodes) {
+            if (leaf(item)) {
+                if (!write_mesh_page(table, grid, item.first, ordinal % columns, ordinal / columns, covered, 127)) {
+                    return unavailable_content(failure, "BF ocean height pages overlap or exceed the indirection grid");
+                }
+                ++ordinal;
+            }
+        }
+        if (covered != grid * grid) {
+            return unavailable_content(
+                failure, std::format("BF ocean height indirection covers {} of {} cells", covered, grid * grid));
+        }
+        const std::array header{width, height, std::bit_cast<unsigned>(span), std::bit_cast<unsigned>(tree.scale)};
+        asset::ProviderPayload payload{"native", "bf.ocean_height", 1, {}};
+        payload.bytes.resize(sizeof(header) + table.size() + std::size_t(width) * height * 2);
+        std::memcpy(payload.bytes.data(), header.data(), sizeof(header));
+        std::memcpy(payload.bytes.data() + sizeof(header), table.data(), table.size());
+        auto *atlas = payload.bytes.data() + sizeof(header) + table.size();
+        Pages pages(read, terrain, tree);
+        ordinal = 0;
+        for (const auto &item : tree.nodes) {
+            if (!leaf(item)) {
+                continue;
+            }
+            if (read.stop().stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            View page;
+            if (!pages.get(item.first, item.second, page, failure)) {
+                return false;
+            }
+            if (page.size() < tree.side * tree.side * 2) {
+                return invalid_content(failure, "BF ocean height page is truncated");
+            }
+            const auto x = ordinal % columns * tree.side, y = ordinal / columns * tree.side;
+            for (unsigned row = 0; row < tree.side; ++row) {
+                std::memcpy(atlas + 2 * ((y + row) * width + x), page.data() + 2 * row * tree.side, 2 * tree.side);
+            }
+            ++ordinal;
+        }
+        output = std::move(payload);
+        return true;
     }
 
     bool read_terrain(ContentRead &read,
@@ -19570,6 +26914,9 @@ namespace qcodex::asset_readers::frostbite {
         const asset::AssetRef &shader_scope,
         const TerrainDecalSource *decals,
         BundleMaterials &materials,
+        const ScatterSources *scatter,
+        bool single_terrain,
+        const std::optional<std::array<float, 2>> &terrain_focus_xz,
         const asset::SceneTransform &transform,
         std::uint32_t partition,
         asset::SceneGeometry &scene,
@@ -19590,6 +26937,17 @@ namespace qcodex::asset_readers::frostbite {
                 scene.diagnostics.push_back({"terrain_holes_unresolved", std::move(issue.message)});
                 visual_layers_source.reset();
             } else {
+                if (appearance &&
+                    !terrain_surface_programs(read,
+                        shader_scope,
+                        visual->ref,
+                        materials,
+                        *visual_layers_source,
+                        *appearance,
+                        scene,
+                        failure)) {
+                    return false;
+                }
                 scene.diagnostics.push_back({"terrain_extended_virtual_atlas_source",
                     std::format("Original VisualTerrain {} declares getUseExtendedVT={}, atlas format selector {}",
                         visual->ref.native_key.value_or(visual->ref.asset_id),
@@ -19609,6 +26967,9 @@ namespace qcodex::asset_readers::frostbite {
                 layer_inputs,
                 failure)) {
             return false;
+        }
+        if (scatter && single_terrain && layer_inputs.layout.scatter_type_selection) {
+            terrain_scatter_bindings(*scatter, scene);
         }
         auto hole_layer = visual_layers_source ? visual_layers_source->hole_layer : std::nullopt;
         if (appearance) {
@@ -19674,47 +27035,126 @@ namespace qcodex::asset_readers::frostbite {
                 failure)) {
             return false;
         }
+        const bool rotated_decals = std::ranges::any_of(decal_inputs.baked,
+                                        [](const auto &fields) {
+            return fields.rotation_degrees.value_or(0.0f) != 0.0f;
+        }) ||
+            std::ranges::any_of(decal_inputs.templates, [](const auto &entry) {
+            return entry.second && entry.second->rotation_degrees.value_or(0.0f) != 0.0f;
+        });
+        if (rotated_decals) {
+            scene.diagnostics.push_back({"terrain_projection_rotation_unavailable",
+                "Rotated terrain decal instances require a separate projection"});
+            layer_inputs.layout.composition_supported = false;
+            decal_inputs = {};
+        }
         TerrainDisplacementSlices displacement_slices;
         std::optional<TerrainDisplacementProfile> displacement_profile;
-        if (colours && decals && visual_layers_source &&
-            !terrain_displacement_profile(
-                read, shader_scope, *visual_layers_source, layer_inputs, displacement_profile, scene, failure)) {
-            return false;
-        }
-        std::optional<asset::Vec2> damp_surface_settings;
-        if (decal_inputs.aligned_wetness_noise && !decal_inputs.aligned_baked_wetness.empty() &&
-            !terrain_displacement_settings(read, damp_surface_settings, scene, failure)) {
-            return false;
+        const bool evaluate_displacement = colours && decals && visual_layers_source &&
+            visual_layers_source->r16_displacement && layer_inputs.layout.height_sampler_clamp &&
+            (layer_inputs.layout.projected_texture_layer == 29 ||
+                !layer_inputs.layout.fixed_height_headers.front().empty());
+        const bool evaluate_water = layer_inputs.layout.scatter_type_selection || decal_inputs.height_selection ||
+            (decal_inputs.aligned_wetness_noise && !decal_inputs.projected_wetness_sources.empty());
+        std::optional<float> damp_surface_bias;
+        if (evaluate_displacement || evaluate_water) {
+            diagnostics::Failure issue;
+            if (read.verify_render_image(issue)) {
+                // 27309814 837daa2 写 +c0 为 1，837dc11 向 +174 写入符号扩展的正立即数，+178 为零。
+                // 5a76415、5a764f8 分别上传偏置、比例。静态预览只使用构造状态，未读取运行配置。
+                constexpr asset::Vec2 initial_scale_bias{1.0f, 0.0f};
+                scene.diagnostics.push_back({"terrain_displacement_initial_state",
+                    "Static preview uses VisualTerrain constructor values (scale 1, bias 0). Packaged and runtime overrides are unverified."});
+                if (evaluate_displacement &&
+                    !terrain_displacement_profile(read,
+                        shader_scope,
+                        *visual_layers_source,
+                        initial_scale_bias,
+                        displacement_profile,
+                        scene,
+                        failure)) {
+                    return false;
+                }
+                if (evaluate_water) {
+                    damp_surface_bias = initial_scale_bias[1];
+                }
+            } else if (read.stop().stop_requested() || issue.code == "source_changed") {
+                failure = std::move(issue);
+                return false;
+            } else {
+                scene.diagnostics.push_back({"terrain_displacement_profile_unavailable", std::move(issue.message)});
+            }
         }
         constexpr asset::SceneTransform identity_basis{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        TerrainAdditionalColour additional_colour;
+        if (colours && !tree.components[5].empty() &&
+            !read_additional_colour_sources(read,
+                *colours,
+                tree.components[5],
+                pages,
+                decal_inputs.height_selection ? &additional_colour : nullptr,
+                scene,
+                failure)) {
+            return false;
+        }
         const auto aligned_raster_basis = std::equal(transform.begin(), transform.begin() + 12, identity_basis.begin());
+        if (single_terrain && aligned_raster_basis && transform[12] == 0 && transform[14] == 0) {
+            prepare_ocean_colour(additional_colour, scene);
+        }
+        if (terrain_focus_xz &&
+            (!colours || !decals || !visual_layers_source || !aligned_raster_basis || transform[12] != 0 ||
+                transform[14] != 0 || !layer_inputs.layout.scatter_type_selection)) {
+            return unavailable_content(failure, "Terrain focus requires an aligned extended terrain surface");
+        }
+        std::vector<TerrainScatterLayer25::Tile> scatter_tiles;
         if (colours && decals && visual_layers_source &&
             !prepare_initial_culling(tree,
+                scatter_tiles,
+                single_terrain ? scatter : nullptr,
                 pages,
                 culling,
                 layer_inputs,
                 decal_inputs,
                 *colours,
+                additional_colour,
                 prepared_masks,
                 *decals,
                 verified_ordinary_raster,
                 generated_decals,
                 displacement_profile,
-                damp_surface_settings ? std::optional{(*damp_surface_settings)[1]} : std::nullopt,
+                damp_surface_bias,
                 *visual_layers_source,
-                aligned_raster_basis ? appearance : nullptr,
-                transform,
+                aligned_raster_basis && appearance,
+                terrain_focus_xz,
                 displacement_slices,
                 scene,
                 failure,
                 read.stop())) {
             return false;
         }
-        if (colours && !tree.components[5].empty() &&
-            !read_additional_colour_sources(read, *colours, tree.components[5], pages, scene, failure)) {
-            return false;
-        }
         TerrainBindings bindings;
+        const bool extended_surface = visual_layers_source && visual_layers_source->extended_surface &&
+            visual_layers_source->geometry_programs && visual_layers_source->emission &&
+            (visual_layers_source->emission->ripples ? layer_inputs.layout.scatter_type_selection
+                                                     : layer_inputs.layout.compact_layers) &&
+            tree.scale > 0 && std::isfinite(tree.scale) && transform[12] == 0 && transform[14] == 0;
+        const bool needs_ground = single_terrain && aligned_raster_basis && appearance && tree.side == 265 &&
+            tree.border == 4 && (extended_surface || std::ranges::any_of(appearance->materials, [](const auto &data) {
+            return data.adaptation && std::ranges::any_of(data.adaptation->candidates, [](const auto &resolution) {
+                return resolution.instance &&
+                    (requires_ground_surface(resolution.instance->algorithm) ||
+                        requires_ground_height_only(resolution.instance->algorithm));
+            });
+        }));
+        bindings.geometry_programs = visual_layers_source && visual_layers_source->geometry_programs;
+        if (bindings.geometry_programs) {
+            bindings.inspection = std::move(visual_layers_source->inspection);
+        }
+        bindings.extended_surface = extended_surface && needs_ground;
+        if (bindings.geometry_programs && (!visual_layers_source->extended_surface || bindings.extended_surface)) {
+            bindings.surface_coefficient = visual_layers_source->surface_coefficient;
+            bindings.emission = visual_layers_source->emission;
+        }
         const auto first = scene.meshes.size();
         std::size_t masks = 0, absent = 0, coloured = 0, leaves = 0, clipped = 0, implicit = 0;
         std::size_t limited = 0, misaligned = 0, missing_masks = 0;
@@ -19723,40 +27163,8 @@ namespace qcodex::asset_readers::frostbite {
         std::size_t displaced_meshes = 0, displaced_vertices = 0, base_height_vertices = 0;
         std::size_t raster_color_pages = 0, raster_color_meshes = 0, raster_normal_texels = 0;
         std::size_t authored_normal_tiles = 0, authored_normal_texels = 0, authored_normal_meshes = 0;
-        std::size_t composed_tiles = 0, composed_meshes = 0, composed_texels = 0;
-        const auto receiver_groups =
-            appearance && aligned_raster_basis && visual_layers_source && visual_layers_source->extended_virtual_texture
-            ? terrain_receiver_pages(
-                  scene, *appearance, displacement_slices, transform, terrain_receiver_algorithm, true)
-            : TerrainReceiverGroups{};
-        const auto decal_receiver_groups =
-            appearance && aligned_raster_basis && visual_layers_source && visual_layers_source->extended_virtual_texture
-            ? terrain_receiver_pages(
-                  scene, *appearance, displacement_slices, transform, terrain_atlas_decal_algorithm, true)
-            : TerrainReceiverGroups{};
-        const auto backdrop_groups = appearance && aligned_raster_basis
-            ? terrain_receiver_pages(
-                  scene, *appearance, displacement_slices, transform, terrain_backdrop_foliage_algorithm, false)
-            : TerrainReceiverGroups{};
-        const auto water_groups =
-            appearance && aligned_raster_basis && visual_layers_source && visual_layers_source->extended_virtual_texture
-            ? terrain_receiver_pages(scene, *appearance, displacement_slices, transform, backdrop_water_algorithm, true)
-            : TerrainReceiverGroups{};
-        std::set<std::string> requested_receiver_pages, requested_backdrop_pages;
-        std::map<std::string, TerrainReceiverPage> prepared_receiver_pages;
+        std::size_t composed_meshes = 0, composed_texels = 0;
         std::map<std::string, TerrainRasterAppearance> refined_appearances;
-        for (const auto &[keys, slots] : receiver_groups.bindings) {
-            requested_receiver_pages.insert(keys.begin(), keys.end());
-        }
-        for (const auto &[keys, slots] : decal_receiver_groups.bindings) {
-            requested_receiver_pages.insert(keys.begin(), keys.end());
-        }
-        for (const auto &[keys, slots] : water_groups.bindings) {
-            requested_receiver_pages.insert(keys.begin(), keys.end());
-        }
-        for (const auto &[keys, slots] : backdrop_groups.bindings) {
-            requested_backdrop_pages.insert(keys.begin(), keys.end());
-        }
         const auto fade = displacement_profile ? displacement_profile->fade : std::nullopt;
         float min_vertex_displacement = std::numeric_limits<float>::infinity();
         float max_vertex_displacement = -std::numeric_limits<float>::infinity();
@@ -19778,6 +27186,10 @@ namespace qcodex::asset_readers::frostbite {
             }
             if (mesh.normals) {
                 height_directions += mesh.normals->size();
+            }
+            if (needs_ground) {
+                const auto samples = page.first(tree.side * tree.side * 2);
+                bindings.heights.emplace(key, Bytes(samples.begin(), samples.end()));
             }
             const auto slice = displacement_slices.find(key);
             const auto has_surface = slice != displacement_slices.end() && !slice->second.surface_images[1].empty();
@@ -19821,59 +27233,25 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 if (aligned_raster_basis && (has_surface || !displacement.empty()) && slice->second.surface_bounds &&
                     !raster) {
-                    if (!prepare_terrain_composed_appearance(
-                            terrain, key, slice->second, *appearance, raster.emplace(), failure, read.stop())) {
-                        return false;
-                    }
+                    raster = terrain_composed_appearance(key, slice->second);
                     if (raster->retain_color_map) {
                         ++authored_normal_tiles;
                         authored_normal_texels += raster->normal_texels;
-                    } else {
-                        ++composed_tiles;
-                        composed_texels += raster->normal_texels;
-                        const auto needs_height = requested_receiver_pages.contains(key);
-                        if (needs_height || requested_backdrop_pages.contains(key)) {
-                            const auto height =
-                                needs_height ? terrain_height_page(tree, node.bounds, page) : std::nullopt;
-                            if (!prepare_terrain_receiver_page(terrain,
-                                    slice->second,
-                                    *raster,
-                                    height ? &*height : nullptr,
-                                    transform,
-                                    *appearance,
-                                    prepared_receiver_pages[key],
-                                    failure,
-                                    read.stop())) {
-                                return false;
-                            }
-                        }
                     }
                 }
                 const TerrainRasterAppearance *ground_raster = raster ? &*raster : nullptr;
-                const TerrainRasterAppearance *coarse_raster = nullptr;
                 if (color && (!raster || raster->surface_atlas)) {
                     const auto child = displacement_slices.find(color->first);
                     if (child != displacement_slices.end() && child->second.refinement_height_page == key &&
                         child->second.core == color->second) {
                         auto [fine, inserted] = refined_appearances.try_emplace(color->first);
                         if (inserted) {
-                            if (!prepare_terrain_composed_appearance(terrain,
-                                    fine->first,
-                                    child->second,
-                                    *appearance,
-                                    fine->second,
-                                    failure,
-                                    read.stop())) {
-                                return false;
-                            }
-                            ++composed_tiles;
-                            composed_texels += fine->second.normal_texels;
+                            fine->second = terrain_composed_appearance(fine->first, child->second);
                             scene.diagnostics.push_back({"terrain_refined_ground_page",
                                 std::format("Original ColorMap {} selects its refined surface with height page {}.",
                                     fine->first,
                                     key)});
                         }
-                        coarse_raster = ground_raster;
                         ground_raster = &fine->second;
                     }
                 }
@@ -19884,10 +27262,7 @@ namespace qcodex::asset_readers::frostbite {
                         color->first,
                         color->second,
                         hole,
-                        displacement,
-                        fade.value_or(asset::Vec2{}),
                         ground_raster,
-                        coarse_raster,
                         bindings,
                         scene,
                         *appearance,
@@ -19896,8 +27271,12 @@ namespace qcodex::asset_readers::frostbite {
                         read.stop())) {
                     return false;
                 }
-                if (color && ground_raster && ground_raster->surface_atlas) {
-                    ++composed_meshes;
+                // 接地程序消费合成页，不依赖地形主绘制的材质常量。只有已写入覆盖的页进入表。
+                if (color && ground_raster && ground_raster->surface_atlas && ground_raster->normal_texels) {
+                    if (bindings.ground.emplace(ground_raster->page).second) {
+                        composed_texels += ground_raster->normal_texels;
+                    }
+                    composed_meshes += bindings.surface_coefficient.has_value();
                 }
                 if (!displacement.empty() && ground_raster) {
                     authored_normal_meshes += ground_raster->retain_color_map;
@@ -19988,146 +27367,42 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
         }
-        for (auto &[key, slice] : displacement_slices) {
-            const auto needs_height = requested_receiver_pages.contains(key);
-            if (!slice.refinement_height_page || (!needs_height && !requested_backdrop_pages.contains(key))) {
-                continue;
+        // 更细的虚拟页只影响逐像素查表。地形和接地物沿用原网格、高度与颜色来源。
+        for (const auto &[key, slice] : displacement_slices) {
+            const auto &height = slice.refinement_height_page;
+            if (height && key.size() > height->size() + 1 &&
+                (bindings.ground.contains(*height) || bindings.ground.contains(key.substr(0, height->size() + 1))) &&
+                bindings.ground.emplace(key).second) {
+                composed_texels += slice.surface_texels;
+                scene.diagnostics.push_back({"terrain_ground_subpage",
+                    std::format("Resident ground page {} uses ColorMap {} and height page {}.",
+                        key,
+                        key.substr(0, height->size() + 1),
+                        *height)});
             }
-            std::optional<TerrainCompositionHeightPage> height;
-            if (needs_height) {
-                const auto &height_key = *slice.refinement_height_page;
-                const auto &node = tree.nodes.at(height_key);
-                View bytes;
-                if (!pages.get(height_key, node, bytes, failure)) {
-                    return false;
+        }
+        // t91 每级独立保留可用的表面。只参与层级查询的页不改变接地物的首平面。
+        if (layer_inputs.layout.scatter_type_selection && bindings.extended_surface) {
+            for (const auto &[key, slice] : displacement_slices) {
+                if (slice.partial_surface && bindings.ground.emplace(key).second) {
+                    composed_texels += slice.surface_texels;
                 }
-                height = terrain_height_page(tree, node.bounds, bytes);
-                if (!height) {
-                    return invalid_content(
-                        failure, "Frostbite refined terrain receiver height changed during preparation");
+                if (!slice.refinement_height_page || !bindings.ground.contains(key)) {
+                    continue;
+                }
+                const auto parent = displacement_slices.find(*slice.refinement_height_page);
+                if (parent != displacement_slices.end() && !parent->second.extended_surface.empty() &&
+                    parent->second.surface_texels && bindings.ground.emplace(parent->first).second) {
+                    composed_texels += parent->second.surface_texels;
                 }
             }
-            auto [page, inserted] = refined_appearances.try_emplace(key);
-            if (inserted) {
-                if (!prepare_terrain_composed_appearance(
-                        terrain, key, slice, *appearance, page->second, failure, read.stop())) {
-                    return false;
-                }
-                ++composed_tiles;
-                composed_texels += page->second.normal_texels;
-            }
-            if (!prepare_terrain_receiver_page(terrain,
-                    slice,
-                    page->second,
-                    height ? &*height : nullptr,
-                    transform,
-                    *appearance,
-                    prepared_receiver_pages[key],
-                    failure,
-                    read.stop())) {
-                return false;
-            }
         }
-        const auto projected_color = colours ? std::optional<TerrainReceiverColorSource>{
-            {colours->colour, bindings, {transform[12], transform[14]}}} : std::nullopt;
-        for (const auto &[keys, slots] : receiver_groups.bindings) {
-            if (!bind_terrain_receiver_group(terrain,
-                    keys,
-                    slots,
-                    prepared_receiver_pages,
-                    transform[13],
-                    projected_color ? &*projected_color : nullptr,
-                    scene,
-                    *appearance,
-                    failure,
-                    read.stop())) {
-                return false;
-            }
-        }
-        if (appearance && !bind_original_detail_above_ground(
-                tree, pages, receiver_groups, transform[13], scene, *appearance, failure, read.stop())) {
-            return false;
-        }
-        for (const auto &[keys, slots] : decal_receiver_groups.bindings) {
-            if (!bind_terrain_receiver_group(terrain,
-                    keys,
-                    slots,
-                    prepared_receiver_pages,
-                    std::nullopt,
-                    nullptr,
-                    scene,
-                    *appearance,
-                    failure,
-                    read.stop())) {
-                return false;
-            }
-        }
-        for (const auto &[keys, slots] : backdrop_groups.bindings) {
-            if (!bind_backdrop_foliage_terrain(
-                    terrain, keys, slots, prepared_receiver_pages, scene, *appearance, failure, read.stop())) {
-                return false;
-            }
-        }
-        for (const auto &[keys, slots] : water_groups.bindings) {
-            if (!bind_backdrop_water_terrain(terrain,
-                    keys,
-                    slots,
-                    prepared_receiver_pages,
-                    transform[13],
-                    scene,
-                    *appearance,
-                    failure,
-                    read.stop())) {
-                return false;
-            }
-        }
-        const auto report_receiver_coverage = [&](const TerrainReceiverGroups &groups,
-                                                  std::string_view label,
-                                                  const char *coverage_code,
-                                                  const char *footprint_code) {
-            if (!groups.placements) {
-                return;
-            }
-            scene.diagnostics.push_back({coverage_code,
-                std::format("{}: {} of {} placements intersect a complete local footprint. "
-                            "Each fragment requires complete coverage at its own position.",
-                    label,
-                    groups.placements - groups.uncovered.size(),
-                    groups.placements)});
-            for (const auto &receiver : groups.uncovered) {
-                const auto &placement = scene.instances[receiver.instance];
-                const auto &mesh = scene.meshes[placement.mesh_index];
-                const auto &bounds = receiver.bounds;
-                scene.diagnostics.push_back({footprint_code,
-                    std::format("{} placement {}, partition {}, mesh {}, surface {}, material slot {}: "
-                                "terrain local XZ [{:.6f}, {:.6f}] to [{:.6f}, {:.6f}], {} overlapping prepared pages.",
-                        label,
-                        receiver.instance,
-                        placement.partition,
-                        placement.mesh_index,
-                        mesh.surface_index,
-                        mesh.material_slot,
-                        bounds[0],
-                        bounds[1],
-                        bounds[2],
-                        bounds[3],
-                        receiver.overlapping_pages)});
-            }
-        };
-        report_receiver_coverage(receiver_groups,
-            "Original terrain receivers",
-            "terrain_receiver_placement_coverage",
-            "terrain_receiver_placement_footprint_unavailable");
-        report_receiver_coverage(decal_receiver_groups,
-            "Original terrain atlas decals",
-            "terrain_atlas_decal_placement_coverage",
-            "terrain_atlas_decal_placement_footprint_unavailable");
-        if (composed_tiles) {
+        if (!bindings.ground.empty()) {
             scene.diagnostics.push_back({"terrain_composed_surface_render_inputs",
                 std::format(
                     "Locally composed atlas RGB, world normal, AO and smoothness: {} qualified texels in {} output pages, {} terrain meshes",
                     composed_texels,
-                    composed_tiles,
+                    bindings.ground.size(),
                     composed_meshes)});
         }
         if (scene.meshes.size() == first) {
@@ -20145,7 +27420,7 @@ namespace qcodex::asset_readers::frostbite {
         }
         if (displacement_vertices) {
             scene.diagnostics.push_back({"terrain_composition_displacement_samples",
-                std::format("Original terrain file-reference t3 displacement before fade: {} height vertices, "
+                std::format("Static initial-state t3 displacement before fade: {} height vertices, "
                             "{:.6g} to {:.6g} source units",
                     displacement_vertices,
                     min_vertex_displacement,
@@ -20154,9 +27429,9 @@ namespace qcodex::asset_readers::frostbite {
         if (displaced_meshes) {
             scene.diagnostics.push_back({"terrain_displacement_render_inputs",
                 std::format(
-                    "Original terrain file-reference displacement with Low distance fade: {} meshes, {} qualified "
+                    "CPU terrain displacement candidates before distance fade: {} meshes, {} qualified "
                     "vertices, {} keep original base height where the same-page sample footprint is incomplete; "
-                    "raster coverage is partial",
+                    "not applied to primary-grid depth",
                     displaced_meshes,
                     displaced_vertices,
                     base_height_vertices)});
@@ -20164,7 +27439,7 @@ namespace qcodex::asset_readers::frostbite {
         if (authored_normal_meshes) {
             scene.diagnostics.push_back({"terrain_authored_normal_render_inputs",
                 std::format(
-                    "Original authored terrain normals: {} texels in {} file pages bound to {} meshes with the original ColorMap.",
+                    "Original authored terrain normals: {} texels in {} file pages intersecting {} meshes, not shaded.",
                     authored_normal_texels,
                     authored_normal_tiles,
                     authored_normal_meshes)});
@@ -20172,17 +27447,49 @@ namespace qcodex::asset_readers::frostbite {
         if (raster_normal_texels) {
             scene.diagnostics.push_back({"terrain_raster_file_normals",
                 std::format("Original ordinary raster reference: {} covered texels have four complete height gathers "
-                            "and an authored height normal for preview lighting.",
+                            "and an authored height normal.",
                     raster_normal_texels)});
         }
         if (raster_color_meshes) {
             scene.diagnostics.push_back({"terrain_raster_file_color",
                 std::format(
-                    "Original ordinary raster file reference: {} covered color pages bound to {} terrain meshes. "
-                    "Only fully covered single-page sample footprints use the original raster output. "
+                    "Original ordinary raster file reference: {} covered color pages intersecting {} terrain meshes. "
+                    "Raster color is not applied to depth. "
                     "Virtual color atlas filtering and terrain shading remain unresolved.",
                     raster_color_pages,
                     raster_color_meshes)});
+        }
+        if (colours && appearance && single_terrain && aligned_raster_basis &&
+            !bind_mesh_colour(
+                terrain, colours->colour, bindings, transform, scene, *appearance, failure, read.stop())) {
+            return false;
+        }
+        if ((needs_ground || !bindings.surfaces.empty()) &&
+            !bind_mesh_ground(terrain,
+                tree,
+                bindings,
+                displacement_slices,
+                visual_layers_source && visual_layers_source->extended_virtual_texture,
+                transform,
+                scene,
+                *appearance,
+                failure,
+                read.stop())) {
+            return false;
+        }
+        if (appearance && scatter && !scatter_tiles.empty()) {
+            const auto slots = appearance->model_slots.size();
+            diagnostics::Failure issue;
+            if (!bind_scatter_tiles(
+                    read, materials, *scatter, scatter_tiles, transform, partition, scene, *appearance, issue)) {
+                appearance->model_slots.resize(slots);
+                if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                    issue.code != "ambiguous_dependency") {
+                    failure = std::move(issue);
+                    return false;
+                }
+                scene.diagnostics.push_back({"terrain_scatter_draw_unavailable", std::move(issue.message)});
+            }
         }
         if (colours) {
             scene.diagnostics.push_back({"terrain_color_sources",
@@ -20202,7 +27509,7 @@ namespace qcodex::asset_readers::frostbite {
         if (hole_layer) {
             scene.diagnostics.push_back({"terrain_hole_mask_sources",
                 std::format(
-                    "Original layer {} hole masks: {} BC4 pages applied to {} source-aligned 16-cell patches; {} implicit patches unresolved",
+                    "Original layer {} hole masks: {} mask pages applied to {} source-aligned 16-cell patches; {} implicit patches unresolved",
                     *hole_layer,
                     bindings.hole_images.size(),
                     clipped,

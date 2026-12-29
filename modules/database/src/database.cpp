@@ -1,6 +1,7 @@
 #include "storage.hpp"
 #include <qcodex/io/error.hpp>
 #include <chrono>
+#include <algorithm>
 #include <random>
 #include <map>
 #include <qcodex/measurement/scope.hpp>
@@ -52,7 +53,12 @@ namespace qcodex::database {
             return nullptr;
         }
         auto &db = *lease.db;
-        if (!storage::initialize_schema(db, failure) || !storage::initialize_asset_search(db, failure)) {
+        if (!storage::initialize_schema(db, state->path, failure)) {
+            failure.message += " [database.schema]";
+            return nullptr;
+        }
+        if (!storage::initialize_asset_search(db, failure)) {
+            failure.message += " [database.search]";
             return nullptr;
         }
         if (!storage::open_connection(
@@ -214,6 +220,81 @@ WHERE f.version_id=? AND (n.file_id IS NULL OR n.revision<>u.revision OR n.reade
         output = std::move(paths);
         return true;
     }
+    bool ReadSession::match_direct_names(Id version,
+        std::string_view directory,
+        std::string_view type,
+        std::uint64_t (*hash_name)(std::string_view),
+        std::uint64_t key,
+        std::vector<std::string> &ids,
+        diagnostics::Failure &failure) const {
+        if (!hash_name) {
+            failure = {"invalid_argument", "Direct name lookup requires a hash function"};
+            return false;
+        }
+        auto &index = impl->direct_names;
+        if (index.version != version || index.directory != directory || index.type != type ||
+            index.hash_name != hash_name) {
+            QCODEX_MEASURE_SCOPE(Database::IndexDirectNames);
+            index = {};
+            storage::Query query;
+            if (!query.prepare(*impl->lease.db,
+                    R"sql(
+SELECT n.name, a.id
+FROM version_files f
+CROSS JOIN index_units u ON u.file_id=f.id
+CROSS JOIN assets a ON a.unit_id=u.id AND a.type_id=?3
+CROSS JOIN asset_names n ON n.asset_id=a.id AND n.language='' AND n.origin='direct'
+WHERE f.version_id=?1 AND substr(f.relative_path,1,length(?2))=?2
+AND instr(substr(f.relative_path,length(?2)+1),char(92))=0
+)sql",
+                    failure) ||
+                !query.bind(1, version, failure) || !query.bind(2, directory, failure) ||
+                !query.bind(3, type, failure)) {
+                return false;
+            }
+            sqlite::Step step;
+            while ((step = query.step(failure)) == sqlite::Step::row) {
+                if (index.rows.size() == index.rows.capacity()) {
+                    const auto capacity = std::max<std::size_t>(4096, index.rows.size() * 2);
+                    if (!impl->lease.state->memory->grow(
+                            index.memory, capacity * sizeof(index.rows.front()), failure)) {
+                        index = {};
+                        return false;
+                    }
+                    index.rows.reserve(capacity);
+                }
+                index.rows.emplace_back(hash_name(query.text(0)), query.number(1));
+            }
+            if (step == sqlite::Step::failed) {
+                index = {};
+                return false;
+            }
+            std::ranges::sort(index.rows);
+            index.memory.observe(index.rows.capacity() * sizeof(index.rows.front()), true);
+            index.version = version;
+            index.directory = directory;
+            index.type = type;
+            index.hash_name = hash_name;
+        }
+        // 类型索引覆盖行号；先筛文本，只为命中项访问带原生定位载荷的资产表。
+        storage::Query locate;
+        if (!locate.prepare(
+                *impl->lease.db, "SELECT lower(hex(substr(locator,1,32))) FROM assets WHERE id=?", failure)) {
+            return false;
+        }
+        std::vector<std::string> result;
+        for (const auto &row : std::ranges::equal_range(index.rows, key, {}, &std::pair<std::uint64_t, Id>::first)) {
+            if (!locate.bind(1, row.second, failure) || locate.step(failure) != sqlite::Step::row) {
+                return false;
+            }
+            result.push_back(locate.text(0));
+            if (!locate.reset(failure)) {
+                return false;
+            }
+        }
+        ids = std::move(result);
+        return true;
+    }
     bool ReadSession::display_name_coverage(Id version,
         std::span<const std::string> types,
         std::vector<DisplayNameCoverage> &output,
@@ -224,10 +305,12 @@ WHERE f.version_id=? AND (n.file_id IS NULL OR n.revision<>u.revision OR n.reade
         if (!query.prepare(*impl->lease.db,
                 R"sql(
 SELECT f.relative_path,u.provider,u.family,u.format_version,u.reader_revision,
-       coalesce(n.reader_revision,''),a.type_id,count(*)
+       coalesce(n.reader_revision,''),a.type_id,count(*),
+       group_concat(lower(hex(substr(a.locator,1,32))),'') FILTER (WHERE b.root_asset_id IS NULL)
 FROM assets a JOIN index_units u ON u.id=a.unit_id
 JOIN version_files f ON f.id=u.file_id
 LEFT JOIN asset_name_indices n ON n.asset_id=a.id
+LEFT JOIN assembly_browser b ON b.root_asset_id=a.id AND b.revision=2
 WHERE f.version_id=? AND a.type_id=?
 GROUP BY f.relative_path,u.provider,u.family,u.format_version,u.reader_revision,n.reader_revision
 )sql",
@@ -248,6 +331,14 @@ GROUP BY f.relative_path,u.provider,u.family,u.format_version,u.reader_revision,
                     query.text(5),
                     query.text(6),
                     static_cast<std::uint64_t>(query.number(7))});
+                const auto ids = query.text(8);
+                if (ids.size() % 64 != 0) {
+                    failure = {"invalid_asset_id", "Assembly coverage contains an incomplete asset identity"};
+                    return false;
+                }
+                for (std::size_t offset = 0; offset < ids.size(); offset += 64) {
+                    coverage.back().missing_roots.push_back(ids.substr(offset, 64));
+                }
             }
             if (step == sqlite::Step::failed || !query.reset(failure)) {
                 return false;

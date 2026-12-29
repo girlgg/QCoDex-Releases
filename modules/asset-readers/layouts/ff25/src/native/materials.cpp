@@ -136,11 +136,11 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if constexpr (secondary) {
                 const auto &uv = snapshot.native_vertex_inputs.secondary_uvs;
-                if (!mesh.uvs || (!uv.values && uv.state != "absent")) {
+                if (!mesh.primary_uvs() || (!uv.values && uv.state != "absent")) {
                     return false;
                 }
-                inputs.texcoords.push_back(*mesh.uvs);
-                inputs.texcoords.push_back(uv.values ? *uv.values : *mesh.uvs);
+                inputs.texcoords.push_back(*mesh.primary_uvs());
+                inputs.texcoords.push_back(uv.values ? *uv.values : *mesh.primary_uvs());
                 // 模型 VS 的 SCEONDARY_NORMAL 是四个独立的归一化字节，插值后由 PS 逐行点乘。
                 const auto &frame = snapshot.native_vertex_inputs.packed_secondary_normal;
                 if ((!frame.values && frame.state != "absent") ||
@@ -161,11 +161,11 @@ namespace qcodex::asset_readers::ff25::native {
             if constexpr (visibility != SelfVisibility::none) {
                 const auto &self = snapshot.native_vertex_inputs.packed_self_visibility;
                 if (self && self->values) {
-                    if (!mesh.uvs || self->values->size() != mesh.positions.size()) {
+                    if (!mesh.primary_uvs() || self->values->size() != mesh.positions.size()) {
                         return false;
                     }
                     if constexpr (!secondary) {
-                        inputs.texcoords.push_back(*mesh.uvs);
+                        inputs.texcoords.push_back(*mesh.primary_uvs());
                         inputs.texcoords.emplace_back(mesh.positions.size());
                     }
                     // 模型 UV2/3 在组装时复用为两对标量，世界多层保留自己的坐标。
@@ -211,8 +211,10 @@ namespace qcodex::asset_readers::ff25::native {
         }
     }
     /** @brief 从已校验的材质包准备首层基础色及可解释的局部输入，独立于原生程序命中。 */
-    std::optional<iw_model::BasicMaterialInput> basic_slot_input(
-        const material_evidence::MaterialSnapshot &raw, std::size_t image_count, asset::DataDiagnostic &failure) {
+    std::optional<iw_model::BasicMaterialInput> basic_slot_input(const material_evidence::MaterialSnapshot &raw,
+        std::size_t image_count,
+        asset::DataDiagnostic &failure,
+        const iw_model::BasicMaterialInput::ColorDistribution &distribution) {
         if (!raw.gpu_layout || raw.gpu_layout->matches_header != true || raw.gpu_layout->layer_count == 0u) {
             failure = {"native_slot_layout_unavailable", "The native texture slots cannot be verified in this layout"};
             return {};
@@ -854,6 +856,25 @@ namespace qcodex::asset_readers::ff25::native {
                 (control[0] & 0x80u) != 0u && (control[0] & (model_response ? 0x200000u : 0x40200000u)) == 0u;
             if (local_tint && words(88u, 0u, tint)) {
                 set_tint(input, control[0], tint);
+                // C8.z bit22 仅声明逐实例标量。首层仍由 C85.x bit7 和实际 C81/R69 配对控制。
+                if ((prefix[2] & 0x400000u) && !packed && !shifted && !input.atlas &&
+                    (distribution.value >= 0 || distribution.image)) {
+                    std::array<std::uint32_t, 4> values{};
+                    iw_model::BasicMaterialInput::InstanceColor color_input;
+                    color_input.distribution = distribution;
+                    for (unsigned lane = 0; lane < 3; ++lane) {
+                        color_input.center[lane] = float((tint[1] >> (8u * lane)) & 255u) / 255.f;
+                        color_input.gain[lane] = half(tint[2 + lane / 2] >> (16 * (lane % 2)));
+                    }
+                    const bool controls_available = words(81u, {}, values);
+                    color_input.controls = std::bit_cast<asset::Vec4>(values);
+                    if (controls_available && finite(color_input.gain) && finite(color_input.controls) &&
+                        packet.scoped_texture(69u, {}, color_input.palette, issue)) {
+                        input.instance_color = color_input;
+                    } else {
+                        warning("native_instance_color_unavailable", "instance_color", "Invalid instance color inputs");
+                    }
+                }
                 input.tint_mask_expected = (control[0] & 0x1000u) != 0u;
                 if (input.tint_mask_expected && packet.scoped_texture(76u, 0u, image, issue)) {
                     input.tint_mask = image;
@@ -862,7 +883,43 @@ namespace qcodex::asset_readers::ff25::native {
         }
         // 层允许覆盖与 PS 可读取实体记录是两个独立条件。静态绘制也会携带 EXEC 高位。
         bool runtime_weight = false;
+        const auto emission_gain = [&](std::uint32_t word) {
+            return asset::Vec3{half((word << 4u) & 32752u), half((word >> 7u) & 32752u), half((word >> 22u) << 5u)};
+        };
         bool frame_emission = false;
+        // 请求 18 的实例控制位于层首之前。只有 Alpha 过渡的短前缀也可含 R73。
+        const bool model_surface = color && raw.preview_request &&
+            raw.preview_request->geometry == material_evidence::PreviewGeometry::model &&
+            layout.matches_header.value_or(false) && local_controls && !input.blend && layout.layer_count &&
+            (layout.layer_stride == 204 || layout.layer_stride == 208) && has("constant", 8, 40);
+        if (model_surface && base >= 108 && !packed) {
+            const auto head = shifted ? 86u : 85u;
+            const auto response = shifted ? 78u : 77u;
+            std::array<std::uint32_t, 4> values{};
+            if (has("constant", head, base) && has("constant", head - 2, base - 52) &&
+                has("constant", response, base - 68) && words(response, {}, values)) {
+                // 普通粒子提交全一掩码。独立辐射控制不能再乘实例 RGB。
+                input.instance_response = 1;
+                if (std::bit_cast<float>(values[3]) == 0.f) {
+                    input.instance_response |= 2;
+                } else {
+                    warning(
+                        "native_instance_emission_override", "emission", "Independent instance emission is unresolved");
+                }
+            }
+            if ((control[0] & 512u) && has("constant", head, base) && has("constant", head + 2, base + 32) &&
+                has("texture", 73, base + 168)) {
+                std::uint32_t image;
+                if (words(87u, 0u, values) && packet.scoped_texture(73u, 0u, image, issue) &&
+                    finite(emission_gain(values[1]))) {
+                    input.emission = image;
+                    input.emission_gain = emission_gain(values[1]);
+                    frame_emission = true;
+                } else {
+                    warning("native_slot_emission_binding", "emission", "Invalid primary emission input");
+                }
+            }
+        }
         const auto buffers = color && (model_layers || packed_layers || world_layers) && layout.layer_count > 1
             ? layer_buffers(*color)
             : std::nullopt;
@@ -987,8 +1044,7 @@ namespace qcodex::asset_readers::ff25::native {
                     layer.detail_angle = half((detail[0] >> 22u) << 5u);
                 }
                 if (layer.emission) {
-                    const auto gain = pair(light[1]);
-                    layer.emission_gain = {gain[0], gain[1], half((light[1] >> 22u) << 5u)};
+                    layer.emission_gain = emission_gain(light[1]);
                 }
                 if (exec & 256u) {
                     layer.view_response[0] = half(response[0]);
@@ -1497,6 +1553,29 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
+    namespace {
+        /// @brief 查询禁收位来自物理头。实例主色程序还检查 GPU +40 的 C8.x bit29。
+        iw_fastfile::MarkReception mark_permission(
+            const material_evidence::MaterialSnapshot &raw, const MaterialLayout &root) {
+            if (raw.header.bytes[root.at("mark_flags")] & 0x20u) {
+                return iw_fastfile::MarkReception::material_disabled;
+            }
+            // COD26 82CCD67 按绑定表第二字节索引 16 B 值。无此前缀的程序不解释其他常量。
+            if (raw.gpu_layout && raw.gpu_layout->matches_header.value_or(false) &&
+                raw.gpu_layout->prefix_textures_offset > 40 && !raw.constant_bindings.empty() &&
+                raw.constant_bindings.front().resource == 8) {
+                const auto slot = raw.constant_bindings.front().value;
+                if (!slot || *slot >= raw.constant_values.size()) {
+                    return iw_fastfile::MarkReception::unresolved;
+                }
+                if (raw.constant_values[*slot].bytes.bytes[3] & 0x20u) {
+                    return iw_fastfile::MarkReception::surface_disabled;
+                }
+            }
+            return iw_fastfile::MarkReception::allowed;
+        }
+    }
+
     bool MaterialReader::material(View view, std::uint32_t &operation_output, diagnostics::Failure &operation_failure) {
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
@@ -1750,6 +1829,7 @@ namespace qcodex::asset_readers::ff25::native {
                     resources.push_back(textures[at + resource_field]);
                 }
             }
+            slot.resources = resources;
             native_slots.push_back({source_state,
                 static_cast<std::uint32_t>(n),
                 std::move(resources),
@@ -1788,6 +1868,11 @@ namespace qcodex::asset_readers::ff25::native {
             const auto slot = constants[at + slot_field];
             const bool valid = slot < constant_values.size();
             invalid_constant = invalid_constant || !valid;
+            if (valid) {
+                const auto bytes =
+                    ByteSpan(values).subspan(slot * layouts.value.size + value_field.offset, value_field.width);
+                material.constants.push_back({constants[at + resource_field], slot, {bytes.begin(), bytes.end()}});
+            }
             constant_bindings.push_back({constants[at + resource_field],
                 slot,
                 valid ? std::optional<std::uint32_t>{slot} : std::nullopt,
@@ -1879,6 +1964,9 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         const auto index = static_cast<std::uint32_t>(this->result.materials.size());
+        if (!export_materials) {
+            mark_permissions.push_back(mark_permission(raw, *material_root));
+        }
         this->result.materials.push_back(std::move(material));
         this->materials.emplace(view, index);
         if (dependency_kind == 13 && dependency_view) {
@@ -1891,7 +1979,8 @@ namespace qcodex::asset_readers::ff25::native {
         const asset::ModelGeometry &model,
         diagnostics::Failure &operation_failure,
         bool all_lods,
-        std::uint32_t base) {
+        std::uint32_t base,
+        std::uint32_t levels) {
         if (model.material_keys.empty()) {
             return true;
         }
@@ -1914,7 +2003,19 @@ namespace qcodex::asset_readers::ff25::native {
                 operation_failure)) {
             return false;
         }
-        const auto &selected = model.lods.at(model.selected_lod);
+        const auto requested = [&](std::size_t slot) {
+            if (all_lods) {
+                return true;
+            }
+            for (std::size_t i = 0; i < model.lods.size(); ++i) {
+                const auto &lod = model.lods[i];
+                if ((levels ? (levels & (1u << i)) != 0 : i == model.selected_lod) && slot >= lod.surface_start &&
+                    slot - lod.surface_start < lod.surface_count) {
+                    return true;
+                }
+            }
+            return false;
+        };
         for (std::size_t n = 0; n < model.material_keys.size(); ++n) {
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
@@ -1923,8 +2024,7 @@ namespace qcodex::asset_readers::ff25::native {
 
             asset::ModelMaterialBinding binding;
             binding.slot = base + static_cast<std::uint32_t>(n);
-            if (!all_lods &&
-                (n < selected.surface_start || n >= std::size_t(selected.surface_start) + selected.surface_count)) {
+            if (!requested(n)) {
                 binding.diagnostic = diagnostic("unselected_lod",
                     qcodex::localization::message("message.materials.the_material_belongs_to_another_lod"));
             } else {
@@ -2144,7 +2244,13 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         asset::DataDiagnostic unavailable;
-        input = basic_slot_input(raw, result.images.size(), unavailable);
+        // 分布图是场景追加的图像，不扩大材质包原始槽的合法范围。
+        const auto image_count = world_colors.image ? std::size_t(*world_colors.image) : result.images.size();
+        input = basic_slot_input(raw,
+            image_count,
+            unavailable,
+            ordinary_model_materials.contains(index) ? world_colors
+                                                     : iw_model::BasicMaterialInput::ColorDistribution{});
         if (!input) {
             basic_preview_failures.emplace(index, std::move(unavailable));
         }
@@ -2177,6 +2283,15 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
+    void MaterialReader::set_world_colors(
+        float value, const asset::Vec4 &mapping, std::optional<asset::MaterialImage> image) {
+        world_colors = {value, mapping, {}};
+        if (image) {
+            world_colors.image = static_cast<std::uint32_t>(result.images.size());
+            result.images.push_back(std::move(*image));
+        }
+    }
+
     bool MaterialReader::acquire_images(const StreamReader &extract,
         MaterialError &operation_failure,
         const asset::ImageReadOptions &options,
@@ -2185,10 +2300,14 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<std::uint32_t> base_material_texture_edge) {
 
         // 同一图像可能先由普通表面引用。汇总镂空表面需求后再并行读取，避免依赖遍历顺序。
+        std::set<std::uint32_t> palette_images;
         std::set<std::uint32_t> masked_images;
         const auto acquire_material_image =
             [&](std::uint32_t index, asset::ImageReadOptions settings, MaterialError &failure, std::stop_token cancel) {
             auto &image = this->result.images[index].description;
+            if (palette_images.contains(index)) {
+                settings.mip = 0;
+            }
             const bool refined = base_material_texture_edge && !settings.mip && !settings.rgba &&
                 image.dimension == asset::ImageDimension::d2 && image.mip_selectable && image.mip_count > 1;
             auto base_settings = settings;
@@ -2224,6 +2343,12 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<BasicWork> basic_work;
         std::vector<std::uint32_t> requested_basic_reads;
         std::set<std::uint32_t> basic_image_reads;
+        for (const auto index : effect_image_indices) {
+            if (result.images[index].description.native_payload().empty()) {
+                basic_image_reads.insert(index);
+                requested_basic_reads.push_back(index);
+            }
+        }
         for (std::uint32_t index = 0; index < result.materials.size(); ++index) {
             if (stop.stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
@@ -2256,7 +2381,12 @@ namespace qcodex::asset_readers::ff25::native {
                 masked_images.insert(input->atlas->direction);
                 masked_images.insert(input->atlas->depth);
             }
+            if (input->instance_color) {
+                palette_images.insert(input->instance_color->palette);
+                request(input->instance_color->palette);
+            }
             request(input->normal);
+            request(input->emission);
             request(input->tint_mask);
             request(input->coverage);
             if (input->coverage_transition) {
@@ -2289,7 +2419,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         if (all_images) {
             for (std::uint32_t index = 0; index < result.images.size(); ++index) {
-                if (basic_image_reads.insert(index).second) {
+                if (world_colors.image != index && basic_image_reads.insert(index).second) {
                     requested_basic_reads.push_back(index);
                 }
             }
@@ -2328,9 +2458,10 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             if (auto basic = iw_model::basic_material_preview(input, result.materials[index], result.images)) {
-                // 世界层同样需要把逐顶点输入与已配对的深度请求交给绘制端。
+                // 相机深度配对由原生通道状态决定，与世界表面是否需要额外层权重无关。
                 if (ordinary_model_materials.contains(index) ||
-                    (reference_world_materials.contains(index) && input.read_vertex_inputs == read_world_layers)) {
+                    (reference_world_materials.contains(index) &&
+                        (input.paired_depth || input.read_vertex_inputs == read_world_layers))) {
                     vertex_requests.emplace(
                         index, VertexRequest{input.paired_depth, input.sun_depth, input.read_vertex_inputs});
                 }
@@ -2360,12 +2491,12 @@ namespace qcodex::asset_readers::ff25::native {
 
         return true;
     }
-    bool MaterialReader::prepare_vertices(std::span<const asset::MeshData> meshes, MaterialError &operation_failure) {
+    bool MaterialReader::prepare_vertices(asset::MeshView meshes, MaterialError &operation_failure) {
         QCODEX_MEASURE_SCOPE(Ff25::PrepareMaterialVertices);
 
         std::map<std::uint32_t, std::vector<std::size_t>> by_slot;
         for (std::size_t n = 0; n < meshes.size(); ++n) {
-            by_slot[meshes[n].material_slot].push_back(n);
+            by_slot[meshes.slot(n)].push_back(n);
         }
         for (const auto &binding : result.model_slots) {
             const auto selected = by_slot.find(binding.slot);
@@ -2378,7 +2509,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (std::ranges::any_of(selected->second, [&](std::size_t index) {
                 const auto &mesh = meshes[index];
-                return mesh.uvs && (!mesh.normals || !mesh.tangents);
+                return mesh.primary_uvs() && (!mesh.normals || !mesh.tangents);
             })) {
                 iw_model::disable_basic_normal(*basic->second.instance);
                 basic->second.support.issues.push_back({material::IssueSeverity::warning,
@@ -2473,11 +2604,14 @@ namespace qcodex::asset_readers::ff25::native {
 
         return true;
     }
-    bool MaterialReader::acquire_source_images(
-        const asset::ImageReadOptions &options, const StreamReader &extract, MaterialError &operation_failure) {
+    bool MaterialReader::acquire_source_images(const asset::ImageReadOptions &options,
+        const StreamReader &extract,
+        MaterialError &operation_failure,
+        bool retain_missing_slots) {
         for (const auto &material : result.materials) {
             for (const auto &slot : material.texture_slots) {
-                if (!slot.image && slot.diagnostic && slot.diagnostic->code != "null_image") {
+                if (!slot.image && slot.diagnostic && slot.diagnostic->code != "null_image" &&
+                    !(retain_missing_slots && asset::isolatable_content_error(slot.diagnostic->code))) {
                     operation_failure = diagnostics::Failure{slot.diagnostic->code, slot.diagnostic->message};
                     return false;
                 }

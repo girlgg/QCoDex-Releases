@@ -40,4 +40,14 @@ namespace qcodex::pipeline {
         diagnostics::Failure &operation_failure,
         std::stop_token cancel = {},
         std::shared_ptr<const void> owner = {});
+    /// @brief 核对程序输入是否能由内置基本体生成；缺少原生通道时返回具体原因。
+    bool material_primitive_compatible(const materials::MaterialProgram &, diagnostics::Failure &);
+    /** @brief 准备原有单位球 / 平面；shape 为 1 / 2，不伪造原生来源或材质附加通道。 */
+    bool prepare_material_primitive(const Pipeline &pipeline,
+        std::shared_ptr<const materials::Instance>,
+        int shape,
+        bool wire,
+        SceneGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel = {});
 }

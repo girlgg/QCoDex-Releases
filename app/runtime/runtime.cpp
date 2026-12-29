@@ -111,7 +111,8 @@ namespace qcodex::app {
                           *database, identity, adapter, reader, files, stop, revision, failure);
                   })),
           resource_library(database->versions(), formats),
-          sources(asset_readers::create_source_adapters(root / L"cache" / L"native",
+          sources(asset_readers::create_source_adapters(database->assets(),
+              root / L"cache" / L"native",
               memory_cache,
               std::make_shared<materials::ProgramInputsIndex>(material_library::material_declarations()),
               name_dictionary,
@@ -129,7 +130,8 @@ namespace qcodex::app {
               catalog, sources, root / L"cache", memory_cache, fastfile_layouts.fastfile25)),
           weapons(asset_readers::make_weapons(
               catalog, sources, root / L"cache", memory_cache, fastfile_layouts.fastfile25)),
-          definitions(asset_readers::make_definitions(catalog, sources, memory_cache, fastfile_layouts.fastfile25)),
+          definitions(asset_readers::make_definitions(
+              catalog, database->assets(), sources, memory_cache, fastfile_layouts.fastfile25)),
           definition_index(*database, catalog, sources, *characters, *weapons, *definitions),
           catalog_loading(jobs, catalog, definition_index),
           offline_sequence(asset_readers::make_offline_sequence(catalog)),

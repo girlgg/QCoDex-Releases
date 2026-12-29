@@ -8,6 +8,17 @@
 #include "shaders.hpp"
 #include <format>
 namespace qcodex::asset_readers::ff25::native {
+    asset::ProviderPayload MaterialReader::mark_receivers(std::size_t slots) const {
+        asset::ProviderPayload payload{"native", "ff.world_mark_receivers", 1};
+        payload.bytes.resize(slots);
+        for (const auto &binding : result.model_slots) {
+            if (binding.slot < slots && binding.material && *binding.material < mark_permissions.size()) {
+                payload.bytes[binding.slot] = static_cast<std::uint8_t>(mark_permissions[*binding.material]);
+            }
+        }
+        return payload;
+    }
+
     void MaterialReader::request_reference_world_surface() {
         world_surface_requested = true;
     }

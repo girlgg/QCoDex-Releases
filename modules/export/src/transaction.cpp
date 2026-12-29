@@ -282,8 +282,8 @@ namespace qcodex::exporting::detail {
             }
             return true;
         };
-        bool exists;
-        if (!occupied(stem, exists)) {
+        bool exists = false;
+        if (!request.settings.live && !occupied(stem, exists)) {
             return false;
         }
         if (exists && request.settings.existing == ExistingFiles::error) {
@@ -582,7 +582,8 @@ namespace qcodex::exporting::detail {
         std::string stem,
         std::unique_ptr<Transaction> &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        bool connected) {
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
@@ -626,6 +627,7 @@ namespace qcodex::exporting::detail {
         }
 
         auto result = std::unique_ptr<Transaction>(new Transaction);
+        result->connected = connected;
         result->root = std::move(path);
         result->parent = std::move(parent);
         result->destination = std::move(output);
@@ -683,6 +685,10 @@ namespace qcodex::exporting::detail {
     }
     bool Transaction::dependency_path(
         const fs::path &relative, fs::path &operation_output, diagnostics::Failure &operation_failure) {
+        if (connected) {
+            operation_output = relative;
+            return true;
+        }
         // The encoder has finished this dependency; resolve a collision before writing references.
         ArtifactRecord initial;
         if (!observe_artifact(this->root, relative, "dependency", {}, initial, operation_failure, stop)) {
@@ -891,6 +897,9 @@ namespace qcodex::exporting::detail {
         }
         if (!io::encode_path(this->destination, destination_text, operation_failure)) {
             return false;
+        }
+        if (connected) {
+            return true;
         }
         const auto receipts = this->parent / L"receipts";
         if (!io::create_directories(receipts, operation_failure)) {

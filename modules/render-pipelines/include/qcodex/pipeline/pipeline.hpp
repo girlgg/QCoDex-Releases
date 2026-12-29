@@ -8,6 +8,8 @@ namespace qcodex::pipeline {
     struct SceneInput {
         asset::GeometryPreviewSource source;
         bool neutral_inspection = false;
+        /// @brief 组合首个可见世界的已准备外观。由当前管线解析，独立预览留空。
+        std::shared_ptr<const asset::AppearanceData> world_appearance;
     };
 
     /** @brief 应用装配的渲染管线。准备只使用请求输入，视图可变状态随准备结果保存。 */
@@ -15,8 +17,33 @@ namespace qcodex::pipeline {
     public:
         /// @brief 已准备场景使用的实际实现。
         virtual Kind kind() const = 0;
+        /// @brief 当前格式可用的实现，首项是来源推荐值。空表使用管线自身。
+        virtual std::span<const std::string_view> renderers(const SceneGeometry &) const {
+            return {};
+        }
+        /// @brief 空请求或 auto 采用来源推荐值，返回空串表示不兼容。
+        std::string_view resolve_renderer(const SceneGeometry &scene, std::string_view requested) const {
+            const auto choices = renderers(scene);
+            if (requested.empty() || requested == "auto") {
+                return choices.empty() ? name(kind()) : choices.front();
+            }
+            for (const auto choice : choices) {
+                if (choice == requested) {
+                    return choice;
+                }
+            }
+            return {};
+        }
         /// @brief 判断几何来源能否提供管线入口。具体材质与绘制能力在准备时核验。
         virtual bool accepts_geometry(const asset::SourceReceipt &) const = 0;
+        /// @brief 在请求专属的几何副本中筛选材质绘制依赖，可裁剪关联索引。选区按准备材质的网格索引排列。
+        virtual bool include_isolated_draws(SceneGeometry &,
+            const materials::PreparedMaterials &,
+            std::span<std::uint8_t>,
+            diagnostics::Failure &,
+            std::stop_token) const {
+            return true;
+        }
         virtual ~Pipeline() = default;
         /// @brief 编辑和报告复用本管线的程序编译器。
         const materials::Compiler &compiler() const {

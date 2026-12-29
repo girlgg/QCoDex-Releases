@@ -1,0 +1,181 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.panel",
+    "version": 1,
+    "name": "BF panel coating",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "panel.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rigidPanel",
+    "fragment_entry": "panelGBuffer",
+    "deforms_vertices": false,
+    "program_variants": [
+      {
+        "key": "matrix_panel",
+        "when_u32": {
+          "layer_program": 16
+        },
+        "vertex_entry": "matrixPanel"
+      },
+      {
+        "key": "static_panel",
+        "when_u32": {
+          "layer_program": 1
+        },
+        "vertex_entry": "staticPanel"
+      }
+    ],
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 51
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 6
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "layer_program",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "normal_uv_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "mask_uv_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t36",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t37",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      },
+      {
+        "name": "t38",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t33"
+      }
+    ]
+  }
+}

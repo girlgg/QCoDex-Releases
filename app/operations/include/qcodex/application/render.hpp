@@ -57,7 +57,7 @@ namespace qcodex::application {
         std::optional<diagnostics::Failure> failure;
         std::vector<RenderFrameResult> frames;
         /// @brief 来源描述和捕获配置的完整 JSON；只在结果呈现时嵌入，不重新解释来源。
-        std::string actual_pipeline, recorded_display, model_format, installation_candidate;
+        std::string actual_pipeline, actual_renderer, lighting_source, recorded_display, model_format, installation_candidate;
         std::optional<std::uint32_t> effective_changelist;
         std::string scene_json = "null", settings_json = "null";
         std::string exporter;

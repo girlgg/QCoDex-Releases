@@ -1,8 +1,10 @@
 #include <qcodex/assets/log.hpp>
 #include <qcodex/io/file_lock.hpp>
+#include <qcodex/memory/budget.hpp>
 #include <qcodex/crypto/file_digest.hpp>
 #include <qcodex/diagnostics/crash.hpp>
 #include <tuple>
+#include <utility>
 #include <qcodex/localization/message.hpp>
 // Freeze metadata, overlap one original read with encoding, and publish in plan order.
 #include <qcodex/export/service.hpp>
@@ -13,6 +15,8 @@
 #include <qcodex/io/atomic_file.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include "codec.hpp"
+#include "export_inputs.hpp"
+#include <qcodex/composition/description.hpp>
 #include <qcodex/export/naming.hpp>
 #include <qcodex/asset/display_name.hpp>
 #include "transaction.hpp"
@@ -67,6 +71,77 @@ namespace qcodex::exporting {
                 }
             }
             return nullptr;
+        }
+        Binding assembly_binding(const asset::AssetRef &root, const std::vector<ExporterInfo> &exporter_list) {
+            Binding binding{root.identity,
+                "qcodex.composition",
+                "Composition",
+                {root.type_id},
+                "builtin.composition.cast",
+                {},
+                "qcodex.composition"};
+            for (const auto &format : exporter_list) {
+                if (format.contract == binding.input_contract && format.contract_version == binding.input_version) {
+                    binding.exporters.push_back(format.id);
+                }
+            }
+            return binding;
+        }
+
+        /// @brief 冻结图及各成员实际绑定。定义与骨架锚点允许没有独立文件导出器。
+        bool assembly_digest(const composition::GraphSnapshot &graph,
+            const std::vector<Binding> &bindings,
+            std::string &output,
+            diagnostics::Failure &failure) {
+            std::string description;
+            if (!composition::encode_graph(graph, description, failure)) {
+                return false;
+            }
+            crypto::Sha256 hash;
+            if (!crypto::Sha256::open(hash, failure) ||
+                !hash.append(std::as_bytes(std::span(description)), failure, {})) {
+                return false;
+            }
+            BindingDigests digests;
+            for (const auto &ref : graph.resolved_assets) {
+                const auto *binding = match(bindings, ref.identity, ref.type_id);
+                const bool geometry = std::ranges::any_of(graph.nodes, [&](const auto &node) {
+                    return node.role == composition::GraphRole::geometry && node.asset_id == ref.asset_id;
+                });
+                if (geometry &&
+                    (!binding || binding->input_contract != "qcodex.model" || binding->input_version != 1)) {
+                    failure = invalid("Composition geometry requires a declared model input");
+                    return false;
+                }
+                std::string_view digest;
+                wire::Reference member;
+                std::string text;
+                if (!digests.get(binding, digest, failure) || !reference_record(ref, member, failure) ||
+                    !encode_json_record(member, text, failure) ||
+                    !hash.append(std::as_bytes(std::span(text)), failure, {}) ||
+                    !hash.append(std::as_bytes(std::span(digest)), failure, {})) {
+                    return false;
+                }
+            }
+            for (const auto &source : graph.sources) {
+                std::vector<wire::Component> components;
+                std::string text;
+                if (!component_records(source.components, components, failure) ||
+                    !encode_json_record(glz::obj{"sha256",
+                                            source.input_sha256,
+                                            "revision",
+                                            source.reader_revision,
+                                            "observation",
+                                            source.observation_key,
+                                            "components",
+                                            components},
+                        text,
+                        failure) ||
+                    !hash.append(std::as_bytes(std::span(text)), failure, {})) {
+                    return false;
+                }
+            }
+            return hash.finish(output, failure, {});
         }
         bool find_exporter(const std::vector<ExporterInfo> &exporters,
             std::string_view id,
@@ -154,7 +229,25 @@ namespace qcodex::exporting {
             return file.verify(operation_failure);
         }
         using Planned = PlannedAsset;
+        bool target_record(const TargetRequest &target, wire::Target &record, diagnostics::Failure &failure) {
+            if (!io::encode_path(target.output, record.output, failure) ||
+                !existing(target.existing, record.existing, failure)) {
+                return false;
+            }
+            record.filename = target.filename;
+            record.individual_directories = target.individual_directories;
+            record.live = target.live;
+            for (const auto &choice : target.selections) {
+                wire::Selection selected;
+                if (!selection_record(choice, selected, failure)) {
+                    return false;
+                }
+                record.selections.push_back(std::move(selected));
+            }
+            return true;
+        }
         bool parse_item(const wire::FrozenRow &value,
+            std::size_t target_index,
             const std::vector<Binding> &bindings,
             BindingDigests &binding_digests,
             const std::vector<ExporterInfo> &exporters,
@@ -166,7 +259,10 @@ namespace qcodex::exporting {
                 return false;
             }
             result.name = value.name;
-            result.output_name = value.output_name;
+            const auto &delivery = value.deliveries[target_index];
+            result.input_index = value.input_index;
+            result.target_index = target_index;
+            result.output_name = delivery.output_name;
             const auto expected = match(bindings, result.ref.identity, result.ref.type_id);
             std::string_view expected_hash;
             if (!binding_digests.get(expected, expected_hash, failure)) {
@@ -179,8 +275,8 @@ namespace qcodex::exporting {
             if (expected) {
                 result.binding = *expected;
             }
-            if (value.selection) {
-                const auto &selected = *value.selection;
+            if (delivery.selection) {
+                const auto &selected = *delivery.selection;
                 Selection selection;
                 selection.binding_id = selected.binding_id;
                 selection.exporter_id = selected.exporter_id;
@@ -226,12 +322,15 @@ namespace qcodex::exporting {
                 std::move(output),
                 std::move(code),
                 std::move(diagnostics),
-                std::move(failure)};
+                std::move(failure),
+                value.input_index,
+                value.target_index};
         }
 
     } // namespace
     struct Plan::Impl {
         PlanInfo info;
+        std::vector<Binding> assembly_bindings;
         std::unique_ptr<TemporaryFile> file;
         std::unique_ptr<io::ReadOnlyFile> input;
     };
@@ -428,6 +527,31 @@ namespace qcodex::exporting {
 
         return true;
     }
+    bool Service::inspect_assembly(
+        const composition::GraphSnapshot &graph, Inspection &output, diagnostics::Failure &failure) const {
+        if (graph.roots.empty() || graph.character_skeleton.has_value() == graph.weapon_skeleton.has_value()) {
+            failure = invalid("Composition requires a definition root and one verified skeleton");
+            return false;
+        }
+        Inspection result;
+        result.total = 1;
+        auto &group = result.groups.emplace_back();
+        group.sample = graph.roots.front();
+        group.sample_name = graph.display_name.value_or(graph.root);
+        group.binding = assembly_binding(group.sample, exporter_list);
+        group.count = 1;
+        for (const auto &id : group.binding.exporters) {
+            const ExporterInfo *format;
+            if (!find_exporter(exporter_list, id, format, failure)) {
+                return false;
+            }
+            group.exporters.push_back(*format);
+        }
+        result.model_output_samples.push_back({group.sample, group.sample_name});
+        output = std::move(result);
+        return true;
+    }
+
     bool Service::inspect(const source::SourceContext &installation,
         const Scope &scope,
         Inspection &operation_output,
@@ -488,17 +612,10 @@ namespace qcodex::exporting {
             return false;
         }
 
-        if (std::string validated_text; !existing(request.settings.existing, validated_text, operation_failure)) {
+        if (request.targets.empty()) {
+            operation_failure = invalid("At least one export target is required");
             return false;
         }
-        std::filesystem::path output;
-        if (!resolve(request.output, output, operation_failure)) {
-            return false;
-        }
-        if (!protect(request.installation, {}, output, operation_failure)) {
-            return false;
-        }
-
         if (!protect(request.installation, {}, this->staging, operation_failure)) {
             return false;
         }
@@ -510,33 +627,79 @@ namespace qcodex::exporting {
         }
         impl->file = std::move(plan_file);
         impl->info.request = request;
-        impl->info.request.output = output;
-        std::map<std::string, Selection> selections;
-        for (const auto &value : request.selections) {
-            const auto found = std::ranges::find_if(declared_bindings, [&](const auto &b) {
-                return admits(request.installation, b.identity) && b.id == value.binding_id;
-            });
-            if (found == declared_bindings.end() ||
-                std::ranges::find(found->exporters, value.exporter_id) == found->exporters.end() ||
-                !selections.emplace(value.binding_id, value).second) {
-                operation_failure = invalid(qcodex::localization::message(
-                    "message.service.export_selection_does_not_belong_to_this_identity_binding_or_is_duplicated"));
+        auto &frozen = impl->info.request;
+        std::optional<std::string> graph_digest;
+        if (request.assembly) {
+            if (request.assembly->roots.empty() || !request.scope.assets.empty() || !request.scope.references.empty() ||
+                request.scope.generation) {
+                operation_failure = invalid("Composition must supply its own definition roots and members");
                 return false;
             }
-            std::unique_ptr<qcodex::exporting::Exporter> instance;
-            if (!registry.create(value.exporter_id, instance, operation_failure)) {
+            frozen.assembly = std::make_shared<const composition::GraphSnapshot>(*request.assembly);
+            const auto &graph = *frozen.assembly;
+            const auto &root = graph.roots.front();
+            frozen.scope.kind = ScopeKind::references;
+            frozen.scope.references = graph.roots;
+            frozen.scope.references.insert(
+                frozen.scope.references.end(), graph.resolved_assets.begin(), graph.resolved_assets.end());
+            if (!assembly_digest(graph, declared_bindings, graph_digest.emplace(), operation_failure)) {
                 return false;
             }
-            if (!instance->validate(
-                    value.configuration, asset::AssetRef{.identity = found->identity}, operation_failure)) {
+            auto binding = assembly_binding(root, exporter_list);
+            if (std::ranges::find(binding.exporters, binding.default_exporter) == binding.exporters.end()) {
+                operation_failure = invalid("No compatible composition exporter is registered");
+                return false;
+            }
+            impl->assembly_bindings.push_back(std::move(binding));
+        }
+        const auto &bindings = frozen.assembly ? impl->assembly_bindings : declared_bindings;
+        auto &targets = impl->info.request.targets;
+        std::vector<wire::Target> policies;
+        for (auto &target : targets) {
+            fs::path output;
+            std::string sample;
+            if (!resolve(target.output, output, operation_failure) ||
+                !protect(request.installation, {}, output, operation_failure) ||
+                !output_name(target.filename, "asset", 1, false, sample, operation_failure)) {
+                return false;
+            }
+            target.output = std::move(output);
+            if (target.live &&
+                (target.individual_directories || target.existing != ExistingFiles::skip || target.selections.empty() ||
+                    std::ranges::any_of(target.selections, [](const auto &choice) {
+                return choice.exporter_id != "builtin.model.blender" && choice.exporter_id != "builtin.model.unreal" &&
+                    choice.exporter_id != "builtin.composition.blender" &&
+                    choice.exporter_id != "builtin.composition.unreal";
+            }))) {
+                operation_failure =
+                    invalid("Live delivery requires an explicit Blender or Unreal target and no file policy");
+                return false;
+            }
+            std::set<std::string> selections;
+            for (const auto &value : target.selections) {
+                const auto found = std::ranges::find_if(bindings, [&](const auto &b) {
+                    return admits(request.installation, b.identity) && b.id == value.binding_id;
+                });
+                if (found == bindings.end() ||
+                    std::ranges::find(found->exporters, value.exporter_id) == found->exporters.end() ||
+                    !selections.insert(value.binding_id).second) {
+                    operation_failure = invalid(qcodex::localization::message(
+                        "message.service.export_selection_does_not_belong_to_this_identity_binding_or_is_duplicated"));
+                    return false;
+                }
+                std::unique_ptr<qcodex::exporting::Exporter> instance;
+                if (!registry.create(value.exporter_id, instance, operation_failure)) {
+                    return false;
+                }
+                if (!instance->validate(
+                        value.configuration, asset::AssetRef{.identity = found->identity}, operation_failure)) {
+                    return false;
+                }
+            }
+            if (!target_record(target, policies.emplace_back(), operation_failure)) {
                 return false;
             }
         }
-        std::string name_value;
-        if (!output_name(request.filename, "asset", 1, false, name_value, operation_failure)) {
-            return false;
-        }
-        (void)std::move(name_value);
         // The temporary file is already exclusively reserved. Open only our own path.
         if (bool validated_value; !file_system([&](std::error_code &error) {
             return fs::remove(impl->file->path, error);
@@ -555,22 +718,46 @@ namespace qcodex::exporting {
         crypto::Sha256 hash = std::move(read_3);
         BindingDigests binding_digests;
         if (!visit(request.installation,
-                request.scope,
+                frozen.scope,
                 [&](const catalog::CatalogEntry &value, diagnostics::Failure &callback_failure) {
-            if (!protect(request.installation, value.ref.source_path, output, callback_failure)) {
-                return false;
-            }
-
-            const auto found = match(declared_bindings, value.ref.identity, value.ref.type_id);
-            std::optional<wire::Selection> selected;
-            if (found) {
-                const auto choice = selections.find(found->id);
-                Options defaults;
-                if (!default_settings(found->default_exporter, defaults, callback_failure)) {
+            for (const auto &target : targets) {
+                if (!protect(request.installation, value.ref.source_path, target.output, callback_failure)) {
                     return false;
                 }
-                Selection actual = choice == selections.end() ? Selection{found->id, found->default_exporter, defaults}
-                                                              : choice->second;
+            }
+            const auto input_index = impl->info.input_count++;
+            if (frozen.assembly && input_index) {
+                return true;
+            }
+            const auto found = match(bindings, value.ref.identity, value.ref.type_id);
+            wire::FrozenRow row;
+            row.input_index = input_index;
+            row.assembly_sha256 = graph_digest;
+            if (!row.input_index) {
+                row.targets = std::move(policies);
+                row.stop_on_failure = request.stop_on_failure;
+            }
+            for (const auto &target : targets) {
+                auto &delivery = row.deliveries.emplace_back();
+                if (!found) {
+                    ++impl->info.unsupported;
+                    continue;
+                }
+                const auto choice = std::ranges::find(target.selections, found->id, &Selection::binding_id);
+                Selection actual;
+                if (choice == target.selections.end()) {
+                    if (target.live) {
+                        callback_failure = invalid("Every live binding must select Blender or Unreal explicitly");
+                        return false;
+                    }
+                    actual.binding_id = found->id;
+                    actual.exporter_id = found->default_exporter;
+                    if (!default_settings(actual.exporter_id, actual.configuration, callback_failure)) {
+                        return false;
+                    }
+                } else {
+                    actual = *choice;
+                }
                 SettingsValue values;
                 if (!settings_values(actual.exporter_id, actual.configuration, values, callback_failure)) {
                     return false;
@@ -580,23 +767,17 @@ namespace qcodex::exporting {
                     return false;
                 }
                 actual.configuration = std::move(normalized);
-                wire::Selection row;
-                if (!selection_record(actual, row, callback_failure)) {
+                if (!selection_record(actual, delivery.selection.emplace(), callback_failure)) {
                     return false;
                 }
-                selected = std::move(row);
-            } else {
-                ++impl->info.unsupported;
             }
-            wire::FrozenRow row;
             std::string_view binding_digest;
             if (!reference_record(value.ref, row.asset, callback_failure) ||
                 !binding_digests.get(found, binding_digest, callback_failure)) {
                 return false;
             }
             row.binding_sha256 = binding_digest;
-            row.name = value.name;
-            row.selection = std::move(selected);
+            row.name = frozen.assembly && frozen.assembly->display_name ? *frozen.assembly->display_name : value.name;
             std::string read_5;
             if (!encode_json_record(row, read_5, callback_failure)) {
                 return false;
@@ -606,7 +787,7 @@ namespace qcodex::exporting {
                 return false;
             }
 
-            ++impl->info.total;
+            impl->info.total += targets.size();
             if (progress) {
                 progress({"plan", value.name, impl->info.total, {}});
             }
@@ -653,16 +834,17 @@ namespace qcodex::exporting {
             }
             std::uint64_t sequence = 0;
             if (!lines(draft, [&](wire::FrozenRow row, diagnostics::Failure &callback_failure) {
-                std::string assigned_name;
-                if (!output_name(request.filename,
-                        row.name,
-                        ++sequence,
-                        impl->info.total > 1,
-                        assigned_name,
-                        callback_failure)) {
-                    return false;
+                ++sequence;
+                for (std::size_t index = 0; index < targets.size(); ++index) {
+                    if (!output_name(targets[index].filename,
+                            row.name,
+                            sequence,
+                            !frozen.assembly && impl->info.input_count > 1,
+                            row.deliveries[index].output_name,
+                            callback_failure)) {
+                        return false;
+                    }
                 }
-                row.output_name = std::move(assigned_name);
                 std::string read_5;
                 if (!encode_json_record(row, read_5, callback_failure)) {
                     return false;
@@ -756,9 +938,7 @@ namespace qcodex::exporting {
     namespace {
         struct PendingExport {
             PlannedAsset value;
-            std::unique_ptr<Exporter> exporter;
-            SourceData data;
-            ExecuteRequest request;
+            std::unique_ptr<PreparedExport> input;
         };
         using PreparedStep = std::variant<Item, PendingExport>;
     } // namespace
@@ -770,8 +950,23 @@ namespace qcodex::exporting {
         std::uint64_t index = 0, planned_index = 0, offset = 0;
         std::string buffer;
         std::optional<PendingExport> active;
-        std::function<bool(const wire::FrozenRow &, PlannedAsset &, diagnostics::Failure &)> parse;
-        std::function<bool(PlannedAsset, PreparedStep &, diagnostics::Failure &, std::stop_token, const ProgressSink &)>
+        std::optional<wire::FrozenRow> frozen_input, following;
+        /// @brief 独立来源的首个目标，在 IO 工作完成并轮到该行之前不能编码或发布。
+        struct NextGroup {
+            ExportInputs inputs;
+            PreparedStep step;
+        };
+        std::shared_ptr<NextGroup> prefetched;
+        std::size_t target_index = 0;
+        ExportInputs inputs;
+        std::function<bool(const wire::FrozenRow &, std::size_t, PlannedAsset &, diagnostics::Failure &)> parse;
+        std::function<bool(PlannedAsset,
+            ExportInputs &,
+            std::uint64_t,
+            PreparedStep &,
+            diagnostics::Failure &,
+            std::stop_token,
+            const ProgressSink &)>
             prepare;
         bool line(std::optional<wire::FrozenRow> &operation_output, diagnostics::Failure &operation_failure) {
             const auto &file = *plan->input;
@@ -828,7 +1023,7 @@ namespace qcodex::exporting {
                         diagnostics::path_text(report.report_path),
                         index));
                 ++report.failed;
-                if (plan->info.request.settings.stop_on_failure) {
+                if (plan->info.request.stop_on_failure) {
                     stopped = true;
                 }
                 break;
@@ -882,26 +1077,14 @@ namespace qcodex::exporting {
                 diagnostics::path_text(report.report_path),
                 index);
         }
-        /// @brief 只推进冻结计划和元数据选择；报告按消费顺序登记，不由预取改写。
-        bool take(std::optional<PreparedStep> &output,
-            diagnostics::Failure &failure,
+        void prepare_step(const PlannedAsset &value,
+            ExportInputs &working,
+            std::uint64_t at,
+            PreparedStep &selected,
             std::stop_token stop,
             const ProgressSink &progress) {
-            std::optional<wire::FrozenRow> row;
-            if (!line(row, failure)) {
-                return false;
-            }
-            if (!row) {
-                output.reset();
-                return true;
-            }
-            PlannedAsset value;
-            if (!parse(*row, value, failure)) {
-                return false;
-            }
-            PreparedStep selected;
             diagnostics::Failure selection_failure;
-            if (!prepare(value, selected, selection_failure, stop, progress)) {
+            if (!prepare(value, working, at, selected, selection_failure, stop, progress)) {
                 selected.emplace<Item>(outcome(value,
                     selection_failure.kind == diagnostics::FailureKind::cancelled ? ItemStatus::cancelled
                                                                                   : ItemStatus::failed,
@@ -910,11 +1093,84 @@ namespace qcodex::exporting {
                     {selection_failure.message},
                     selection_failure));
             }
+        }
+        /// @brief 串行解码计划行。仅在配置来源边界借出下一行的首个目标，保留原规划顺序。
+        bool next_group(std::optional<PlannedAsset> &candidate, diagnostics::Failure &failure) {
+            if (prefetched || plan->info.request.stop_on_failure || plan->info.request.assembly ||
+                planned_index + 1 >= report.total) {
+                return true;
+            }
+            if (!frozen_input && !line(frozen_input, failure)) {
+                return false;
+            }
+            const auto configuration = [](const wire::Delivery &delivery) {
+                return delivery.selection &&
+                    (delivery.selection->exporter_id.starts_with("builtin.file.") ||
+                        delivery.selection->exporter_id == "builtin.scriptbundle.json" ||
+                        delivery.selection->exporter_id == "builtin.stringtable.csv" ||
+                        delivery.selection->exporter_id == "builtin.stringtable.json");
+            };
+            if (!frozen_input || target_index + 1 != frozen_input->deliveries.size() ||
+                !configuration(frozen_input->deliveries.back())) {
+                return true;
+            }
+            if (!line(following, failure)) {
+                return false;
+            }
+            if (!following || following->asset.source_id == frozen_input->asset.source_id ||
+                following->deliveries.empty() || !configuration(following->deliveries.front())) {
+                return true;
+            }
+            return parse(*following, 0, candidate.emplace(), failure);
+        }
+        /// @brief 按目标顺序准备同一冻结来源，最后一个目标准备后释放共享引用。预取不提交文件。
+        bool take(std::optional<PreparedStep> &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop,
+            const ProgressSink &progress) {
+            auto &row = frozen_input;
+            if (!row) {
+                if (!line(row, failure)) {
+                    return false;
+                }
+                if (!row) {
+                    output.reset();
+                    return true;
+                }
+            }
+            PreparedStep selected;
+            if (prefetched) {
+                inputs = std::move(prefetched->inputs);
+                selected = std::move(prefetched->step);
+                prefetched.reset();
+            } else {
+                PlannedAsset value;
+                if (!parse(*row, target_index, value, failure)) {
+                    return false;
+                }
+                prepare_step(value, inputs, planned_index, selected, stop, progress);
+            }
+            report.package_builds += std::exchange(inputs.batch.builds, 0);
+            report.package_hits += std::exchange(inputs.batch.hits, 0);
+            report.opened_groups += std::exchange(inputs.opened_groups, 0);
+            report.reused_groups += std::exchange(inputs.reused_groups, 0);
+            report.source_reads += std::exchange(inputs.reads, 0);
+            report.source_reuses += std::exchange(inputs.reuses, 0);
+            if (++target_index == row->deliveries.size()) {
+                row = std::exchange(following, std::nullopt);
+                target_index = 0;
+                auto prepared = std::move(inputs.batch.prepared);
+                auto group = std::move(inputs.group);
+                inputs = {};
+                inputs.group = std::move(group);
+                inputs.batch.prepared = std::move(prepared);
+            }
             ++planned_index;
             output.emplace(std::move(selected));
             return true;
         }
         bool finish(diagnostics::Failure &operation_failure, const ProgressSink &progress) {
+            inputs = {};
             if (!report_file->sync(operation_failure)) {
                 return false;
             }
@@ -943,12 +1199,16 @@ namespace qcodex::exporting {
             auto current = std::move(*active);
             active.reset();
             if (succeeded) {
-                if (!record(outcome(current.value,
-                                result.skipped ? ItemStatus::skipped : ItemStatus::succeeded,
-                                result.output,
-                                {},
-                                std::move(result.warnings)),
-                        operation_failure)) {
+                auto item = outcome(current.value,
+                    result.skipped ? ItemStatus::skipped : ItemStatus::succeeded,
+                    result.output,
+                    {},
+                    std::move(result.warnings));
+                if (result.project) {
+                    item.output.reset();
+                    item.project = std::move(result.project);
+                }
+                if (!record(std::move(item), operation_failure)) {
                     return false;
                 }
 
@@ -1007,7 +1267,7 @@ namespace qcodex::exporting {
         auto &pending = *impl->active;
         Exported exported;
         diagnostics::Failure export_failure;
-        const bool succeeded = pending.exporter->execute(pending.data, pending.request, exported, export_failure, stop);
+        const bool succeeded = pending.input->encode(exported, export_failure, stop);
         if (!impl->settle(succeeded, std::move(exported), export_failure, operation_failure)) {
             impl->log_batch_failure(operation_failure);
             return false;
@@ -1016,32 +1276,10 @@ namespace qcodex::exporting {
     }
     jobs::Work<Report> Execution::run_async(
         jobs::Executor *executor, jobs::TaskContext context, std::stop_token stop, ProgressSink progress) {
-        /// 只有当前输入和一个预取输入存活；提供方准备仍串行，CPU 编码与下一次读取重叠。
-        struct Ready {
-            std::optional<PreparedStep> selected;
-            std::unique_ptr<PreparedExport> input;
-        };
+        // CPU 串行编码发布。来源切换允许另一条 IO 工作准备下一组，组内仍按原顺序共享输入。
+        using Ready = std::optional<PreparedStep>;
         const auto read = [&](Ready &ready, diagnostics::Failure &failure) {
-            if (!impl->take(ready.selected, failure, stop, progress)) {
-                return false;
-            }
-            if (ready.selected) {
-                if (auto *pending = std::get_if<PendingExport>(&*ready.selected)) {
-                    diagnostics::Failure preparation_failure;
-                    if (!pending->exporter->prepare(
-                            pending->data, pending->request, ready.input, preparation_failure, stop)) {
-                        auto item = outcome(pending->value,
-                            preparation_failure.kind == diagnostics::FailureKind::cancelled ? ItemStatus::cancelled
-                                                                                            : ItemStatus::failed,
-                            {},
-                            preparation_failure.code,
-                            {preparation_failure.message},
-                            preparation_failure);
-                        ready.selected->emplace<Item>(std::move(item));
-                    }
-                }
-            }
-            return true;
+            return impl->take(ready, failure, stop, progress);
         };
         Ready current;
         diagnostics::Failure failure;
@@ -1049,21 +1287,20 @@ namespace qcodex::exporting {
             impl->log_batch_failure(failure);
             co_return tasks::Result<Report>::partial(impl->report, std::move(failure));
         }
-        while (current.selected) {
-            if (auto *item = std::get_if<Item>(&*current.selected)) {
+        while (current) {
+            if (auto *item = std::get_if<Item>(&*current)) {
                 if (!impl->record(std::move(*item), failure)) {
                     impl->log_batch_failure(failure);
                     co_return tasks::Result<Report>::partial(impl->report, std::move(failure));
                 }
-                current.selected.reset();
-                current.input.reset();
+                current.reset();
                 if (!read(current, failure)) {
                     impl->log_batch_failure(failure);
                     co_return tasks::Result<Report>::partial(impl->report, std::move(failure));
                 }
             } else {
-                impl->active.emplace(std::move(std::get<PendingExport>(*current.selected)));
-                auto input = std::shared_ptr<PreparedExport>(std::move(current.input));
+                impl->active.emplace(std::move(std::get<PendingExport>(*current)));
+                auto input = std::shared_ptr<PreparedExport>(std::move(impl->active->input));
                 auto encoding = executor->launch(jobs::Lane::cpu,
                     "export.encode",
                     [input = std::move(input), stop](jobs::TaskContext &encoding_context) -> tasks::Result<Exported> {
@@ -1081,10 +1318,45 @@ namespace qcodex::exporting {
                     return exported;
                 });
                 encoding.context().parent(context.id());
-                // 来源正文只在此 IO 根工作中准备；CPU 工作只读取自己的准备数据并串行发布。
                 Ready next;
                 diagnostics::Failure read_failure;
-                const bool read_ok = read(next, read_failure);
+                std::optional<PlannedAsset> candidate;
+                bool read_ok = stop.stop_requested() || impl->next_group(candidate, read_failure);
+                using Group = std::shared_ptr<Impl::NextGroup>;
+                std::optional<jobs::Task<Group>> preparation;
+                if (read_ok && candidate) {
+                    memory::SystemHeadroom available;
+                    const auto &policy = executor->memory_budget()->policy();
+                    if (memory::system_headroom(available) &&
+                        std::min(available.physical, available.commit) >= policy.in_flight + policy.preparation) {
+                        preparation.emplace(executor->launch(jobs::Lane::io,
+                            "export.next-source",
+                            [state = impl, value = std::move(*candidate), at = impl->planned_index + 1, stop, progress](
+                                jobs::TaskContext &child) -> tasks::Result<Group> {
+                            std::stop_source cancellation;
+                            const auto cancel = [&] {
+                                cancellation.request_stop();
+                            };
+                            std::stop_callback parent_cancel(stop, cancel);
+                            std::stop_callback child_cancel(child.stop_token(), cancel);
+                            auto group = std::make_shared<Impl::NextGroup>();
+                            state->prepare_step(
+                                value, group->inputs, at, group->step, cancellation.get_token(), progress);
+                            return group;
+                        }));
+                        preparation->context().parent(context.id());
+                    }
+                }
+                read_ok = read_ok && read(next, read_failure);
+                if (preparation) {
+                    auto prepared = co_await *preparation;
+                    if (prepared && read_ok) {
+                        impl->prefetched = std::move(prepared).value();
+                    } else if (read_ok) {
+                        read_failure = prepared.error();
+                        read_ok = false;
+                    }
+                }
                 auto result = co_await encoding;
                 const bool succeeded = bool(result);
                 Exported exported;
@@ -1103,33 +1375,29 @@ namespace qcodex::exporting {
                     co_return tasks::Result<Report>::partial(impl->report, std::move(read_failure));
                 }
                 // 预取不授权编码：前一项失败后，stop_on_failure 仍阻止下一项发布。
-                if (impl->stopped && !stop.stop_requested() && next.selected) {
+                if (impl->stopped && !stop.stop_requested() && next) {
                     PlannedAsset value;
-                    if (auto *pending = std::get_if<PendingExport>(&*next.selected)) {
+                    if (auto *pending = std::get_if<PendingExport>(&*next)) {
                         value = pending->value;
                     } else {
                         // 已完成元数据分支也在实际消费前遵守停止策略。
-                        auto &item = std::get<Item>(*next.selected);
+                        auto &item = std::get<Item>(*next);
                         item.status = ItemStatus::skipped;
                         item.code = "not_attempted";
                         item.output.reset();
+                        item.failure.reset();
                         item.diagnostics = {
                             localization::message("message.service.not_executed_due_to_stop_on_failure_policy")};
                     }
-                    if (std::holds_alternative<PendingExport>(*next.selected)) {
-                        next.selected->emplace<Item>(outcome(value,
+                    if (std::holds_alternative<PendingExport>(*next)) {
+                        next->emplace<Item>(outcome(value,
                             ItemStatus::skipped,
                             {},
                             "not_attempted",
                             {localization::message("message.service.not_executed_due_to_stop_on_failure_policy")}));
                     }
-                    next.input.reset();
                 }
-                current.selected.reset();
-                if (next.selected) {
-                    current.selected.emplace(std::move(*next.selected));
-                }
-                current.input = std::move(next.input);
+                current = std::move(next);
             }
             if (progress) {
                 progress({"items", {}, impl->index - impl->report.cancelled_items, impl->report.total});
@@ -1150,6 +1418,11 @@ namespace qcodex::exporting {
         const auto &info = plan.info();
         const auto &request = info.request;
         const auto &file = *plan.impl->input;
+        std::optional<std::string> graph_digest;
+        if (request.assembly &&
+            !assembly_digest(*request.assembly, declared_bindings, graph_digest.emplace(), operation_failure)) {
+            return false;
+        }
 
         std::string verified_source_digest;
         if (!crypto::sha256_file(file, verified_source_digest, operation_failure)) {
@@ -1174,34 +1447,50 @@ namespace qcodex::exporting {
                 return false;
             }
         }
-        std::filesystem::path root;
-        if (!resolve(request.output, root, operation_failure)) {
-            return false;
-        }
-        if (root != request.output) {
-            operation_failure =
-                invalid(qcodex::localization::message("message.service.output_path_changed_after_planning"));
-            return false;
+        for (const auto &target : request.targets) {
+            std::filesystem::path root;
+            if (!resolve(target.output, root, operation_failure)) {
+                return false;
+            }
+            if (root != target.output) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.service.output_path_changed_after_planning"));
+                return false;
+            }
         }
         // Even an already-cancelled plan validates metadata and reports every item.
         std::uint64_t count = 0;
         BindingDigests binding_digests;
         if (!lines(file, [&](const wire::FrozenRow &row, diagnostics::Failure &callback_failure) {
-            Planned value;
-            if (!parse_item(
-                    row, declared_bindings, binding_digests, exporter_list, registry, value, callback_failure)) {
+            if (row.assembly_sha256 != graph_digest || row.deliveries.size() != request.targets.size() ||
+                row.input_index != count / request.targets.size()) {
+                callback_failure = invalid("Invalid frozen delivery count or input order");
                 return false;
             }
-            if (!admits(request.installation, value.ref.identity)) {
-                callback_failure =
-                    invalid(qcodex::localization::message("message.service.plan_asset_identity_mismatch"));
-                return false;
-            }
-            if (!protect(request.installation, value.ref.source_path, request.output, callback_failure)) {
-                return false;
-            }
+            for (std::size_t index = 0; index < row.deliveries.size(); ++index) {
+                Planned value;
+                if (!parse_item(row,
+                        index,
+                        plan.info().request.assembly ? plan.impl->assembly_bindings : declared_bindings,
+                        binding_digests,
+                        exporter_list,
+                        registry,
+                        value,
+                        callback_failure)) {
+                    return false;
+                }
+                if (!admits(request.installation, value.ref.identity)) {
+                    callback_failure =
+                        invalid(qcodex::localization::message("message.service.plan_asset_identity_mismatch"));
+                    return false;
+                }
+                if (!protect(
+                        request.installation, value.ref.source_path, request.targets[index].output, callback_failure)) {
+                    return false;
+                }
 
-            ++count;
+                ++count;
+            }
             return true;
         }, operation_failure)) {
             return false;
@@ -1212,13 +1501,16 @@ namespace qcodex::exporting {
                 invalid(qcodex::localization::message("message.service.frozen_plan_item_count_mismatch"));
             return false;
         }
-        if (bool validated_value; !file_system([&](std::error_code &error) {
-            return fs::create_directories(root, error);
-        }, validated_value, operation_failure)) {
-            return false;
-        }
-        if (std::filesystem::path validated_path; !resolve(root, validated_path, operation_failure)) {
-            return false;
+        for (const auto &target : request.targets) {
+            const auto &root = target.output;
+            if (bool validated_value; !file_system([&](std::error_code &error) {
+                return fs::create_directories(root, error);
+            }, validated_value, operation_failure)) {
+                return false;
+            }
+            if (std::filesystem::path validated_path; !resolve(root, validated_path, operation_failure)) {
+                return false;
+            }
         }
         const auto internal = this->staging / L"runs";
         if (bool validated_value; !file_system([&](std::error_code &error) {
@@ -1243,21 +1535,33 @@ namespace qcodex::exporting {
             return false;
         }
         state->report_file = std::move(report_file);
-        state->parse = [this, binding_digests = std::move(binding_digests)](const wire::FrozenRow &row,
+        state->parse = [this, frozen = plan.impl, binding_digests = std::move(binding_digests)](
+                           const wire::FrozenRow &row,
+                           std::size_t index,
                            PlannedAsset &callback_output,
                            diagnostics::Failure &callback_failure) mutable {
-            return parse_item(
-                row, declared_bindings, binding_digests, exporter_list, registry, callback_output, callback_failure);
+            return parse_item(row,
+                index,
+                frozen->info.request.assembly ? frozen->assembly_bindings : declared_bindings,
+                binding_digests,
+                exporter_list,
+                registry,
+                callback_output,
+                callback_failure);
         };
         auto *run = state.get();
-        state->prepare = [this, run, root](PlannedAsset value,
+        state->prepare = [this, run](PlannedAsset value,
+                             ExportInputs &inputs,
+                             std::uint64_t index,
                              PreparedStep &callback_output,
                              diagnostics::Failure &callback_failure,
                              std::stop_token stop,
                              const ProgressSink &progress) {
             const auto &info = run->plan->info;
             const auto &request = info.request;
-            const auto index = run->planned_index;
+            const auto &destination = request.targets[value.target_index];
+            const auto &root = destination.output;
+            TaskSettings settings{destination.existing, request.stop_on_failure, destination.live};
             if (stop.stop_requested()) {
                 callback_output.emplace<Item>(outcome(value,
                     ItemStatus::cancelled,
@@ -1292,8 +1596,8 @@ namespace qcodex::exporting {
             ExecuteRequest target_request;
             target_request.output = root;
             target_request.stem = value.output_name;
-            target_request.settings = request.settings;
-            target_request.individual_directory = request.individual_directories;
+            target_request.settings = settings;
+            target_request.individual_directory = destination.individual_directories;
             OutputTarget selected_target;
             if (!select_target(target_request, descriptor, selected_target, callback_failure)) {
                 return false;
@@ -1301,7 +1605,7 @@ namespace qcodex::exporting {
             // 最终改名在编码持有输出锁时决定；预检不把临时可用的后缀冻结成新基名。
             auto stem = value.output_name;
             auto parent = root;
-            if (request.individual_directories) {
+            if (destination.individual_directories) {
                 fs::path directory;
                 if (!io::decode_path(stem, directory, callback_failure)) {
                     return false;
@@ -1328,14 +1632,17 @@ namespace qcodex::exporting {
             ExecuteRequest execution{staging,
                 parent,
                 stem,
-                request.settings,
-                request.individual_directories,
+                settings,
+                destination.individual_directories,
                 selected.configuration,
                 progress,
                 index,
                 info.total};
-            callback_output.emplace<PendingExport>(
-                PendingExport{std::move(value), std::move(instance), std::move(data), std::move(execution)});
+            std::unique_ptr<PreparedExport> prepared;
+            if (!instance->prepare({data, execution, inputs, request.assembly}, prepared, callback_failure, stop)) {
+                return false;
+            }
+            callback_output.emplace<PendingExport>(PendingExport{std::move(value), std::move(prepared)});
             return true;
         };
         operation_output = Execution(std::move(state));
@@ -1380,12 +1687,20 @@ namespace qcodex::exporting {
                 return false;
             }
 
-            Planned read_1;
-            if (!parse_item(
-                    row, declared_bindings, binding_digests, exporter_list, registry, read_1, callback_failure)) {
-                return false;
+            for (std::size_t index = 0; index < row.deliveries.size() && result.size() < 100; ++index) {
+                Planned read_1;
+                if (!parse_item(row,
+                        index,
+                        plan.info().request.assembly ? plan.impl->assembly_bindings : declared_bindings,
+                        binding_digests,
+                        exporter_list,
+                        registry,
+                        read_1,
+                        callback_failure)) {
+                    return false;
+                }
+                result.push_back(std::move(read_1));
             }
-            result.push_back(std::move(read_1));
             return true;
         }, operation_failure, stop, 100)) {
             return false;
@@ -1402,6 +1717,8 @@ namespace qcodex::exporting {
             }
             record.name = value.name;
             record.output_name = value.output_name;
+            record.input_index = value.input_index;
+            record.target_index = value.target_index;
             if (value.binding) {
                 record.binding = binding_record(*value.binding);
             }
@@ -1442,21 +1759,22 @@ namespace qcodex::exporting {
             record.total = value.total;
             record.unsupported = value.unsupported;
             record.generation = value.generation;
-            if (!io::encode_path(value.request.output, record.output, failure) ||
-                !existing(value.request.settings.existing, record.settings.existing, failure)) {
-                return false;
-            }
-            record.filename = value.request.filename;
-            record.individual_directories = value.request.individual_directories;
-
-            record.settings.stop_on_failure = value.request.settings.stop_on_failure;
-            for (const auto &selected : value.request.selections) {
-                wire::Selection row;
-                if (!selection_record(selected, row, failure)) {
+            record.input_count = value.input_count;
+            for (const auto &target : value.request.targets) {
+                if (!target_record(target, record.targets.emplace_back(), failure)) {
                     return false;
                 }
-                record.selections.push_back(std::move(row));
             }
+            // v1 单目标消费者继续读取原有顶层字段。
+            if (!record.targets.empty()) {
+                const auto &first = record.targets.front();
+                record.output = first.output;
+                record.filename = first.filename;
+                record.individual_directories = first.individual_directories;
+                record.settings.existing = first.existing;
+                record.selections = first.selections;
+            }
+            record.settings.stop_on_failure = value.request.stop_on_failure;
             record.sha256 = value.sha256;
             output = std::move(record);
             return true;
@@ -1531,6 +1849,12 @@ namespace qcodex::exporting {
     }
     bool report_json(const Report &value, std::string &operation_output, diagnostics::Failure &operation_failure) {
         wire::Report record;
+        record.package_builds = value.package_builds;
+        record.package_hits = value.package_hits;
+        record.opened_groups = value.opened_groups;
+        record.reused_groups = value.reused_groups;
+        record.source_reads = value.source_reads;
+        record.source_reuses = value.source_reuses;
         record.cancelled = value.cancelled;
         record.cancelled_items = value.cancelled_items;
         record.failed = value.failed;

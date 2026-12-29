@@ -1,6 +1,7 @@
 #include <qcodex/forward/frame_inputs.hpp>
 #include <qcodex/forward/model_plan.hpp>
 #include <chrono>
+#include <cstring>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/crash.hpp>
@@ -15,29 +16,108 @@
 #include <bit>
 #include <cmath>
 #include <set>
+#include <unordered_map>
 
 namespace qcodex::pipeline {
     using namespace materials;
     using namespace render;
     namespace {
         using render::frame_inputs::bytes;
+        /// @brief 延迟顶点只保留转换来源，直接生成的顶点借用已冻结的几何。
         class VertexUploadSource final : public BufferSource {
         public:
-            VertexUploadSource(std::shared_ptr<const SceneGeometry> owner, std::size_t mesh)
-                : owner(std::move(owner)), mesh(mesh) {}
+            VertexUploadSource(const std::shared_ptr<const SceneGeometry> &owner, std::size_t mesh) {
+                const auto &vertices = owner->meshes.at(mesh).vertices;
+                if (vertices.streamed()) {
+                    source = std::make_shared<const GeometryVertices>(vertices);
+                } else {
+                    source = std::shared_ptr<const GeometryVertices>(owner, &vertices);
+                }
+            }
+            // 仅在整块逐位相同的情况下合并属性。四路 UV 与法线变换始终保留原值。
+            std::uint32_t choose_stride(std::stop_token stop) {
+                bool uv_zero = true;
+                for (std::size_t i = 0; i < source->size(); ++i) {
+                    if ((i & 4095) == 0 && stop.stop_requested()) {
+                        return stride;
+                    }
+                    const auto v = source->at(i);
+                    const auto &normal = v.normal_transforms;
+                    constexpr std::array<float, 4> zero{};
+                    if (std::memcmp(&v.joints, &zero, sizeof(zero)) || std::memcmp(&v.weights0, &zero, sizeof(zero)) ||
+                        std::memcmp(&v.weights1, &zero, sizeof(zero)) ||
+                        std::memcmp(&normal[0], &normal[1], sizeof(zero)) ||
+                        std::memcmp(&normal[0], &normal[2], sizeof(zero))) {
+                        return stride;
+                    }
+                    uv_zero = uv_zero && !std::memcmp(&v.texcoords_23, &zero, sizeof(zero));
+                }
+                stride = offsetof(SceneVertex, joints) + (uv_zero ? 2 : 3) * sizeof(asset::Vec4);
+                return stride;
+            }
             std::size_t size() const override {
-                return this->owner->meshes.at(this->mesh).vertices.size() * sizeof(SceneVertex);
+                return source->size() * stride;
             }
             bool read(std::size_t offset,
                 std::span<std::byte> output,
                 diagnostics::Failure &failure,
                 std::stop_token stop) const override {
-                return this->owner->meshes.at(this->mesh).vertices.read_bytes(offset, output, failure, stop);
+                if (stride == sizeof(SceneVertex)) {
+                    return source->read_bytes(offset, output, failure, stop);
+                }
+                if (offset > size() || output.size() > size() - offset) {
+                    failure = {"invalid_render_input", "Vertex range exceeds packed source"};
+                    return false;
+                }
+                while (!output.empty()) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    auto v = source->at(offset / stride);
+                    v.weights0 = v.normal_transforms[0];
+                    const auto begin = offset % stride;
+                    const auto bytes = (std::min)(output.size(), stride - begin);
+                    std::memcpy(output.data(), reinterpret_cast<const std::byte *>(&v) + begin, bytes);
+                    output = output.subspan(bytes);
+                    offset += bytes;
+                }
+                return true;
             }
 
         private:
-            std::shared_ptr<const SceneGeometry> owner;
-            std::size_t mesh;
+            std::uint32_t stride = sizeof(SceneVertex);
+            std::shared_ptr<const GeometryVertices> source;
+        };
+
+        /// @brief 与可见性和捕获共用同一份拓扑，按请求范围直接写入目标。
+        class IndexUploadSource final : public BufferSource {
+        public:
+            explicit IndexUploadSource(GeometryIndices indices) : indices(std::move(indices)) {}
+            std::span<const std::byte> contiguous() const override {
+                return indices.bytes();
+            }
+            std::size_t size() const override {
+                return indices.bytes().size();
+            }
+            bool read(std::size_t offset,
+                std::span<std::byte> output,
+                diagnostics::Failure &failure,
+                std::stop_token stop) const override {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                if (offset > size() || output.size() > size() - offset) {
+                    failure = {"invalid_render_input", "Index read exceeds topology"};
+                    return false;
+                }
+                std::ranges::copy(indices.bytes().subspan(offset, output.size()), output.begin());
+                return true;
+            }
+
+        private:
+            GeometryIndices indices;
         };
         void buffer(PassPlan &plan, std::string id, VkBufferUsageFlags usage, std::vector<std::byte> initial) {
             const auto size = initial.size();
@@ -94,8 +174,10 @@ namespace qcodex::pipeline {
                 };
                 const auto groups =
                     std::array<std::uint32_t, 3>{static_cast<std::uint32_t>((mesh.vertices.size() + 63) / 64), 1, 1};
+                // begin_skin_frame 在检查姿态开关前已复制完整顶点。仅首个蒙皮通道初始化结果，
+                // 后续切线帧重建与细分通道仍须读取上一步的输出。
                 std::vector<PassBinding> skin_bindings{
-                    {0, 1, joints}, {3, 0, base + "/source-vertices"}, {3, 1, result}, {3, 2, control}};
+                    {0, 1, joints}, {3, 0, base + "/source-vertices"}, {3, 1, result, true}, {3, 2, control}};
                 const auto &skin = *mesh.frame_deformation;
                 const auto &source_counts = skin.source_influence_counts();
                 const auto base_vertices = skin.weights.size();
@@ -271,24 +353,52 @@ namespace qcodex::pipeline {
         }
 
     } // namespace
+    void apply_vertex_stride(GraphicsState &state, std::uint32_t stride) {
+        if (stride == sizeof(SceneVertex)) {
+            return;
+        }
+        for (auto &binding : state.vertices) {
+            if (binding.binding == 0) {
+                binding.stride = stride;
+            }
+        }
+        for (auto &a : state.attributes) {
+            if (a.binding != 0) {
+                continue;
+            }
+            if (a.location == 6 || a.location == 8 ||
+                (a.location == 7 && stride == offsetof(SceneVertex, texcoords_23))) {
+                a.offset = offsetof(SceneVertex, joints);
+            } else if (a.location >= 16 && a.location <= 18) {
+                a.offset = offsetof(SceneVertex, weights0);
+            }
+        }
+    }
     namespace {
         bool prepare_geometry_recipe(std::shared_ptr<const SceneGeometry> source,
             const std::string &prefix,
             std::shared_ptr<const SceneGeometryRecipe> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token cancel,
-            bool ray_geometry) {
+            bool ray_geometry,
+            bool share_static_attributes) {
             QCODEX_MEASURE_SCOPE(Preview::PrepareSceneGeometryRecipe);
             auto result = std::make_shared<SceneGeometryRecipe>();
             result->source = std::move(source);
             result->prefix = prefix;
             result->ray_geometry = ray_geometry;
+            result->share_static_attributes = share_static_attributes;
             const auto &geometry = *result->source;
             auto &plan = result->inputs;
             auto &materials = result->materials;
             auto &draws = result->draws;
             auto &material_ids = result->material_ids;
             auto &instance_buffers = result->instance_buffers;
+            // 一份冻结几何内，索引总是整块读取且 usage 相同。共享定义，仍为每个绘制保留原资源名。
+            std::unordered_map<const std::byte *, std::size_t> topology;
+            std::uint64_t shared_index_bytes = 0;
+            std::vector<std::uint32_t> strides(geometry.meshes.size(), sizeof(SceneVertex));
+            std::uint64_t saved = 0;
             const auto ray_usage = ray_geometry ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                 : 0;
@@ -337,6 +447,10 @@ namespace qcodex::pipeline {
                 buffer(plan, preparation_draw_uniform, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, bytes(preparation_identity));
                 plan.resources.back().immutable = true;
                 auto vertices = std::make_shared<VertexUploadSource>(result->source, n);
+                if (share_static_attributes && !mesh.frame_deformation && !mesh.dynamic_capacity) {
+                    strides[n] = vertices->choose_stride(cancel);
+                    saved += (sizeof(SceneVertex) - strides[n]) * mesh.vertices.size();
+                }
                 PassBuffer vertex_buffer;
                 vertex_buffer.size = vertices->size();
                 vertex_buffer.usage = mesh.frame_deformation ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
@@ -351,13 +465,26 @@ namespace qcodex::pipeline {
                         VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
                         bytes(std::span<const std::uint32_t>(mesh.wire_indices)));
                 }
-                buffer(plan,
-                    base + "/indices",
-                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT | ray_usage,
-                    bytes(std::span<const std::uint32_t>(mesh.indices)));
+                const auto indices = mesh.indices.bytes();
+                const auto [entry, unique] = topology.try_emplace(indices.data(), plan.resources.size());
+                if (unique) {
+                    PassBuffer index_buffer;
+                    index_buffer.size = mesh.indices.bytes().size();
+                    index_buffer.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | ray_usage;
+                    index_buffer.source = std::make_shared<IndexUploadSource>(mesh.indices);
+                    plan.resources.push_back({base + "/indices", std::move(index_buffer), true});
+                } else {
+                    auto resource = plan.resources[entry->second];
+                    resource.id = base + "/indices";
+                    plan.resources.push_back(std::move(resource));
+                    shared_index_bytes += indices.size();
+                }
                 const auto [instance_buffer, upload_instances] =
                     instance_buffers.try_emplace(mesh.placements.get(), base + "/instances");
-                if (upload_instances) {
+                if (upload_instances && mesh.dynamic_capacity) {
+                    plan.resources.push_back({instance_buffer->second,
+                        PassBuffer{mesh.dynamic_capacity * sizeof(SceneInstance), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT}});
+                } else if (upload_instances) {
                     buffer(plan,
                         instance_buffer->second,
                         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | (ray_geometry ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0),
@@ -394,6 +521,7 @@ namespace qcodex::pipeline {
                     }
                     SceneDraw item;
                     item.vertex_layout = mesh.vertex_state;
+                    apply_vertex_stride(item.vertex_layout, strides[n]);
                     item.draw_uniform = draw_uniform;
                     if (!mesh.source_buffer.empty()) {
                         item.source_buffer = base + "/source-buffer";
@@ -411,7 +539,12 @@ namespace qcodex::pipeline {
                     }
                     auto preparation = draw;
                     preparation.first_instance = static_cast<std::uint32_t>(first);
-                    preparation.instances = static_cast<std::uint32_t>(end_instance - first);
+                    preparation.instances = mesh.dynamic_capacity ? mesh.dynamic_capacity
+                                                                  : static_cast<std::uint32_t>(end_instance - first);
+                    if (mesh.dynamic_capacity) {
+                        preparation.uploaded_instances = {
+                            {instance_buffer->second, static_cast<unsigned>(sizeof(SceneInstance))}};
+                    }
                     preparation.visibility_key.reset();
                     item.preparation_draws = {preparation};
                     for (std::size_t begin = first; begin < end_instance;) {
@@ -425,6 +558,9 @@ namespace qcodex::pipeline {
                         auto visible = draw;
                         visible.first_instance = static_cast<std::uint32_t>(begin);
                         visible.instances = static_cast<std::uint32_t>(end - begin);
+                        if (mesh.dynamic_capacity) {
+                            visible = preparation;
+                        }
                         item.draws.push_back(std::move(visible));
                         item.visible = true;
                         begin = end;
@@ -466,6 +602,8 @@ namespace qcodex::pipeline {
                 return false;
             }
             result->display = std::move(read_1);
+            result->display.vertex_strides = std::move(strides);
+            QCODEX_MEASURE_COUNT(Render::SharedVertexAttributeBytes, saved);
             auto scene = std::make_shared<render::RenderScene>();
             scene->resources = plan.resources;
             scene->display_model = geometry.display_model;
@@ -483,6 +621,7 @@ namespace qcodex::pipeline {
                     mesh.visibility_bone});
             }
             result->render_scene = std::move(scene);
+            QCODEX_MEASURE_COUNT(Render::SharedIndexDefinitionBytes, shared_index_bytes);
             operation_output = std::move(result);
             return true;
         }
@@ -502,7 +641,8 @@ namespace qcodex::pipeline {
         const bool deferred = frame.technique == render::Technique::deferred;
         const bool receiver_overlay_view = deferred && frame.material_display == MaterialDisplay::native;
         const bool path_tracing = frame.technique == render::Technique::path_tracing;
-        const bool ray_geometry = path_tracing;
+        const bool share_static_attributes = draft.share_static_attributes && !path_tracing;
+        const bool ray_geometry = path_tracing || (frame.ray_capable && !share_static_attributes);
         result.execution.frame = frame.values;
         result.execution.extent = frame.extent;
         result.execution.technique = frame.technique;
@@ -573,10 +713,15 @@ namespace qcodex::pipeline {
             context.frame_bindings, frame.map_classified_weather.get(), bool(frame.map_weather_depth), prefix);
         context.path_tracing = path_tracing;
         if (!recipe || recipe->source != source_geometry || recipe->prefix != prefix ||
-            recipe->ray_geometry != (ray_geometry || frame.ray_capable)) {
+            recipe->ray_geometry != ray_geometry || recipe->share_static_attributes != share_static_attributes) {
             std::shared_ptr<const SceneGeometryRecipe> read_1;
-            if (!prepare_geometry_recipe(
-                    source_geometry, prefix, read_1, operation_failure, cancel, ray_geometry || frame.ray_capable)) {
+            if (!prepare_geometry_recipe(source_geometry,
+                    prefix,
+                    read_1,
+                    operation_failure,
+                    cancel,
+                    ray_geometry,
+                    share_static_attributes)) {
                 return false;
             }
             recipe = std::move(read_1);
@@ -873,6 +1018,9 @@ namespace qcodex::pipeline {
     }
     bool ModelDraws::complete(diagnostics::Failure &operation_failure) {
         auto &result = draft.result;
+        auto &view_observations = result.updates->observations;
+        view_observations.raster_samples = static_cast<std::uint32_t>(draft.frame.samples);
+        view_observations.map_sky_bound = draft.frame.sky_atlas || !draft.frame.sky_alternatives.empty();
         auto &prefix = draft.prefix;
         const auto &geometry = *draft.source;
         const bool ray_geometry = draft.recipe->ray_geometry;
@@ -891,6 +1039,20 @@ namespace qcodex::pipeline {
                 ray_geometry,
                 result.execution.passes);
         }
+        if (std::ranges::none_of(geometry.meshes, [](const auto &mesh) {
+            return !mesh.source_buffer.empty();
+        })) {
+            return true;
+        }
+        // 资源名借用本次场景的稳定存储。大地图中每个网格只查两次，不再反复扫描整张计划。
+        std::unordered_map<std::string_view, const PassResource *> resources;
+        resources.reserve(result.render_scene->resources.size());
+        for (const auto &resource : result.render_scene->resources) {
+            resources.emplace(resource.id, &resource);
+        }
+        std::unordered_map<std::string_view, std::size_t> observations;
+        const bool capture = draft.frame.capture_output;
+        const bool include_bytes = !geometry.map_scene || draft.frame.raw_outputs.has_value();
         for (const auto &mesh : geometry.meshes) {
             if (mesh.source_buffer.empty()) {
                 continue;
@@ -898,18 +1060,18 @@ namespace qcodex::pipeline {
             QCODEX_MEASURE_SCOPE(Preview::ObserveSceneSourceBuffer);
             MeshSourceBufferObservation observation;
             observation.mesh = mesh.mesh;
+            observation.surface_index = mesh.surface_index;
             observation.resource = prefix + "/mesh/" + std::to_string(mesh.mesh) + "/source-buffer";
-            const auto resource =
-                std::ranges::find(result.render_scene->resources, observation.resource, &PassResource::id);
-            if (resource == result.render_scene->resources.end() || !resource->immutable ||
-                !std::holds_alternative<PassBuffer>(resource->value())) {
+            const auto source = resources.find(observation.resource);
+            if (source == resources.end() || !source->second->immutable ||
+                !std::holds_alternative<PassBuffer>(source->second->value())) {
                 operation_failure = {"invalid_render_input", "Prepared mesh source buffer resource is absent"};
                 return false;
             }
+            const auto *resource = source->second;
             const auto &buffer = std::get<PassBuffer>(resource->value());
             std::size_t size;
-            if (!buffer.initial_size(size, operation_failure) ||
-                !buffer.initial_sha256(observation.initial_sha256, operation_failure, cancel)) {
+            if (!buffer.initial_size(size, operation_failure)) {
                 return false;
             }
             std::vector<std::byte> initial(size);
@@ -921,19 +1083,28 @@ namespace qcodex::pipeline {
                 operation_failure = {"invalid_render_input", "Mesh source buffer upload differs from prepared inputs"};
                 return false;
             }
+            if (!capture) {
+                continue;
+            }
+            observation.source_asset = mesh.source ? mesh.source->asset_id : std::string{};
+            observation.material_key = mesh.material_key;
+            observation.material_slot = mesh.material_slot;
+            observation.native_algorithm = mesh.native_program.algorithm;
+            if (!buffer.initial_sha256(observation.initial_sha256, operation_failure, cancel)) {
+                return false;
+            }
             observation.vertex_resource = prefix + "/mesh/" + std::to_string(mesh.mesh) +
                 (mesh.frame_deformation ? "/source-vertices" : "/vertices");
-            const auto vertex_resource =
-                std::ranges::find(result.render_scene->resources, observation.vertex_resource, &PassResource::id);
-            if (vertex_resource == result.render_scene->resources.end() ||
-                !std::holds_alternative<PassBuffer>(vertex_resource->value())) {
+            const auto vertex_resource = resources.find(observation.vertex_resource);
+            if (vertex_resource == resources.end() ||
+                !std::holds_alternative<PassBuffer>(vertex_resource->second->value())) {
                 operation_failure = {"invalid_render_input", "Prepared mesh vertex buffer resource is absent"};
                 return false;
             }
-            const auto &vertices = std::get<PassBuffer>(vertex_resource->value());
+            const auto &vertices = std::get<PassBuffer>(vertex_resource->second->value());
             std::vector<std::byte> positions(mesh.vertices.size() * sizeof(asset::Vec3));
             for (std::size_t vertex = 0; vertex < mesh.vertices.size(); ++vertex) {
-                if (!vertices.read_initial(vertex * sizeof(render::SceneVertex),
+                if (!vertices.read_initial(vertex * (vertices.size / mesh.vertices.size()),
                         std::span(positions).subspan(vertex * sizeof(asset::Vec3), sizeof(asset::Vec3)),
                         operation_failure,
                         cancel)) {
@@ -947,34 +1118,53 @@ namespace qcodex::pipeline {
             observation.usage = buffer.usage;
             observation.immutable = resource->immutable;
             observation.host_visible = buffer.host_visible;
-            constexpr std::string_view digits = "0123456789abcdef";
-            observation.initial_hex.reserve(size * 2);
-            for (const auto value : initial) {
-                const auto byte = std::to_integer<unsigned char>(value);
-                observation.initial_hex.push_back(digits[byte >> 4]);
-                observation.initial_hex.push_back(digits[byte & 15]);
+            if (include_bytes) {
+                constexpr std::string_view digits = "0123456789abcdef";
+                observation.initial_hex.reserve(size * 2);
+                for (const auto value : initial) {
+                    const auto byte = std::to_integer<unsigned char>(value);
+                    observation.initial_hex.push_back(digits[byte >> 4]);
+                    observation.initial_hex.push_back(digits[byte & 15]);
+                }
             }
-            for (const auto &pass : result.execution.passes.passes) {
-                std::visit([&](const auto &operation) {
-                    if constexpr (requires { operation.bindings; }) {
-                        for (const auto &binding : operation.bindings) {
-                            if (binding.resource == observation.resource) {
-                                observation.bindings.push_back({pass.name, binding.group, binding.binding});
-                                if constexpr (requires { operation.draws; }) {
-                                    for (const auto &draw : operation.draws) {
-                                        observation.draws.push_back({pass.name,
-                                            draw.first_vertex,
-                                            draw.first_index,
-                                            draw.count,
-                                            draw.vertex_offset});
+            observations.emplace(resource->id, result.source_buffers.size());
+            result.source_buffers.push_back(std::move(observation));
+        }
+        if (observations.empty()) {
+            return true;
+        }
+        std::uint64_t next_observation = 1;
+        for (auto &pass : result.execution.passes.passes) {
+            if (cancel.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            std::visit([&](auto &operation) {
+                if constexpr (requires { operation.bindings; }) {
+                    for (const auto &binding : operation.bindings) {
+                        const auto found = observations.find(binding.resource);
+                        if (found != observations.end()) {
+                            auto &observation = result.source_buffers[found->second];
+                            observation.bindings.push_back({pass.name, binding.group, binding.binding});
+                            if constexpr (requires { operation.draws; }) {
+                                for (auto &draw : operation.draws) {
+                                    if (!draw.observation_id) {
+                                        draw.observation_id = next_observation++;
                                     }
+                                    observation.draws.push_back({pass.name,
+                                        draw.first_vertex,
+                                        draw.first_index,
+                                        draw.count,
+                                        draw.vertex_offset,
+                                        draw.observation_id,
+                                        operation.vertex,
+                                        operation.fragment});
                                 }
                             }
                         }
                     }
-                }, pass.value);
-            }
-            result.source_buffers.push_back(std::move(observation));
+                }
+            }, pass.value);
         }
         return true;
     }
@@ -1002,10 +1192,12 @@ namespace qcodex::pipeline {
             if (verified.insert(material.instance->program->description.key).second) {
                 const auto &program = *material.instance->program;
                 if (const auto extra = draft.surface_sources.find(&program); extra != draft.surface_sources.end()) {
-                    for (const auto &shader : result.execution.passes.shaders) {
-                        if (shader.source && *shader.source == *extra->second &&
-                            !program.validate_reflection(*shader.artifact, operation_failure)) {
-                            return false;
+                    for (const auto &[channels, source] : extra->second) {
+                        for (const auto &shader : result.execution.passes.shaders) {
+                            if (shader.source && *shader.source == *source &&
+                                !program.validate_reflection(*shader.artifact, operation_failure)) {
+                                return false;
+                            }
                         }
                     }
                 }
@@ -1054,7 +1246,9 @@ namespace qcodex::pipeline {
                 return false;
             }
         }
-        if (!append_display_passes(result.execution.passes,
+        // 固定单帧只允许无叠加的 Lit，不为随后必定剔除的检查视图复制全图绘制命令。
+        if (!frame.fixed_visibility &&
+            !append_display_passes(result.execution.passes,
                 geometry,
                 recipe->display,
                 instance_buffers,
@@ -1132,38 +1326,47 @@ namespace qcodex::pipeline {
                 std::move(recipe))) {
             return false;
         }
-        std::vector<shader::Request> requests;
-        if (!view_shader_requests(draft.result.execution.passes, requests, operation_failure, cancel)) {
-            return false;
-        }
-        const auto compile_started = std::chrono::steady_clock::now();
-        const auto draft_ms = std::chrono::duration<double, std::milli>(compile_started - planning_started).count();
-        std::vector<shader::SharedArtifact> artifacts;
-        if (draft.frame.compilation) {
-            if (!draft.frame.compilation->compile_many(requests, artifacts, operation_failure, cancel)) {
+        const auto compilation = draft.frame.compilation;
+        double shader_wait_ms = 0;
+        const auto prepare_entries = [&](auto &passes, ViewShaderSelection selection) {
+            std::vector<shader::Request> requests;
+            if (!view_shader_requests(passes, requests, operation_failure, cancel, selection)) {
                 return false;
             }
-        } else {
-            for (const auto &request : requests) {
-                shader::Artifact compiled;
-                if (!shader::compile(request, compiled, operation_failure, cancel)) {
+            const auto started = std::chrono::steady_clock::now();
+            std::vector<shader::SharedArtifact> artifacts;
+            if (compilation) {
+                if (!compilation->compile_many(requests, artifacts, operation_failure, cancel)) {
                     return false;
                 }
-                artifacts.push_back(std::make_shared<const shader::Artifact>(std::move(compiled)));
+            } else {
+                for (const auto &request : requests) {
+                    shader::Artifact compiled;
+                    if (!shader::compile(request, compiled, operation_failure, cancel)) {
+                        return false;
+                    }
+                    artifacts.push_back(std::make_shared<const shader::Artifact>(std::move(compiled)));
+                }
             }
-        }
-        const auto finishing_started = std::chrono::steady_clock::now();
-        const auto shader_wait_ms =
-            std::chrono::duration<double, std::milli>(finishing_started - compile_started).count();
-        for (std::size_t index = 0; index < requests.size(); ++index) {
-            draft.result.execution.passes.shaders.push_back({std::move(artifacts[index]), requests[index].source});
-        }
-        if (!finish_scene_draft(std::move(draft), uploads, operation_output, operation_failure, cancel)) {
+
+            shader_wait_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+            for (std::size_t index = 0; index < requests.size(); ++index) {
+                passes.shaders.push_back({std::move(artifacts[index]), requests[index].source});
+            }
+            return true;
+        };
+        ScenePlan plan;
+        if (!prepare_entries(draft.result.execution.passes, ViewShaderSelection::surfaces) ||
+            !finish_scene_draft(std::move(draft), uploads, plan, operation_failure, cancel) ||
+            !prepare_entries(plan.execution.passes, ViewShaderSelection::opaque_reconstruction)) {
             return false;
         }
-        operation_output.cpu_plan_ms = draft_ms +
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - finishing_started).count();
-        operation_output.shader_wait_ms = shader_wait_ms;
+        plan.cpu_plan_ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - planning_started).count() -
+            shader_wait_ms;
+        plan.shader_wait_ms = shader_wait_ms;
+        operation_output = std::move(plan);
         return true;
     }
     jobs::Work<ScenePlan> prepare_model_async(BuildDraft build_scene_draft,

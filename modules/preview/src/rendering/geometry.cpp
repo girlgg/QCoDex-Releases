@@ -23,6 +23,8 @@ namespace qcodex::preview {
             if constexpr (std::is_same_v<T, const asset::SourceModel> || std::is_same_v<T, const asset::SourceScene> ||
                 std::is_same_v<T, const asset::SourceGeometryPreview>) {
                 return backend.accepts_geometry(*source);
+            } else if constexpr (std::is_same_v<T, const asset::SourceMaterial>) {
+                return backend.kind() == pipeline::Kind::bf && backend.accepts_geometry(*source);
             } else if constexpr (std::is_same_v<T, const composition::ModelDocument>) {
                 return composition_ready(*source);
             } else if constexpr (std::is_same_v<T, const sequence::Scene>) {
@@ -35,6 +37,16 @@ namespace qcodex::preview {
     }
 
     bool PreparedGeometry::verify_scene_sources(diagnostics::Failure &failure) const {
+        for (const auto &[index, lease] : map_image_leases) {
+            if (!lease->verify(failure)) {
+                return false;
+            }
+        }
+        for (const auto &lease : residency_leases) {
+            if (!lease->verify(failure)) {
+                return false;
+            }
+        }
         for (const auto &snapshot : scene_sources) {
             if (!verify_source(snapshot->source, failure)) {
                 return false;
@@ -74,19 +86,23 @@ namespace qcodex::preview {
             result->index_count += mesh.indices.size();
             render::GeometryDrawSummary draw;
             draw.state_key = mesh.mesh;
-            if (!mesh.vertices.empty() && !mesh.indices.empty()) {
-                auto local = overall;
-                local.min = {INFINITY, INFINITY, INFINITY};
-                local.max = {-INFINITY, -INFINITY, -INFINITY};
-                std::size_t n = 0;
-                for (const auto &vertex : mesh.vertices) {
-                    if ((n++ & 4095) == 0) {
-                        if ((stop).stop_requested()) {
-                            operation_failure = diagnostics::cancellation_failure();
-                            return false;
+            // 动态实例的单位放置只描述缓冲布局。独立预览使用模拟得到的运动范围。
+            if (!mesh.dynamic_capacity && !mesh.vertices.empty() && !mesh.indices.empty()) {
+                auto local = mesh.vertices.bounds();
+                if (!local) {
+                    local.emplace();
+                    local->min = {INFINITY, INFINITY, INFINITY};
+                    local->max = {-INFINITY, -INFINITY, -INFINITY};
+                    std::size_t n = 0;
+                    for (const auto &vertex : mesh.vertices) {
+                        if ((n++ & 4095) == 0) {
+                            if ((stop).stop_requested()) {
+                                operation_failure = diagnostics::cancellation_failure();
+                                return false;
+                            }
                         }
+                        include(*local, vertex.position);
                     }
-                    include(local, vertex.position);
                 }
                 render::SpatialBounds bounds{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
                 for (const auto &instance : mesh.placements->values()) {
@@ -98,7 +114,7 @@ namespace qcodex::preview {
                     for (unsigned corner = 0; corner < 8; ++corner) {
                         render::Point3 p{};
                         for (std::size_t a = 0; a < 3; ++a) {
-                            p[a] = (corner & (1u << a)) ? local.max[a] : local.min[a];
+                            p[a] = (corner & (1u << a)) ? local->max[a] : local->min[a];
                         }
                         include(bounds, transformed(scene.display_model, transformed(instance.transform, p)));
                     }
@@ -111,6 +127,18 @@ namespace qcodex::preview {
                 }
             }
             result->draws.push_back(std::move(draw));
+        }
+        if (scene.effect_bounds) {
+            const auto effect = render::placement_bounds(*scene.effect_bounds, scene.display_model);
+            include(overall, effect.min);
+            include(overall, effect.max);
+            any = true;
+        }
+        if (!any && scene.effects && scene.effects->preview_bounds) {
+            for (const auto &point : *scene.effects->preview_bounds) {
+                include(overall, transformed(scene.display_model, point));
+            }
+            any = true;
         }
         if (!any && scene.collision && !scene.collision->vertices.empty()) {
             for (const auto &point : scene.collision->vertices) {
@@ -139,12 +167,13 @@ namespace qcodex::preview {
         const pipeline::Pipeline &backend,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        std::shared_ptr<const asset::AppearanceData> world_appearance) {
         using Clock = std::chrono::steady_clock;
         const auto started = Clock::now();
         const auto &ref = source->asset;
         auto model = std::shared_ptr<const asset::ModelGeometry>(source, &source->model);
-        const pipeline::SceneInput input{source};
+        const pipeline::SceneInput input{source, false, std::move(world_appearance)};
         materials::PreparedMaterials material_inputs;
         if (!backend.prepare_materials(input, material_inputs, operation_failure, stop)) {
             return false;
@@ -171,7 +200,7 @@ namespace qcodex::preview {
             }
 
             vertices += mesh.positions.size();
-            triangles += mesh.triangles.size();
+            triangles += mesh.faces().size();
             if (mesh.skin && mesh.skin->reference_pose_only) {
                 ++restricted;
             }

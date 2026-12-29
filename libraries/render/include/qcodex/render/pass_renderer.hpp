@@ -19,6 +19,10 @@ namespace qcodex::render {
     class BufferSource {
     public:
         virtual ~BufferSource() = default;
+        /// @brief 可直接借用的完整不可变字节，有效期同来源。空视图表示按区间生成。
+        virtual std::span<const std::byte> contiguous() const {
+            return {};
+        }
         virtual std::size_t size() const = 0;
         virtual bool read(std::size_t offset,
             std::span<std::byte>,
@@ -52,6 +56,15 @@ namespace qcodex::render {
     struct PassImageUpload {
         std::uint32_t mip = 0, first_layer = 0, layer_count = 1;
         std::vector<std::byte> data;
+        /// @brief 格式、行距和切片布局均匹配的原生输入，别名指针保活所属像素块。
+        std::shared_ptr<const std::byte> native;
+        std::size_t native_size = 0;
+        std::span<const std::byte> bytes() const {
+            if (native) {
+                return {native.get(), native_size};
+            }
+            return data;
+        }
     };
     /**
      * @brief pass 图像原生描述与分层上传数据。
@@ -144,6 +157,8 @@ namespace qcodex::render {
         std::string resource;
         /// @brief 此入口在有效范围内先写后用，不依赖上一份内容。仅对可写存储绑定有效。
         bool initializes = false;
+        /// @brief 仅在采样深度模板附件时选择无符号模板分量，默认采样深度。
+        bool sample_stencil = false;
     };
     /**
      * @brief 颜色附件及 resolve、load/store 与清除值。
@@ -181,6 +196,8 @@ namespace qcodex::render {
         std::optional<std::uint32_t> projection_index;
         /// @brief 从当前槽的紧密实例上传长度计算数量。分别指定缓冲名和记录字节数，instances 为上限。
         std::optional<std::pair<std::string, std::uint32_t>> uploaded_instances;
+        /// @brief 显式捕获分配的视图内绘制编号。零表示无需逐项统计。
+        std::uint64_t observation_id = 0;
     };
     /**
      * @brief graphics pass 的入口、pipeline 状态、附件与绘制列表。
@@ -210,10 +227,12 @@ namespace qcodex::render {
     };
     /**
      * @brief 图像复制的来源与目标资源键。
-     * @note 完整的单 mip 颜色快照；帧所有者将不透明颜色与后续半透明 / 处理写入分开。
+     * @note 将单级颜色图的全部数组层复制到目标指定级。目标其余级的内容保持不变。
      */
     struct PassImageCopy {
         std::string source, destination;
+        /// @brief 目标 mip 序号，源尺寸必须等于该级的完整尺寸。
+        std::uint32_t destination_mip = 0;
     };
     /**
      * @brief 缓冲区填充的目标与 32 位模式值。
@@ -223,8 +242,8 @@ namespace qcodex::render {
         std::uint32_t value = 0;
     };
     /**
-     * @brief 图像清除的目标与颜色值。
-     * @note 浮点或归一化颜色图像的清除在依赖访问之前执行。
+     * @brief 在依赖访问之前清除单采样颜色、深度或深度模板图像。
+     * @note 颜色按浮点或归一化值清除。深度只读取 value[0]，范围为 [0, 1]。深度模板图像同时清零模板。
      */
     struct PassImageClear {
         std::string destination;
@@ -246,6 +265,8 @@ namespace qcodex::render {
         opaque_samples,
         opaque_visibility,
         view_clear,
+        /// @brief 无条件初始化槽内持久图像，首次提交后复用同一分配。
+        slot_setup,
         display_composite
     };
     /** @brief 一种明确原生操作及其活动键和显示条件，不建立动态业务任务协议。 */
@@ -278,6 +299,8 @@ namespace qcodex::render {
         std::uint64_t staging_buffers = 0;
         /// @brief 本执行器实际计划复制的字节，排除已复用资源和 staging 对齐填充。
         std::uint64_t planned_bytes = 0;
+        /// @brief 本执行器按内容从设备复用的已发布资源数，不含计划内部去重。
+        std::uint64_t device_reuses = 0;
     };
     /**
      * @brief 资源与 pass 准备耗时，单位纳秒。
@@ -289,8 +312,15 @@ namespace qcodex::render {
      * @brief 实际录制的绘制、三角形、compute dispatch 和采样数量。
      */
     struct PassStatistics {
+        /// @brief 仅含实际录制过命令的绘制项，分段可见区间分别计入调用次数。
+        struct RecordedDraw {
+            std::uint64_t observation_id = 0, draw_calls = 0, instances = 0;
+        };
+        std::vector<RecordedDraw> source_draws;
         /// @brief 本次实际录入命令缓冲区的最后一个显示绘制，空表示未录制。
         std::string recorded_display;
+        /// @brief 主视图按 LOD 统计的可见网格实例数，同一实例的不同网格分别计数。
+        std::vector<std::uint64_t> visible_by_lod;
         std::uint64_t draw_calls = 0, triangles = 0, compute_dispatches = 0, recorded_samples = 0;
         DenoiseReport denoise;
         /// @brief 视图在当前相机位置还需录制的水面矩纹理更新次数，空值表示本帧没有该路径。
@@ -319,6 +349,14 @@ namespace qcodex::render {
         std::shared_ptr<DeviceCache> device_programs;
         std::shared_ptr<Progress> progress;
     };
+    /** @brief 完成反射和资源寻址的只读视图计划，供同一视图的帧槽共同持有。 */
+    struct PreparedPassPlan;
+    /** @brief 消费已裁剪的计划，校验实际绑定并冻结不可变资源内容键。identity_ns 仅在成功时返回本批资源标识墙钟纳秒。 */
+    bool prepare_pass_plan(PassPlan plan,
+        std::shared_ptr<const PreparedPassPlan> &output,
+        std::uint64_t &identity_ns,
+        diagnostics::Failure &failure,
+        std::stop_token cancel);
     /// @note 帧依赖规划和原生执行共用 CPU 入口编译 / 反射；共享不可变结果保留其缓存条目。
     bool prepare_pass_shader(PassPlan &,
         const PassSource &,
@@ -344,7 +382,7 @@ namespace qcodex::render {
          * @param[in] same_view 同一视图已准备的第一个 slot，供后续 slot 复用 view_history。
          */
         static bool open(std::shared_ptr<vulkan::Context> context,
-            PassPlan plan,
+            std::shared_ptr<const PreparedPassPlan> plan,
             jobs::Executor &,
             std::shared_ptr<StagingBudget>,
             std::unique_ptr<PassRenderer> &operation_output,
@@ -375,6 +413,8 @@ namespace qcodex::render {
         /** @brief 仅在本执行器上传 / 使用的真实 fence 完成后发布不可变分配；不共享可变状态。 */
         void publish_shared_resources();
         PassPreparationStatistics preparation_statistics() const;
+        /// @brief 帧命令实际提交后标记本槽的初始化绘制已生效。
+        void submitted();
         /// @note 场景所有者可提供排序；仅独立 surface 范围可重排，资源 / 准备依赖保持原序。
         bool record(VkCommandBuffer commands,
             PassStatistics &operation_output,
@@ -417,7 +457,7 @@ namespace qcodex::render {
     private:
         PassRenderer();
         bool initialize(std::shared_ptr<vulkan::Context> context,
-            PassPlan plan,
+            std::shared_ptr<const PreparedPassPlan> plan,
             jobs::Executor &jobs,
             std::shared_ptr<StagingBudget> staging,
             diagnostics::Failure &operation_failure,

@@ -34,11 +34,13 @@ namespace qcodex::preview::detail {
             next = request;
         }
         next.configuration = std::move(configuration);
-        Request normalized;
-        if (!core->normalize(installation, std::move(next), normalized, operation_failure)) {
-            return false;
+        if (!assembly) {
+            Request normalized;
+            if (!core->normalize(installation, std::move(next), normalized, operation_failure)) {
+                return false;
+            }
+            next = std::move(normalized);
         }
-        next = std::move(normalized);
         jobs::Promise<std::shared_ptr<const Snapshot>> previous;
         std::stop_source previous_stop;
         jobs::TaskView previous_execution;
@@ -54,7 +56,7 @@ namespace qcodex::preview::detail {
             if (generation && next.configuration == request.configuration && (status == Status::loading || snapshot)) {
                 return true;
             }
-            if (!std::holds_alternative<AssetOrigin>(request.origin)) {
+            if (!assembly && !std::holds_alternative<AssetOrigin>(request.origin)) {
                 operation_failure = {"unsupported_origin", "Changed derived inputs must be reassembled and adopted"};
                 return false;
             }
@@ -127,14 +129,7 @@ namespace qcodex::preview::detail {
             self->events_changed.Broadcast();
             std::shared_ptr<const Snapshot> prepared;
             diagnostics::Failure failure;
-            if (!self->core->prepare(self->installation,
-                    current,
-                    self->id,
-                    job.generation,
-                    prepared,
-                    failure,
-                    job.stop.get_token(),
-                    [self, g = job.generation, task](const ReadProgress &value) {
+            const ReadProgressSink report = [self, g = job.generation, task](const ReadProgress &value) {
                 if (const auto *stream = std::get_if<asset::StreamProgress>(&value)) {
                     task.report({stream->phase == asset::StreamPhase::download ? "download" : "cache",
                         stream->current,
@@ -149,7 +144,19 @@ namespace qcodex::preview::detail {
                     }
                 }
                 self->events_changed.Broadcast();
-            })) {
+            };
+            const auto stop = job.stop.get_token();
+            if (self->assembly) {
+                auto request = current;
+                std::shared_ptr<const composition::ModelDocument> model;
+                Request normalized;
+                if (!self->assembly(self->installation, request, model, failure, stop, report) ||
+                    !self->core->normalize(self->installation, std::move(request), normalized, failure, stop) ||
+                    !self->core->adopt(self->installation, normalized, std::move(model), self->id, job.generation, prepared, failure, stop)) {
+                    self->finish(job.generation, {}, failure);
+                    return failure;
+                }
+            } else if (!self->core->prepare(self->installation, current, self->id, job.generation, prepared, failure, stop, report)) {
                 self->finish(job.generation, {}, failure);
                 return failure;
             }
@@ -264,7 +271,8 @@ namespace qcodex::preview {
             scene && std::ranges::any_of((*scene)->scene.diagnostics, [](const auto &diagnostic) {
             return diagnostic.code == "partial_scene";
         })) {
-            status = (*scene)->scene.meshes.empty() ? Status::unavailable : Status::partial;
+            status = (*scene)->scene.meshes.empty() && (*scene)->scene.effect_sources.empty() ? Status::unavailable
+                                                                                              : Status::partial;
         }
         if (const auto *model = std::get_if<std::shared_ptr<const asset::SourceModel>>(&snapshot.source); model &&
             (*model)->model.skeleton_diagnostic &&
@@ -312,6 +320,13 @@ namespace qcodex::preview {
         }
         std::lock_guard lock(handle->state->mutex);
         return handle->state->generation;
+    }
+    bool Session::matches_dependencies(std::span<const asset::AssetRef> dependencies) const {
+        if (!handle) {
+            return false;
+        }
+        std::lock_guard lock(handle->state->mutex);
+        return std::ranges::equal(handle->state->request.dependency_selections, dependencies);
     }
     Status Session::status() const {
         if (!handle) {
@@ -405,6 +420,18 @@ namespace qcodex::preview {
             return false;
         }
         return handle->state->start(std::move(value), operation_failure);
+    }
+    bool Session::retry(diagnostics::Failure &failure) const {
+        if (!handle) {
+            failure = {"preview_closed", "Preview session is closed"};
+            return false;
+        }
+        Configuration configuration;
+        {
+            std::lock_guard lock(handle->state->mutex);
+            configuration = handle->state->request.configuration;
+        }
+        return handle->state->start(std::move(configuration), failure);
     }
     void Session::cancel() const {
         if (handle) {

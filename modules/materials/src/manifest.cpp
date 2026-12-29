@@ -333,7 +333,7 @@ namespace qcodex::materials::detail {
             diagnostics::fatal(localization::render(preview_inputs_failure.message));
         }
         keys(m,
-            "id ray_surface ray_coverage ray_transmission ray_camera_only camera_composition ray_source ray_components_source preview_geometry version name description shading_model blend depth_stencil stencil_reference sample_frequency dual_sample_inputs flat_normal_transform_signs coverage_source fragment_depth_output depth_only two_sided alpha_cutoff coverage vertex_entry deferred_surface fragment_entry wire_fragment_entry material_vertex_channels material_instance_channels deforms_vertices mesh_source_buffer prepared_positions map_surface_lightmap map_baked_volume_sky map_vertex_sky_irradiance map_reflection_probes map_static_decals map_surface_weather map_surface_rain map_surface_wind map_classified_weather map_regional_rain source assembly program_variants input_preparation libs texture_availability texture param accumulation accumulation_contribution receiver_overlay",
+            "id ray_surface ray_coverage ray_transmission ray_camera_only camera_composition ray_source ray_components_source preview_geometry version name description shading_model blend depth_stencil stencil_reference sample_frequency dual_sample_inputs flat_normal_transform_signs coverage_source fragment_depth_output depth_only two_sided alpha_cutoff coverage vertex_entry deferred_surface fragment_entry wire_fragment_entry material_vertex_channels material_instance_channels deforms_vertices mesh_source_buffer textures_require_primary_uv prepared_positions map_surface_lightmap map_baked_volume_sky map_vertex_sky_irradiance map_reflection_probes map_static_decals map_surface_weather map_surface_rain map_surface_wind map_classified_weather map_regional_rain source assembly program_variants input_preparation libs texture_availability texture param accumulation accumulation_contribution receiver_overlay",
             "material");
         const auto id = m.at("id").get_string();
         if (!identifier(id, true) || (!engine && id.starts_with("engine.")) ||
@@ -396,7 +396,9 @@ namespace qcodex::materials::detail {
         }
         if (m.contains("receiver_overlay")) {
             const auto &overlay = m.at("receiver_overlay");
-            keys(overlay, "depth_bias_constant depth_bias_slope writes_color split_smoothness_fragment", "receiver overlay");
+            keys(overlay,
+                "depth_bias_constant depth_bias_slope writes_color split_smoothness_fragment",
+                "receiver overlay");
             const auto constant = declarations::builtin<float>(overlay.at("depth_bias_constant"));
             const auto slope = declarations::builtin<float>(overlay.at("depth_bias_slope"));
             const bool writes_color = declarations::builtin<bool>(overlay.at("writes_color"));
@@ -404,7 +406,8 @@ namespace qcodex::materials::detail {
             if (blend != "premultiplied" || frequency != "pixel" || !m.contains("fragment_entry") ||
                 m.contains("depth_stencil") || m.contains("accumulation") || m.contains("accumulation_contribution") ||
                 !std::isfinite(constant) || !std::isfinite(slope) || writes_color != split.empty()) {
-                diagnostics::fatal("Receiver overlay requires a premultiplied, read-only raster contribution and matching outputs");
+                diagnostics::fatal(
+                    "Receiver overlay requires a premultiplied, read-only raster contribution and matching outputs");
             }
         }
         if ((declarations::builtin_optional(m, "dual_sample_inputs", false) ||
@@ -472,7 +475,9 @@ namespace qcodex::materials::detail {
             Declaration sampler = {
                 {"address_u", "repeat"}, {"address_v", "repeat"}, {"address_w", "repeat"}, {"filter", "linear"}};
             if (t.contains("sampler")) {
-                keys(t["sampler"], "address_u address_v address_w filter min_filter mag_filter mip_filter", "sampler");
+                keys(t["sampler"],
+                    "address_u address_v address_w filter min_filter mag_filter mip_filter max_anisotropy",
+                    "sampler");
                 for (const auto &[key, value] : t["sampler"].get_object()) {
                     sampler[key] = value;
                 }
@@ -499,6 +504,11 @@ namespace qcodex::materials::detail {
                         localization::render(qcodex::localization::message("message.manifest.invalid_sampler_filter")));
                 }
             }
+            const auto anisotropy = declarations::builtin_optional(sampler, "max_anisotropy", 1u);
+            if (anisotropy < 1 || anisotropy > 16) {
+                diagnostics::fatal("Sampler max_anisotropy must be in [1,16]");
+            }
+            sampler["max_anisotropy"] = anisotropy;
             sampler.get_object().erase("filter");
             if (t.contains("sampler_share_with")) {
                 auto i = earlier.find(t["sampler_share_with"].get_string());

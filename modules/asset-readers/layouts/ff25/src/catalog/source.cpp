@@ -5,6 +5,7 @@
 #include <qcodex/localization/message.hpp>
 #include <array>
 #include "record.hpp"
+#include "../native/particle_system.hpp"
 #include "../formats/ff25.hpp"
 #include "content_cache.hpp"
 #include "geometry_preview.hpp"
@@ -103,15 +104,16 @@ namespace qcodex::asset_readers::ff25 {
         using catalog_detail::occurrence;
         class SourceAdapter final : public asset::ISourceAdapter {
         public:
-            SourceAdapter(std::filesystem::path cache,
+            SourceAdapter(database::AssetRepository &artifacts,
+                std::filesystem::path cache,
                 std::shared_ptr<cache::ICache> memory,
                 std::shared_ptr<const qcodex::material::IProgramInputsResolver> programs,
                 std::shared_ptr<const names::IDictionary> dictionary,
                 std::shared_ptr<const ModelLayouts> layouts,
                 bool containers_only)
                 : containers_only(containers_only), programs(std::move(programs)), dictionary(std::move(dictionary)),
-                  memory(memory), packages(memory, std::move(layouts), cache.parent_path() / "source-requests-v1"),
-                  content(std::move(memory)), cdn(std::move(cache), this->memory->budget()) {
+                  memory(memory), packages(memory, std::move(layouts), &artifacts), content(std::move(memory)),
+                  cdn(std::move(cache), this->memory->budget()) {
                 if (!this->programs || !this->dictionary) {
                     throw std::invalid_argument("Material program and name resolvers are required");
                 }
@@ -151,7 +153,8 @@ namespace qcodex::asset_readers::ff25 {
                 result.material_type_ids = {"native:25:d2e4d060"};
                 result.asset_source_formats = {"IWffa100"};
                 result.asset_object_formats = {"ff25-fastfile-iwffa100"};
-                result.localization_encodings = {"r13-legacy", "r13-a6", "mp-2.0.452.46198", "sp-2.0.452.46199"};
+                result.localization_encodings = {
+                    "r13-legacy", "r13-a6", "mp-2.0.452.46198", "sp-2.0.452.46199", "cod25-29648188"};
                 result.display_name_domains = {"map", "assembly"};
                 result.display_name_reader_revision = "ff25-display-names-18";
                 return result;
@@ -1429,6 +1432,19 @@ namespace qcodex::asset_readers::ff25 {
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
                 const catalog::IReferences *references) const override {
+                if (const auto *scene = std::get_if<asset::SceneReadOptions>(&options);
+                    scene && ref.type_id == "native:25:b10e2d1e") {
+                    return native::particle_preview(installation,
+                        ref,
+                        packages,
+                        references,
+                        *programs,
+                        cdn,
+                        *scene,
+                        operation_output,
+                        operation_failure,
+                        stop);
+                }
                 auto prepared_options = options;
                 if (auto *model = std::get_if<asset::ModelReadOptions>(&prepared_options);
                     model && !model_dependencies_supported(*model, operation_failure)) {
@@ -1749,11 +1765,10 @@ namespace qcodex::asset_readers::ff25 {
                 asset::SourceModel result;
                 static_cast<asset::SourceReceipt &>(result) = graph->zones()[0].source;
                 result.asset = ref;
-                catalog_detail::describe_model_origin(result, installation, graph->zones()[0]);
+                catalog_detail::describe_geometry_origin(result, installation, graph->zones()[0]);
                 result.model = std::move(decoded);
                 if (options.native_fields) {
-                    std::vector<asset::MaterialSourceData> materials;
-                    native::MaterialReader reader(*graph, cancel, *this->programs, nullptr, &materials);
+                    native::MaterialReader reader(*graph, cancel, *this->programs, nullptr, true);
                     if (!reader.model(*record.header, result.model, operation_failure)) {
                         return false;
                     }
@@ -1768,19 +1783,11 @@ namespace qcodex::asset_readers::ff25 {
                         }
                     }
                     result.appearance = reader.take_native();
-                    asset::ModelSourceData read_2_input_value;
-                    if (!native::model_export_source(*graph,
-                            *record.header,
-                            result.model,
-                            *result.appearance,
-                            std::move(materials),
-                            read_2_input_value,
-                            operation_failure,
-                            cancel)) {
+                    if (!native::model_export_source(*graph, *record.header, result.model, operation_failure, cancel) ||
+                        !result.appearance->validate_native_fields(operation_failure)) {
                         return false;
                     }
-                    auto read_2 = std::move(read_2_input_value);
-                    result.native_export = std::move(read_2);
+                    result.native_fields_loaded = true;
                     for (std::size_t z = 1; z < graph->zones().size(); ++z) {
                         const auto &components = graph->zones()[z].source.components;
                         result.components.insert(result.components.end(), components.begin(), components.end());
@@ -2015,11 +2022,43 @@ namespace qcodex::asset_readers::ff25 {
                 };
                 // Auxiliary-only colour admission consumes strict offline shader identities.
                 native::ShaderReader shaders(installation, this->cdn, streams, cancel);
-                native::MaterialReader reader(*graph, cancel, *this->programs, &shaders);
+                native::MaterialReader reader(
+                    *graph, cancel, *this->programs, options.native_fields ? nullptr : &shaders, options.native_fields);
                 asset::SourceScene result;
                 static_cast<asset::SourceReceipt &>(result) = graph->zones()[0].source;
                 result.asset = ref;
+                result.lease = graph->source_lease();
                 native::WorldTransientSources transients(packages, installation, graph, *record.name_key, cancel);
+                native::WorldTerrainInputs layers;
+                ff::PackageRequest companions(packages,
+                    installation,
+                    references,
+                    cancel,
+                    {},
+                    ff::PackageRequest::DependencySelection::map_catalog);
+                if (options.native_fields && !references) {
+                    operation_failure = {"missing_dependency", "Map export requires catalog references"};
+                    return false;
+                }
+                const auto read_layers = [&](native::WorldTerrainInputs *terrain_inputs) {
+                    return !options.native_fields ||
+                        catalog_detail::read_map_layers(companions,
+                            *graph,
+                            *record.header,
+                            *record.name_key,
+                            *references,
+                            transients,
+                            extract,
+                            image_extract,
+                            options,
+                            terrain_inputs,
+                            result,
+                            operation_failure,
+                            cancel);
+                };
+                if (!read_layers(&layers)) {
+                    return false;
+                }
                 asset::SceneGeometry read_2_input_value;
                 if (!native::read_world(*graph,
                         *record.header,
@@ -2044,12 +2083,43 @@ namespace qcodex::asset_readers::ff25 {
                             std::optional<qcodex::asset_readers::ff25::native::WorldZoneSource> &operation_output,
                             diagnostics::Failure &operation_failure) -> bool {
                     return transients.read(zone, operation_output, operation_failure);
-                })) {
+                },
+                        {},
+                        false,
+                        layers)) {
                     return false;
                 }
-                auto read_2 = std::move(read_2_input_value);
-                result.scene = std::move(read_2);
-                if (options.images) {
+                read_2_input_value.terrain_texture_bindings = std::move(result.scene.terrain_texture_bindings);
+                read_2_input_value.virtual_texture = std::move(result.scene.virtual_texture);
+                result.scene = std::move(read_2_input_value);
+                if (options.native_fields) {
+                    if (!read_layers(nullptr)) {
+                        return false;
+                    }
+                    for (std::uint32_t i = 0; i < result.scene.model_instances.size(); ++i) {
+                        if (result.scene.model_instances[i].payload.format == "ff25.clutter_placement") {
+                            result.ground_cover.push_back(i);
+                        }
+                    }
+                    native::MaterialError error;
+                    if (options.images &&
+                        !reader.acquire_source_images(options.image_options, image_extract, error, true)) {
+                        operation_failure = native::material_failure(error);
+                        return false;
+                    }
+                    result.appearance = reader.take_native();
+                    if (!native::prepare_map_surfaces(result, operation_failure, cancel)) {
+                        return false;
+                    }
+                    if (!result.appearance->validate_native_fields(operation_failure)) {
+                        return false;
+                    }
+                    graph->append_equivalent_dependencies(result.dependencies);
+                    for (std::size_t z = 1; z < graph->zones().size(); ++z) {
+                        const auto &parts = graph->zones()[z].source.components;
+                        result.components.insert(result.components.end(), parts.begin(), parts.end());
+                    }
+                } else if (options.images) {
                     if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
                         !reader.acquire_images(
                             image_extract, operation_checked_failure, options.image_options, options.all_images)) {
@@ -2058,9 +2128,7 @@ namespace qcodex::asset_readers::ff25 {
                         return false;
                     }
                 }
-                if (options.materials || options.shaders || options.images) {
-                }
-                if (options.images) {
+                if (!options.native_fields && options.images) {
                     if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
                         !reader.prepare_vertices(result.scene.meshes, operation_checked_failure)) {
                         operation_failure =
@@ -2077,8 +2145,9 @@ namespace qcodex::asset_readers::ff25 {
                     auto read_3 = std::move(read_3_input_value);
                     result.reference_discovery = std::move(read_3);
                 }
-                if (options.materials || options.shaders || options.images || options.discover_references ||
-                    options.inspect_materials) {
+                if (!options.native_fields &&
+                    (options.materials || options.shaders || options.images || options.discover_references ||
+                        options.inspect_materials)) {
                     qcodex::asset::AppearanceData read_4_input_value;
                     if (qcodex::asset_readers::ff25::native::MaterialError read_4_input_failure;
                         !reader.take(read_4_input_value, read_4_input_failure, options.inspect_materials)) {
@@ -2098,8 +2167,8 @@ namespace qcodex::asset_readers::ff25 {
                     result.components.push_back(
                         {file->path(), file->opened_observation().size, file->opened_observation().revision_key()});
                 }
-                result.lease = ff::source_lease(
-                    std::move(files), streams ? streams->bind_lease(graph->source_lease()) : graph->source_lease());
+                result.lease =
+                    ff::source_lease(std::move(files), streams ? streams->bind_lease(result.lease) : result.lease);
                 if (!image_streams.bind(result, operation_failure)) {
                     return false;
                 }
@@ -2235,7 +2304,8 @@ namespace qcodex::asset_readers::ff25 {
                 std::vector<std::shared_ptr<const io::ReadOnlyFile>> files;
                 native::ImageStreams image_streams(
                     installation, this->cdn, options.image_options.mip, options.stream_progress, cancel);
-                native::MaterialReader reader(*graph, cancel, *this->programs, read_shaders ? &shaders : nullptr);
+                native::MaterialReader reader(
+                    *graph, cancel, *this->programs, read_shaders ? &shaders : nullptr, options.native_fields);
                 asset::SourceMaterial result;
                 static_cast<asset::SourceReceipt &>(result) = graph->zones()[0].source;
                 result.asset = ref;
@@ -2279,6 +2349,9 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 if (options.native_fields) {
                     result.appearance = reader.take_native();
+                    if (!result.appearance.validate_native_fields(operation_failure)) {
+                        return false;
+                    }
                 } else {
                     if (options.preview_instance &&
                         !catalog_detail::bind_material_images(reader, *graph, references, result, operation_failure)) {
@@ -2352,7 +2425,19 @@ namespace qcodex::asset_readers::ff25 {
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
                 const catalog::IReferences *references,
-                bool include_body) const override {
+                asset::RecordProjection projection,
+                asset::RecordBatch *batch) const override {
+                if (projection == asset::RecordProjection::particles ||
+                    projection == asset::RecordProjection::particle_dependencies) {
+                    return native::inspect_particles(installation,
+                        ref,
+                        packages,
+                        references,
+                        projection == asset::RecordProjection::particle_dependencies ? programs.get() : nullptr,
+                        operation_output,
+                        operation_failure,
+                        stop);
+                }
                 catalog_detail::Occurrence target;
                 if (!catalog_detail::occurrence(ref, target, operation_failure)) {
                     return false;
@@ -2361,9 +2446,9 @@ namespace qcodex::asset_readers::ff25 {
                     !catalog_detail::animation_definition_references(target.type)) {
                     references = nullptr;
                 }
-                if (include_body) {
+                if (projection == asset::RecordProjection::original) {
                     return asset::ISourceAdapter::record_shared(
-                        installation, ref, operation_output, operation_failure, stop, references, include_body);
+                        installation, ref, operation_output, operation_failure, stop, references, projection);
                 }
                 std::shared_ptr<const asset::SourceRecord> read_1_input_value;
                 if (!content.read<asset::SourceRecord>("record",
@@ -2380,12 +2465,8 @@ namespace qcodex::asset_readers::ff25 {
                         installation, ref.source_path, packages.inputs(), observation, observation_failure, stop);
                 },
                         [&](asset::SourceRecord &decode_output, diagnostics::Failure &decode_failure) -> bool {
-                    qcodex::asset::SourceRecord validation_value;
-                    if (!record(installation, ref, validation_value, decode_failure, stop, references)) {
-                        return false;
-                    }
-                    decode_output = std::move(validation_value);
-                    return true;
+                    return catalog_detail::read_record(
+                        installation, ref, packages, decode_output, decode_failure, stop, references, false, batch);
                 },
                         references)) {
                     return false;
@@ -2569,8 +2650,9 @@ namespace qcodex::asset_readers::ff25 {
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
                 const catalog::IReferences *references) const override {
-                if (options.discover_references || options.mode_ordinal || options.environment_member ||
-                    options.vehicle_context || options.vehicle_track_phases || !options.vehicle_track_motion.empty()) {
+                if (options.native_fields || options.discover_references || options.mode_ordinal ||
+                    options.environment_member || options.vehicle_context || options.vehicle_track_phases ||
+                    !options.vehicle_track_motion.empty()) {
                     qcodex::asset::SourceScene value;
                     if (!scene(installation, ref, options, value, operation_failure, stop, references)) {
                         return false;
@@ -2661,7 +2743,8 @@ namespace qcodex::asset_readers::ff25 {
                         this->cdn,
                         legacy_value_input_value,
                         operation_failure,
-                        stop)) {
+                        stop,
+                        *memory)) {
                     return false;
                 }
                 auto legacy_value = std::move(legacy_value_input_value);
@@ -2673,7 +2756,7 @@ namespace qcodex::asset_readers::ff25 {
                 std::uint32_t index,
                 const qcodex::material::InstanceDesc &authored,
                 asset::MaterialPreviewPurpose,
-                std::span<const asset::MeshData> meshes,
+                asset::MeshView meshes,
                 const asset::SceneGeometry *,
                 asset::MaterialPreview &operation_output,
                 diagnostics::Failure &operation_failure,
@@ -2703,13 +2786,15 @@ namespace qcodex::asset_readers::ff25 {
             mutable native::CdnStore cdn;
         };
     } // namespace
-    std::unique_ptr<asset::ISourceAdapter> create_source_adapter(std::filesystem::path cache,
+    std::unique_ptr<asset::ISourceAdapter> create_source_adapter(database::AssetRepository &artifacts,
+        std::filesystem::path cache,
         std::shared_ptr<cache::ICache> memory,
         std::shared_ptr<const qcodex::material::IProgramInputsResolver> programs,
         std::shared_ptr<const names::IDictionary> dictionary,
         std::shared_ptr<const ModelLayouts> layouts,
         bool containers_only) {
-        return std::make_unique<SourceAdapter>(std::move(cache),
+        return std::make_unique<SourceAdapter>(artifacts,
+            std::move(cache),
             std::move(memory),
             std::move(programs),
             std::move(dictionary),

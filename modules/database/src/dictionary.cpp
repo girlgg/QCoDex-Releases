@@ -1,22 +1,17 @@
 #include "storage.hpp"
+#include "dictionary_index.hpp"
 #include <qcodex/io/fields.hpp>
 #include <algorithm>
 #include <chrono>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <tuple>
+#include <format>
 #include <set>
 
 namespace qcodex::database {
     namespace {
-        /** @brief 在现有写事务中按提供方规则流式准备派生映射；规则状态与映射同批提交。 */
-        bool build_variants(storage::Connection &db,
-            Id source,
-            std::span<const names::DictionaryFile> rules,
-            diagnostics::Failure &failure,
-            std::stop_token stop,
-            bool incremental = false,
-            bool force = false) {
+        std::string variant_identity(std::span<const names::DictionaryFile> rules) {
             io::FieldWriter identity;
             for (const auto &rule : rules) {
                 if (rule.variant_keys) {
@@ -26,7 +21,44 @@ namespace qcodex::database {
                     identity.text(rule.variant_revision);
                 }
             }
-            const auto token = identity.token();
+            return identity.token();
+        }
+
+        /// @brief 历史证据清理随规则版本执行。规则、词库内容、发布视图及磁盘段全部匹配时不申请写锁。
+        bool dictionary_current(storage::Connection &db,
+            std::span<const names::DictionaryFile> rules,
+            bool &current,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            current = false;
+            storage::Query query;
+            if (!query.prepare(db,
+                    R"sql(
+SELECT 1 FROM dictionary_sources s JOIN dictionary_variant_states v ON v.source_id=s.id
+WHERE s.id=0 AND s.content_revision=v.content_revision AND v.rules=?
+ AND EXISTS(SELECT 1 FROM dictionary_totals)
+ AND (SELECT count(*) FROM main.sqlite_schema WHERE type='view'
+      AND name IN ('dictionary_entries','dictionary_discoveries','dictionary_variants'))=3
+)sql",
+                    failure) ||
+                !query.bind(1, variant_identity(rules), failure)) {
+                return false;
+            }
+            const auto row = query.step(failure);
+            if (row == sqlite::Step::failed) {
+                return false;
+            }
+            return row == sqlite::Step::done || storage::inspect_name_segments(db, false, current, failure, stop);
+        }
+
+        /** @brief 在现有写事务中按提供方规则流式准备派生映射；规则状态与映射同批提交。 */
+        bool build_variants(storage::Connection &db,
+            Id source,
+            std::span<const names::DictionaryFile> rules,
+            diagnostics::Failure &failure,
+            std::stop_token stop,
+            bool incremental = false) {
+            const auto token = variant_identity(rules);
             storage::Query state;
             if (!state.prepare(db,
                     "SELECT s.content_revision,v.content_revision,v.rules FROM dictionary_sources s LEFT JOIN dictionary_variant_states v ON v.source_id=s.id WHERE s.id=?",
@@ -43,12 +75,12 @@ namespace qcodex::database {
                 return false;
             }
             const auto content_revision = state.text(0);
-            if (!incremental && !force && state.text(1) == content_revision && state.text(2) == token) {
+            if (!incremental && state.text(1) == content_revision && state.text(2) == token) {
                 return true;
             }
             storage::Query clear, targets, parents, insert, mark;
             if (!incremental &&
-                (!clear.prepare(db, "DELETE FROM dictionary_variants WHERE source_id=?", failure) ||
+                (!clear.prepare(db, "DELETE FROM dictionary_derivations WHERE ?=0", failure) ||
                     !clear.bind(1, source, failure) || clear.step(failure) == sqlite::Step::failed)) {
                 return false;
             }
@@ -58,13 +90,13 @@ SELECT DISTINCT a.name_key
 FROM temp.index_publication_files f
 CROSS JOIN index_units u ON u.file_id=f.id
 CROSS JOIN assets a ON a.unit_id=u.id
-WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
+WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL AND EXISTS(SELECT 1 FROM dictionary_entries WHERE source_id=?3 AND key_domain=?2)
   AND NOT EXISTS(SELECT 1 FROM dictionary_entries e
       WHERE e.source_id=?3 AND e.key_domain=a.key_domain AND e.name_key=a.name_key)
 )sql"
                                                 : R"sql(
 SELECT DISTINCT a.name_key FROM assets a
-WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
+WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL AND EXISTS(SELECT 1 FROM dictionary_entries WHERE source_id=?3 AND key_domain=?2)
   AND NOT EXISTS(SELECT 1 FROM dictionary_entries e
       WHERE e.source_id=?3 AND e.key_domain=a.key_domain AND e.name_key=a.name_key)
 )sql";
@@ -72,7 +104,9 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                 !parents.prepare(db,
                     "SELECT name FROM dictionary_entries WHERE source_id=? AND key_domain=? AND name_key=?",
                     failure) ||
-                !insert.prepare(db, "INSERT OR IGNORE INTO dictionary_variants VALUES(?,?,?,?,?,?,?)", failure) ||
+                !insert.prepare(db,
+                    "INSERT OR IGNORE INTO dictionary_derivations SELECT ?2,?3,token,position,length(?4),?5 FROM dictionary_binary WHERE ?1=0 AND key_domain=?2 AND name_key=?6 AND name=?7",
+                    failure) ||
                 !mark.prepare(db,
                     "INSERT INTO dictionary_variant_states VALUES(?,?,?) ON CONFLICT(source_id) DO UPDATE SET content_revision=excluded.content_revision,rules=excluded.rules",
                     failure)) {
@@ -131,10 +165,10 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                                 continue;
                             }
                             if (!insert.bind(1, source, failure) || !insert.bind(2, rule.domain, failure) ||
-                                !insert.bind(3, key, failure) || !insert.bind(4, name, failure) ||
-                                !insert.bind(5, rule.domain, failure) || !insert.bind(6, request.parent_key, failure) ||
-                                !insert.bind(7, parent, failure) || insert.step(failure) == sqlite::Step::failed ||
-                                !insert.reset(failure)) {
+                                !insert.bind(3, key, failure) || !insert.bind(4, rule.variant_suffix, failure) ||
+                                !insert.bind(5, request.suffix, failure) ||
+                                !insert.bind(6, request.parent_key, failure) || !insert.bind(7, parent, failure) ||
+                                insert.step(failure) == sqlite::Step::failed || !insert.reset(failure)) {
                                 return false;
                             }
                         }
@@ -150,6 +184,85 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             return incremental ||
                 (mark.bind(1, source, failure) && mark.bind(2, content_revision, failure) &&
                     mark.bind(3, token, failure) && mark.step(failure) != sqlite::Step::failed);
+        }
+        /** @brief 只从本轮新增的父词条生成派生候选。直接命中覆盖旧派生，提供方反查再次确认父键。 */
+        bool extend_added_variants(storage::Connection &db,
+            std::span<const names::DictionaryFile> rules,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            if (!db.execute(R"sql(
+                DELETE FROM dictionary_derivations AS v WHERE 1 AND EXISTS(
+                    SELECT 1 FROM temp.dictionary_added i WHERE i.key_domain=v.key_domain AND i.name_key=v.name_key)
+                )sql",
+                    failure)) {
+                return false;
+            }
+            for (const auto &rule : rules) {
+                if (!rule.variant_keys) {
+                    continue;
+                }
+                storage::Query parents, insert, exists;
+                if (!parents.prepare(db,
+                        "SELECT name_key,name FROM temp.dictionary_added WHERE key_domain=? AND substr(name,-length(?2))=?2",
+                        failure) ||
+                    !parents.bind(1, rule.domain, failure) || !parents.bind(2, rule.variant_suffix, failure) ||
+                    !exists.prepare(db,
+                        "SELECT 1 FROM assets WHERE name_key=?1 AND key_domain=?2 AND type_id=?3 AND NOT EXISTS(SELECT 1 FROM dictionary_entries WHERE source_id=0 AND key_domain=?2 AND name_key=?1) LIMIT 1",
+                        failure) ||
+                    !insert.prepare(db,
+                        "INSERT OR IGNORE INTO dictionary_derivations SELECT ?1,?2,token,position,length(?3),?6 FROM dictionary_binary WHERE key_domain=?1 AND name_key=?4 AND name=?5",
+                        failure)) {
+                    return false;
+                }
+                // 提供方的反查声明逐个列出适用后缀。每个实际目标仍需复算父键。
+                std::vector<names::DictionaryVariantKey> suffixes;
+                rule.variant_keys(0, suffixes);
+                for (;;) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    const auto row = parents.step(failure);
+                    if (row == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (row == sqlite::Step::done) {
+                        break;
+                    }
+                    const auto parent = parents.text(1);
+                    const auto parent_key = parents.number(0);
+                    const auto prefix = parent.substr(0, parent.size() - rule.variant_suffix.size());
+                    for (const auto &variant : suffixes) {
+                        const auto name = prefix + variant.suffix;
+                        const auto key = rule.hash_name(name);
+                        if (!exists.bind(1, key, failure) || !exists.bind(2, rule.domain, failure) ||
+                            !exists.bind(3, rule.retired_variant_type, failure)) {
+                            return false;
+                        }
+                        const auto match = exists.step(failure);
+                        if (match == sqlite::Step::failed || !exists.reset(failure)) {
+                            return false;
+                        }
+                        if (match == sqlite::Step::done) {
+                            continue;
+                        }
+                        std::vector<names::DictionaryVariantKey> confirmed;
+                        rule.variant_keys(key, confirmed);
+                        if (!std::ranges::any_of(confirmed, [&](const auto &item) {
+                            return item.parent_key == parent_key && item.suffix == variant.suffix;
+                        })) {
+                            continue;
+                        }
+                        if (!insert.bind(1, rule.domain, failure) || !insert.bind(2, key, failure) ||
+                            !insert.bind(3, rule.variant_suffix, failure) || !insert.bind(6, variant.suffix, failure) ||
+                            !insert.bind(4, parent_key, failure) || !insert.bind(5, parent, failure) ||
+                            insert.step(failure) == sqlite::Step::failed || !insert.reset(failure)) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
         }
         /** @brief 复核准备时固定的来源、提交修订和人工选择代次。 */
         bool verify_import_source(
@@ -222,7 +335,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                     return false;
                 }
             }
-            return tx.begin(db, true, failure);
+            return tx.begin(db, true, failure) && storage::pin_schema(db, failure);
         }
 
         /** @brief 替换来源提交修订；仅候选变化时推进名称代次，保留同内容的派生规则校验。 */
@@ -236,77 +349,145 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             }
             storage::Query update;
             if (!update.prepare(db,
-                    "UPDATE dictionary_sources SET content_revision=?1,generation=generation+?2 WHERE id=?3",
+                    "UPDATE dictionary_sources SET content_revision=CASE WHEN id=?3 THEN ?1 ELSE content_revision END,generation=generation+?2 WHERE id=?3 OR ?2=1",
                     failure) ||
                 !update.bind(1, revision, failure) || !update.bind(2, std::int64_t(content_changed), failure) ||
                 !update.bind(3, source.id, failure) || update.step(failure) == sqlite::Step::failed) {
                 return false;
             }
-            if (content_changed) {
-                return true;
-            }
-            storage::Query variants;
-            return variants.prepare(db,
-                       "UPDATE dictionary_variant_states SET content_revision=?1 WHERE source_id=?2 AND content_revision=?3",
-                       failure) &&
-                variants.bind(1, revision, failure) && variants.bind(2, source.id, failure) &&
-                variants.bind(3, source.content_revision, failure) && variants.step(failure) != sqlite::Step::failed;
+            return true;
         }
     }
-    bool DictionaryRepository::prepare_variants(
-        std::span<const names::DictionaryFile> rules, diagnostics::Failure &failure, std::stop_token stop) const {
-        storage::Write write;
-        if (!write.begin(state, failure, stop)) {
-            return false;
-        }
-        state->dictionary_rules.assign(rules.begin(), rules.end());
-        // 旧版未保存词库身份的证据只能按提供方声明的精确目标类型撤销；原生 direct 与 imported 均保留。
-        std::set<Id> affected;
-        storage::Query legacy, clear;
-        if (!legacy.prepare(write.db(),
-                "SELECT DISTINCT u.file_id FROM assets a JOIN index_units u ON u.id=a.unit_id JOIN asset_names n ON n.asset_id=a.id WHERE a.type_id=? AND n.origin='verified_hash'",
-                failure) ||
-            !clear.prepare(write.db(),
-                "DELETE FROM asset_names WHERE origin='verified_hash' AND asset_id IN (SELECT id FROM assets WHERE type_id=?)",
-                failure)) {
-            return false;
-        }
-        for (const auto &rule : rules) {
-            if (rule.retired_variant_type.empty()) {
-                continue;
-            }
-            if (!legacy.bind(1, rule.retired_variant_type, failure)) {
+    namespace {
+        /// @brief 仅在词库发布前处理过时证据。离开函数先销毁语句并结束事务，再允许调用者重开。
+        bool refresh_variants(const std::shared_ptr<State> &state,
+            std::span<const names::DictionaryFile> rules,
+            bool retry,
+            bool &can_reopen,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            bool current;
+            storage::Write write;
+            write.lease.isolated = retry;
+            if (!write.begin(state, failure, stop) || !dictionary_current(write.db(), rules, current, failure, stop)) {
                 return false;
             }
-            for (;;) {
-                const auto row = legacy.step(failure);
-                if (row == sqlite::Step::failed) {
+            if (current) {
+                return write.commit(failure);
+            }
+            if (retry && !storage::verify_current_schema(write.db(), failure)) {
+                return false;
+            }
+            // 旧版未保存词库身份的证据只能按提供方声明的精确目标类型撤销；原生 direct 与 imported 均保留。
+            std::set<Id> affected;
+            storage::Query legacy, clear;
+            if (!legacy.prepare(write.db(),
+                    "SELECT DISTINCT u.file_id FROM assets a JOIN index_units u ON u.id=a.unit_id JOIN asset_names n ON n.asset_id=a.id WHERE a.type_id=? AND n.origin='verified_hash'",
+                    failure)) {
+                failure.message += " [dictionary.legacy_files]";
+                return false;
+            }
+            if (!clear.prepare(write.db(),
+                    "DELETE FROM asset_names WHERE origin='verified_hash' AND asset_id IN (SELECT id FROM assets WHERE type_id=?)",
+                    failure)) {
+                failure.message += " [dictionary.clear_legacy]";
+                write.lease.isolated = true;
+                if (failure.kind == diagnostics::FailureKind::cancelled || retry ||
+                    (failure.system_error.value() != SQLITE_ERROR && failure.system_error.value() != SQLITE_SCHEMA)) {
                     return false;
                 }
-                if (row == sqlite::Step::done) {
-                    break;
+                // 尚未执行任何写语句。只对主库与临时库的结构核验通过的连接尝试一次重新打开。
+                diagnostics::Failure probe;
+                std::int64_t version, cookie, main_table, shadow;
+                if (sqlite::read_scalar(write.db(), "PRAGMA user_version", version, probe) &&
+                    sqlite::read_scalar(write.db(), "PRAGMA schema_version", cookie, probe) &&
+                    sqlite::read_scalar(write.db(),
+                        "SELECT count(*) FROM main.sqlite_schema WHERE type='table' AND name='asset_names'",
+                        main_table,
+                        probe) &&
+                    sqlite::read_scalar(write.db(),
+                        "SELECT count(*) FROM temp.sqlite_schema WHERE name='asset_names'",
+                        shadow,
+                        probe)) {
+                    failure.message +=
+                        std::format(" [user_version={} schema_version={} main.asset_names={} temp.asset_names={}]",
+                            version,
+                            cookie,
+                            main_table,
+                            shadow);
+                    can_reopen = main_table == 1 && !shadow && storage::verify_current_schema(write.db(), probe);
                 }
-                affected.insert(legacy.number(0));
+                return false;
             }
-            if (!legacy.reset(failure) || !clear.bind(1, rule.retired_variant_type, failure) ||
-                clear.step(failure) == sqlite::Step::failed || !clear.reset(failure)) {
+            for (const auto &rule : rules) {
+                if (rule.retired_variant_type.empty()) {
+                    continue;
+                }
+                if (!legacy.bind(1, rule.retired_variant_type, failure)) {
+                    return false;
+                }
+                for (;;) {
+                    const auto row = legacy.step(failure);
+                    if (row == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (row == sqlite::Step::done) {
+                        break;
+                    }
+                    affected.insert(legacy.number(0));
+                }
+                if (!legacy.reset(failure) || !clear.bind(1, rule.retired_variant_type, failure) ||
+                    clear.step(failure) == sqlite::Step::failed || !clear.reset(failure)) {
+                    return false;
+                }
+            }
+            const std::vector<Id> files(affected.begin(), affected.end());
+            if (!storage::summarize_names(write.db(), files, failure)) {
+                return false;
+            }
+            if (!storage::prepare_name_index(write.db(), rules, failure, stop) ||
+                !storage::publish_name_views(write.db(), failure) ||
+                !build_variants(write.db(), 0, rules, failure, stop)) {
+                return false;
+            }
+            return write.commit(failure);
+        }
+    }
+
+    bool DictionaryRepository::prepare_variants(
+        std::span<const names::DictionaryFile> rules, diagnostics::Failure &failure, std::stop_token stop) const {
+        state->dictionary_rules.assign(rules.begin(), rules.end());
+        bool current;
+        {
+            storage::Lease lease;
+            storage::Transaction read;
+            if (!lease.acquire(state, failure, stop) || !read.begin(*lease.db, false, failure) ||
+                !storage::pin_schema(*lease.db, failure) ||
+                !dictionary_current(*lease.db, rules, current, failure, stop) || !read.commit(failure)) {
                 return false;
             }
         }
-        const std::vector<Id> files(affected.begin(), affected.end());
-        if (!storage::summarize_names(write.db(), files, failure)) {
+        if (current) {
+            return true;
+        }
+        bool can_reopen = false;
+        if (refresh_variants(state, rules, false, can_reopen, failure, stop)) {
+            return true;
+        }
+        if (!can_reopen) {
             return false;
         }
-        std::vector<DictionarySource> sources;
-        if (!storage::sources(write.db(), sources, failure)) {
-            return false;
+        diagnostics::Failure second;
+        if (refresh_variants(state, rules, true, can_reopen, second, stop)) {
+            failure = {};
+            return true;
         }
-        for (const auto &source : sources) {
-            if (!source.content_revision.empty() && !build_variants(write.db(), source.id, rules, failure, stop)) {
-                return false;
-            }
+        if (second.kind != diagnostics::FailureKind::cancelled) {
+            second.message += " [dictionary.reopen] ";
+            second.message += failure.message;
         }
-        return write.commit(failure);
+        failure = std::move(second);
+        return false;
     }
     bool storage::extend_dictionary_variants(Connection &db,
         std::span<const names::DictionaryFile> rules,
@@ -318,23 +499,14 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         })) {
             return true;
         }
-        std::vector<DictionarySource> sources;
-        if (!storage::sources(db, sources, failure)) {
-            return false;
-        }
-        for (const auto &source : sources) {
-            if (!source.content_revision.empty() && !build_variants(db, source.id, rules, failure, stop, true)) {
-                return false;
-            }
-        }
-        return true;
+        return build_variants(db, 0, rules, failure, stop, true);
     }
     namespace storage {
         bool sources(
             Connection &db, std::vector<DictionarySource> &operation_output, diagnostics::Failure &operation_failure) {
             Query q;
             if (!q.prepare(db,
-                    "SELECT id,repository,branch,content_revision,generation FROM dictionary_sources ORDER BY id",
+                    "SELECT id,repository,branch,content_revision,generation FROM dictionary_sources WHERE id<>0 ORDER BY id",
                     operation_failure)) {
                 return false;
             }
@@ -362,7 +534,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             diagnostics::Failure &operation_failure) {
             Query source;
             if (!source.prepare(db,
-                    "SELECT repository,branch,content_revision,generation,EXISTS(SELECT 1 FROM dictionary_discoveries WHERE source_id=?1) FROM dictionary_sources WHERE id=?1",
+                    "SELECT repository,branch,content_revision,generation,EXISTS(SELECT 1 FROM dictionary_entries WHERE source_id=0) FROM dictionary_sources WHERE id=?1",
                     operation_failure)) {
                 return false;
             }
@@ -391,16 +563,10 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                 return false;
             }
             Query count;
-            if (!count.prepare(db,
-                    "SELECT count(*),coalesce(sum(n),0),coalesce(sum(n>1),0) FROM "
-                    "(SELECT count(*) n FROM dictionary_entries WHERE source_id=? GROUP BY key_domain,name_key)",
-                    operation_failure)) {
+            if (!count.prepare(
+                    db, "SELECT keys,mappings,conflicts FROM dictionary_totals WHERE id=0", operation_failure)) {
                 return false;
             }
-            if (!count.bind(1, id, operation_failure)) {
-                return false;
-            }
-
             if (count.step(operation_failure) == sqlite::Step::failed) {
                 return false;
             }
@@ -408,12 +574,10 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             result.mappings = count.number(1);
             result.conflicts = count.number(2);
             Query manual;
-            if (!manual.prepare(db,
-                    "SELECT count(*) FROM dictionary_entries WHERE source_id=? AND selected=1",
-                    operation_failure)) {
+            if (!manual.prepare(db, "SELECT count(*) FROM dictionary_choices WHERE ?=0", operation_failure)) {
                 return false;
             }
-            if (!manual.bind(1, id, operation_failure)) {
+            if (!manual.bind(1, Id{0}, operation_failure)) {
                 return false;
             }
 
@@ -450,7 +614,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             names::Snapshot result;
             Query source;
             if (!source.prepare(db,
-                    "SELECT repository,branch,content_revision,generation,EXISTS(SELECT 1 FROM dictionary_discoveries WHERE source_id=?1) FROM dictionary_sources WHERE id=?1",
+                    "SELECT repository,branch,content_revision,generation,EXISTS(SELECT 1 FROM dictionary_entries WHERE source_id=0) FROM dictionary_sources WHERE id=?1",
                     operation_failure)) {
                 return false;
             }
@@ -471,7 +635,15 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                 return true;
             }
             result.identity = {{source.text(0), source.text(1)}, source.number(3), id};
-            result.ready = !source.text(2).empty() || source.number(4) != 0;
+            result.ready = source.number(4) != 0;
+            if (request.keys.empty()) {
+                operation_output = std::move(result);
+                return true;
+            }
+            NameIndex index;
+            if (!index.open(db, request.domain, operation_failure)) {
+                return false;
+            }
             Query q;
             if (!q.prepare(db,
                     "SELECT " + effective_name_expression() + "," + std::string(effective_default_name_expression) +
@@ -480,7 +652,15 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                 return false;
             }
             for (auto key : request.keys) {
-                if (!q.bind(1, id, operation_failure)) {
+                if (auto value = index.unique(key)) {
+                    if (value->empty()) {
+                        result.names.emplace_back();
+                    } else {
+                        result.names.emplace_back(names::Name{std::string(*value), std::string(*value), 1, false});
+                    }
+                    continue;
+                }
+                if (!q.bind(1, Id{0}, operation_failure)) {
                     return false;
                 }
 
@@ -572,8 +752,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
     bool DictionaryRepository::update_source(
         Id id, const names::Source &source, diagnostics::Failure &operation_failure, std::stop_token stop) const {
         storage::Write write;
-        if (!write.begin(state, operation_failure, stop) ||
-            !storage::record_removed_dictionary_search(write.db(), id, operation_failure)) {
+        if (!id || !write.begin(state, operation_failure, stop)) {
             return false;
         }
         storage::Query q;
@@ -597,31 +776,18 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         if (q.step(operation_failure) == sqlite::Step::failed) {
             return false;
         }
-        storage::Query clear;
-        if (!clear.prepare(write.db(), "DELETE FROM dictionary_entries WHERE source_id=?", operation_failure)) {
-            return false;
-        }
-        if (!clear.bind(1, id, operation_failure)) {
-            return false;
-        }
-
-        if (clear.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
         storage::Query clear_inputs;
         if (!clear_inputs.prepare(write.db(), "DELETE FROM dictionary_inputs WHERE source_id=?", operation_failure) ||
             !clear_inputs.bind(1, id, operation_failure) ||
             clear_inputs.step(operation_failure) == sqlite::Step::failed) {
             return false;
         }
-        return storage::finish_dictionary_search_delta(write.db(), operation_failure) &&
-            write.commit(operation_failure);
+        return write.commit(operation_failure);
     }
     bool DictionaryRepository::remove_source(
         Id id, diagnostics::Failure &operation_failure, std::stop_token stop) const {
         storage::Write write;
-        if (!write.begin(state, operation_failure, stop) ||
-            !storage::record_removed_dictionary_search(write.db(), id, operation_failure)) {
+        if (!id || !write.begin(state, operation_failure, stop)) {
             return false;
         }
         storage::Query q;
@@ -637,8 +803,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             operation_failure = query_value_failure;
             return false;
         }
-        return storage::finish_dictionary_search_delta(write.db(), operation_failure) &&
-            write.commit(operation_failure);
+        return write.commit(operation_failure);
     }
     bool DictionaryRepository::status(
         Id id, names::Status &operation_output, diagnostics::Failure &operation_failure, std::stop_token stop) const {
@@ -668,18 +833,18 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         return storage::lookup(*lease.db, id, request, operation_output, operation_failure);
     }
     bool storage::dictionary_candidates(Connection &db,
-        Id id,
+        Id,
         std::string_view domain,
         names::Key key,
         std::vector<std::string> &operation_output,
         diagnostics::Failure &operation_failure) {
         storage::Query q;
         if (!q.prepare(db,
-                "SELECT name FROM dictionary_entries WHERE source_id=? AND key_domain=? AND name_key=? ORDER BY name",
+                "SELECT name FROM dictionary_mappings WHERE source_id=? AND key_domain=? AND name_key=? ORDER BY name",
                 operation_failure)) {
             return false;
         }
-        if (!q.bind(1, id, operation_failure)) {
+        if (!q.bind(1, Id{0}, operation_failure)) {
             return false;
         }
 
@@ -739,18 +904,22 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             failure = {"name_source_changed", "Dictionary changed during name recovery"};
             return false;
         }
-        storage::Query target, entry, origin, delta;
+        storage::Query target, entry, origin;
+        if (!db.execute(
+                "CREATE TEMP TABLE dictionary_added(key_domain TEXT,name_key INTEGER,name TEXT,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;CREATE TEMP TABLE pending_evidence AS SELECT * FROM dictionary_discoveries LIMIT 0",
+                failure)) {
+            return false;
+        }
         if (!target.prepare(db,
                 R"sql(SELECT 1 FROM assets a JOIN index_units u ON u.id=a.unit_id
         WHERE a.key_domain=?1 AND a.name_key=?2 AND a.type_id=?3 AND a.native_key=?4 AND u.revision=?5
         AND u.family='fastfile' AND u.format_version=?6 AND hex(substr(a.locator,1,32))=?7 COLLATE NOCASE LIMIT 1)sql",
                 failure) ||
-            !entry.prepare(db, "INSERT OR IGNORE INTO dictionary_entries VALUES(?1,?2,?3,?4,0)", failure) ||
-            !origin.prepare(
-                db, "INSERT OR IGNORE INTO dictionary_discoveries VALUES(?1,?2,?3,?4,?5,?6,?7,?8)", failure) ||
-            !storage::begin_dictionary_search_delta(db, failure) ||
-            !delta.prepare(db,
-                "INSERT INTO temp.dictionary_search_delta SELECT ?1,1 WHERE (SELECT ready FROM asset_search_state WHERE id=1)=1 ON CONFLICT(text) DO UPDATE SET refs=refs+1",
+            !entry.prepare(db,
+                "INSERT OR IGNORE INTO temp.dictionary_added SELECT ?2,?3,?4 WHERE ?1=0 AND NOT EXISTS(SELECT 1 FROM dictionary_binary WHERE key_domain=?2 AND name_key=?3 AND name=?4)",
+                failure) ||
+            !origin.prepare(db,
+                "INSERT INTO temp.pending_evidence SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE NOT EXISTS(SELECT 1 FROM dictionary_discoveries WHERE key_domain=?2 AND name_key=?3 AND name=?4)",
                 failure)) {
             return false;
         }
@@ -775,9 +944,19 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                 failure = {"source_changed", "Candidate no longer matches the catalog"};
                 return false;
             }
+            auto domain = item.domain;
+            if (domain == "native:24:asset" && std::ranges::any_of(state->dictionary_rules, [&](const auto &rule) {
+                return rule.domain == "asset" && rule.hash_name(item.name) == item.key;
+            })) {
+                domain = "asset";
+            } else if (domain == "asset" && std::ranges::any_of(state->dictionary_rules, [&](const auto &rule) {
+                return rule.domain == "native:24:asset" && rule.hash_name(item.name) != item.key;
+            })) {
+                domain = "asset:25";
+            }
             for (auto *q : {&entry, &origin}) {
-                if (!q->bind(1, current.source_id, failure) || !q->bind(2, item.domain, failure) ||
-                    !q->bind(3, item.key, failure) || !q->bind(4, item.name, failure)) {
+                if (!q->bind(1, Id{0}, failure) || !q->bind(2, domain, failure) || !q->bind(3, item.key, failure) ||
+                    !q->bind(4, item.name, failure)) {
                     return false;
                 }
             }
@@ -792,23 +971,22 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                 return false;
             }
             added += sqlite3_changes(db.handle()) != 0;
-            if (fresh &&
-                (!delta.bind(1, item.name, failure) || delta.step(failure) == sqlite::Step::failed ||
-                    !delta.reset(failure))) {
-                return false;
-            }
         }
         if (added) {
-            storage::Query update;
-            if (!update.prepare(db, "UPDATE dictionary_sources SET generation=generation+1 WHERE id=?", failure) ||
-                !update.bind(1, current.source_id, failure) || update.step(failure) == sqlite::Step::failed ||
-                !storage::record_dictionary_search_variants(db, current.source_id, true, failure) ||
-                !build_variants(db, current.source_id, state->dictionary_rules, failure, stop, false, true) ||
-                !storage::record_dictionary_search_variants(db, current.source_id, false, failure)) {
+            if (!storage::append_name_index(db, false, failure, stop) ||
+                !db.execute(R"sql(
+                    INSERT OR IGNORE INTO dictionary_evidence
+                    SELECT e.key_domain,e.name_key,b.token,b.position,e.upstream,e.method,e.asset_id,e.revision
+                    FROM temp.pending_evidence e CROSS JOIN dictionary_binary b ON b.key_domain=e.key_domain AND b.name_key=e.name_key AND b.name=e.name;
+                    UPDATE dictionary_sources SET generation=generation+1 WHERE id>=0;
+                )sql",
+                    failure) ||
+                !extend_added_variants(db, state->dictionary_rules, failure, stop) ||
+                !storage::update_name_totals(db, failure)) {
                 return false;
             }
         }
-        if (!storage::finish_dictionary_search_delta(db, failure)) {
+        if (!db.execute("DROP TABLE temp.dictionary_added;DROP TABLE temp.pending_evidence", failure)) {
             return false;
         }
         if (stop.stop_requested()) {
@@ -846,11 +1024,11 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         if (name) {
             storage::Query check;
             if (!check.prepare(write.db(),
-                    "SELECT 1 FROM dictionary_entries WHERE source_id=? AND key_domain=? AND name_key=? AND name=?",
+                    "SELECT 1 FROM dictionary_mappings WHERE source_id=? AND key_domain=? AND name_key=? AND name=?",
                     operation_failure)) {
                 return false;
             }
-            if (!check.bind(1, id, operation_failure)) {
+            if (!check.bind(1, Id{0}, operation_failure)) {
                 return false;
             }
 
@@ -881,11 +1059,11 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         }
         storage::Query clear;
         if (!clear.prepare(write.db(),
-                "UPDATE dictionary_entries SET selected=0 WHERE source_id=? AND key_domain=? AND name_key=? AND selected=1",
+                "DELETE FROM dictionary_choices WHERE ?1=0 AND (key_domain=?2 OR (?2='ff' AND key_domain IN ('asset','asset:25','native:24:asset')) OR (key_domain='asset' AND ?2='native:24:asset') OR (key_domain='asset:25' AND ?2='asset')) AND name_key=?",
                 operation_failure)) {
             return false;
         }
-        if (!clear.bind(1, id, operation_failure)) {
+        if (!clear.bind(1, Id{0}, operation_failure)) {
             return false;
         }
 
@@ -903,11 +1081,11 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         if (name) {
             storage::Query q;
             if (!q.prepare(write.db(),
-                    "UPDATE dictionary_entries SET selected=1 WHERE source_id=? AND key_domain=? AND name_key=? AND name=?",
+                    "INSERT INTO dictionary_choices SELECT key_domain,name_key,token,position FROM dictionary_binary WHERE ?1=0 AND (key_domain=?2 OR (?2='ff' AND key_domain IN ('asset','asset:25','native:24:asset')) OR (key_domain='asset' AND ?2='native:24:asset') OR (key_domain='asset:25' AND ?2='asset')) AND name_key=? AND name=?",
                     operation_failure)) {
                 return false;
             }
-            if (!q.bind(1, id, operation_failure)) {
+            if (!q.bind(1, Id{0}, operation_failure)) {
                 return false;
             }
 
@@ -931,8 +1109,8 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         }
         storage::Query revision;
         if (!revision.prepare(
-                write.db(), "UPDATE dictionary_sources SET generation=generation+1 WHERE id=?", operation_failure) ||
-            !revision.bind(1, id, operation_failure) || revision.step(operation_failure) == sqlite::Step::failed) {
+                write.db(), "UPDATE dictionary_sources SET generation=generation+1 WHERE id>=0", operation_failure) ||
+            revision.step(operation_failure) == sqlite::Step::failed) {
             return false;
         }
         return write.commit(operation_failure);
@@ -1014,6 +1192,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         storage::ConnectionOwner connection;
         storage::Transaction staging;
         storage::Query insert;
+        std::map<std::string, storage::NameIndex> indices;
     };
     DictionaryImport::DictionaryImport() = default;
     DictionaryImport::~DictionaryImport() = default;
@@ -1028,7 +1207,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         prepared->connection = std::move(prepared->lease.db);
         auto &db = *prepared->connection;
         if (!db.execute(
-                "PRAGMA temp_store=FILE;CREATE TEMP TABLE incoming(key_domain TEXT NOT NULL,name_key INTEGER NOT NULL,name TEXT NOT NULL,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;CREATE TEMP TABLE dictionary_removed(key_domain TEXT,name_key INTEGER,name TEXT,selected INTEGER,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;",
+                "PRAGMA temp_store=FILE;CREATE TEMP TABLE incoming(key_domain TEXT NOT NULL,name_key INTEGER NOT NULL,name TEXT NOT NULL,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;",
                 failure)) {
             return false;
         }
@@ -1057,6 +1236,13 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
     bool DictionaryImport::append(std::span<const DictionaryEntry> entries, diagnostics::Failure &failure) {
         QCODEX_MEASURE_SCOPE(Database::StageDictionaryEntries);
         for (const auto &entry : entries) {
+            auto [index, created] = impl->indices.try_emplace(entry.domain);
+            if (created && !index->second.open(*impl->connection, entry.domain, failure)) {
+                return false;
+            }
+            if (index->second.unique(entry.key) == entry.name) {
+                continue;
+            }
             auto &insert = impl->insert;
             if (!insert.bind(1, entry.domain, failure) || !insert.bind(2, entry.key, failure) ||
                 !insert.bind(3, entry.name, failure) || insert.step(failure) == sqlite::Step::failed ||
@@ -1076,7 +1262,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         diagnostics::Failure &failure,
         std::stop_token stop,
         const names::ProgressSink &progress,
-        bool allow_discarded_choices) const {
+        bool) const {
         auto &stage = *prepared.impl;
         auto &db = *stage.connection;
         if (stage.lease.state != state) {
@@ -1096,102 +1282,37 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         phase("compare");
         names::ImportReport report;
         report.changed_files = changed_files;
-        report.status.identity = {expected.source, expected.generation, expected.id};
-        report.status.commit = revision;
-        bool initial;
-        bool origins_changed = false;
-        {
-            // 仅向 TEMP 写入差集，主库在同一读取视图中保持只读。
-            QCODEX_MEASURE_SCOPE(Database::PrepareDictionaryDelta);
-            if (!verify_import_base(db, expected, committed_inputs, failure)) {
-                return false;
-            }
-            storage::Query existing;
-            if (!existing.prepare(db, "SELECT 1 FROM dictionary_entries WHERE source_id=?1 LIMIT 1", failure) ||
-                !existing.bind(1, expected.id, failure)) {
-                return false;
-            }
-            const auto row = existing.step(failure);
-            if (row == sqlite::Step::failed) {
-                return false;
-            }
-            initial = row == sqlite::Step::done;
-            if (!db.execute(
-                    "CREATE TEMP TABLE changed_origins(key_domain TEXT,name_key INTEGER,name TEXT,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID",
-                    failure) ||
-                !execute(
-                    R"sql(INSERT INTO temp.changed_origins SELECT key_domain,name_key,name FROM dictionary_discoveries d
-            WHERE source_id=?1 AND upstream<>EXISTS(SELECT 1 FROM temp.incoming i WHERE (i.key_domain,i.name_key,i.name)=(d.key_domain,d.name_key,d.name)))sql")) {
-                return false;
-            }
-            origins_changed = sqlite3_changes(db.handle()) != 0;
-            if (!execute(
-                    "INSERT OR IGNORE INTO temp.incoming SELECT key_domain,name_key,name FROM dictionary_discoveries WHERE source_id=?1")) {
-                return false;
-            }
-            if (initial) {
-                if (!db.execute("CREATE TEMP VIEW dictionary_added AS SELECT * FROM incoming;", failure)) {
-                    return false;
-                }
-            } else if (!db.execute(R"sql(
-CREATE TEMP TABLE dictionary_added(key_domain TEXT,name_key INTEGER,name TEXT,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;
-)sql",
-                           failure) ||
-                !execute(R"sql(
-INSERT INTO temp.dictionary_added
- SELECT i.* FROM temp.incoming i WHERE NOT EXISTS(SELECT 1 FROM dictionary_entries e
- WHERE e.source_id=?1 AND (e.key_domain,e.name_key,e.name)=(i.key_domain,i.name_key,i.name))
-)sql") || !execute(R"sql(
-INSERT INTO temp.dictionary_removed
- SELECT e.key_domain,e.name_key,e.name,e.selected FROM dictionary_entries e WHERE e.source_id=?1
- AND NOT EXISTS(SELECT 1 FROM temp.incoming i
- WHERE (i.key_domain,i.name_key,i.name)=(e.key_domain,e.name_key,e.name))
-)sql")) {
-                return false;
-            }
-            storage::Query totals;
-            if (!totals.prepare(db,
-                    R"sql(
-SELECT count(*),coalesce(sum(n),0),coalesce(sum(n>1),0),
- (SELECT count(*) FROM dictionary_entries WHERE source_id=?1 AND selected=1)
-FROM (SELECT count(*) n FROM temp.incoming GROUP BY key_domain,name_key)
-)sql",
-                    failure) ||
-                !totals.bind(1, expected.id, failure) || totals.step(failure) != sqlite::Step::row) {
-                return false;
-            }
-            report.status.keys = totals.number(0);
-            report.status.mappings = totals.number(1);
-            report.status.conflicts = totals.number(2);
-            report.status.manual = totals.number(3);
-            if (initial) {
-                report.added_keys = report.status.keys;
-                report.added_mappings = report.status.mappings;
-            } else {
-                storage::Query delta;
-                if (!delta.prepare(db,
-                        R"sql(
-SELECT (SELECT count(*) FROM temp.dictionary_added),
- (SELECT count(*) FROM (SELECT DISTINCT key_domain,name_key FROM temp.dictionary_added) a
-  WHERE NOT EXISTS(SELECT 1 FROM dictionary_entries e
-   WHERE e.source_id=?1 AND e.key_domain=a.key_domain AND e.name_key=a.name_key)),
- count(*),coalesce(sum(selected),0)
- FROM temp.dictionary_removed
-)sql",
-                        failure) ||
-                    !delta.bind(1, expected.id, failure) || delta.step(failure) != sqlite::Step::row) {
-                    return false;
-                }
-                report.added_mappings = delta.number(0);
-                report.added_keys = delta.number(1);
-                report.removed_mappings = delta.number(2);
-                report.discarded_choices = delta.number(3);
-                report.status.manual -= report.discarded_choices;
-            }
+        if (!verify_import_base(db, expected, committed_inputs, failure) ||
+            !storage::status(db, expected.id, report.status, failure)) {
+            return false;
         }
-        if (!allow_discarded_choices && report.discarded_choices) {
-            output = std::move(report);
-            return true;
+        report.status.commit = revision;
+        const bool initial = report.status.mappings == 0;
+        if (!db.execute(initial ? "CREATE TEMP VIEW dictionary_added AS SELECT * FROM incoming" : R"sql(
+ CREATE TEMP TABLE dictionary_added(key_domain TEXT,name_key INTEGER,name TEXT,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;
+ INSERT INTO temp.dictionary_added SELECT i.* FROM temp.incoming i WHERE NOT EXISTS(
+ SELECT 1 FROM dictionary_binary e WHERE (e.key_domain,e.name_key,e.name)=(i.key_domain,i.name_key,i.name));
+ )sql",
+                failure)) {
+            return false;
+        }
+        storage::Query totals;
+        if (!totals.prepare(db,
+                R"sql(
+ SELECT coalesce(sum(n),0),coalesce(sum(old=0),0),coalesce(sum(old<2 AND old+n>1),0)
+ FROM (SELECT key_domain,name_key,count(*) n,(SELECT count(*) FROM dictionary_binary e WHERE e.key_domain=i.key_domain AND e.name_key=i.name_key) old FROM temp.dictionary_added i GROUP BY key_domain,name_key)
+ )sql",
+                failure) ||
+            totals.step(failure) != sqlite::Step::row) {
+            return false;
+        }
+        report.added_mappings = totals.number(0);
+        report.added_keys = totals.number(1);
+        report.status.keys += report.added_keys;
+        report.status.mappings += report.added_mappings;
+        report.status.conflicts += totals.number(2);
+        if (!totals.reset(failure)) {
+            return false;
         }
         if (!db.execute(
                 "CREATE TEMP TABLE incoming_inputs(path TEXT PRIMARY KEY,blob TEXT NOT NULL,rules TEXT NOT NULL) WITHOUT ROWID;",
@@ -1212,7 +1333,7 @@ SELECT (SELECT count(*) FROM temp.dictionary_added),
         if (!stage.staging.commit(failure)) {
             return false;
         }
-        report.content_changed = origins_changed || report.added_mappings || report.removed_mappings;
+        report.content_changed = report.added_mappings != 0;
 
         phase("write_wait");
         storage::Transaction tx;
@@ -1223,31 +1344,13 @@ SELECT (SELECT count(*) FROM temp.dictionary_added),
         if (!verify_import_base(db, expected, committed_inputs, failure)) {
             return false;
         }
-        if (origins_changed &&
-            !execute(
-                "UPDATE dictionary_discoveries SET upstream=1-upstream WHERE source_id=?1 AND (key_domain,name_key,name) IN (SELECT * FROM temp.changed_origins)")) {
-            return false;
-        }
         if (report.content_changed) {
             QCODEX_MEASURE_SCOPE(Database::WriteDictionaryDelta);
-            // initial 只表示当前来源为空。持有主库写事务时再核验整张词条表。
-            std::int64_t has_entries = 1;
-            if (initial &&
-                !sqlite::read_scalar(db, "SELECT EXISTS(SELECT 1 FROM dictionary_entries)", has_entries, failure)) {
-                return false;
-            }
-            const bool build_text_index = !has_entries;
-            if (!storage::begin_dictionary_search_delta(db, failure) ||
-                (!initial && !storage::record_dictionary_search_variants(db, expected.id, true, failure)) ||
-                (build_text_index && !db.execute("DROP INDEX IF EXISTS dictionary_text_lookup", failure)) ||
-                (report.removed_mappings && !execute(R"sql(
-DELETE FROM dictionary_entries WHERE (source_id,key_domain,name_key,name) IN
- (SELECT ?1,key_domain,name_key,name FROM temp.dictionary_removed)
-)sql")) ||
-                (report.added_mappings &&
-                    !execute(
-                        "INSERT INTO dictionary_entries SELECT ?1,key_domain,name_key,name,0 FROM temp.dictionary_added")) ||
-                (build_text_index && !storage::create_dictionary_text_lookup(db, failure))) {
+            storage::Query counts;
+            if (!counts.prepare(db, "UPDATE dictionary_totals SET keys=?,mappings=?,conflicts=? WHERE id=0", failure) ||
+                !counts.bind(1, report.status.keys, failure) || !counts.bind(2, report.status.mappings, failure) ||
+                !counts.bind(3, report.status.conflicts, failure) || counts.step(failure) == sqlite::Step::failed ||
+                !storage::append_name_index(db, false, failure, stop)) {
                 return false;
             }
             ++report.status.identity.generation;
@@ -1265,10 +1368,7 @@ INSERT INTO dictionary_inputs SELECT ?1,path,blob,rules FROM temp.incoming_input
         }
         if (report.content_changed) {
             phase("search");
-            if (!build_variants(db, expected.id, state->dictionary_rules, failure, stop, false, true) ||
-                !storage::record_dictionary_search_variants(db, expected.id, false, failure) ||
-                !storage::record_dictionary_search_entries(db, initial, failure) ||
-                !storage::finish_dictionary_search_delta(db, failure)) {
+            if (!extend_added_variants(db, state->dictionary_rules, failure, stop)) {
                 return false;
             }
         }
@@ -1293,14 +1393,6 @@ INSERT INTO dictionary_inputs SELECT ?1,path,blob,rules FROM temp.incoming_input
             operation_failure =
                 diagnostics::Failure{"invalid_query", "Dictionary page size must be between 1 and 1000"};
             return false;
-        }
-        if (!id) {
-            if (request.cursor) {
-                operation_failure = {"stale_cursor", "Dictionary source was removed; reload its first page"};
-                return false;
-            }
-            operation_output = {};
-            return true;
         }
         names::Page result;
         std::string revision;
@@ -1349,72 +1441,21 @@ INSERT INTO dictionary_inputs SELECT ?1,path,blob,rules FROM temp.incoming_input
             }
             offset = value;
         }
-        std::string filter = "";
-        if (request.filter == "conflicts") {
-            filter = " AND r.candidate_count>1";
-        } else if (request.filter == "local") {
-            filter =
-                " AND EXISTS(SELECT 1 FROM dictionary_discoveries d WHERE (d.source_id,d.key_domain,d.name_key)=(r.source_id,r.key_domain,r.name_key))";
-        } else if (request.filter == "manual") {
-            filter = " AND r.manual=1";
-        } else if (!request.filter.empty() && request.filter != "all") {
-            operation_failure = diagnostics::Failure{"invalid_query", "Unknown dictionary filter"};
+        NameIndex index;
+        if (!index.open(db, domain, operation_failure) ||
+            !index.browse(db, domain, request, offset, result.rows, operation_failure)) {
             return false;
         }
-        storage::Query q;
-        if (!q.prepare(db,
-                "SELECT r.name_key,r.name,r.default_name,r.candidate_count,r.manual FROM resolved_dictionary r WHERE r.source_id=?1 AND r.key_domain=?2 AND (?3='' OR EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=r.source_id AND e.key_domain=r.key_domain AND e.name_key=r.name_key AND e.name LIKE ?4 ESCAPE '\\'))" +
-                    filter + " ORDER BY r.name_key LIMIT ?5 OFFSET ?6",
-                operation_failure)) {
-            return false;
-        }
-        if (!q.bind(1, id, operation_failure)) {
-            return false;
-        }
-
-        if (!q.bind(2, domain, operation_failure)) {
-            return false;
-        }
-
-        if (!q.bind(3, request.text, operation_failure)) {
-            return false;
-        }
-
-        if (!q.bind(4, storage::like(request.text), operation_failure)) {
-            return false;
-        }
-
-        if (!q.bind(5, request.limit + 1, operation_failure)) {
-            return false;
-        }
-
-        if (!q.bind(6, offset, operation_failure)) {
-            return false;
-        }
-
-        while (true) {
-            diagnostics::Failure row_failure;
-            const auto row_state = q.step(row_failure);
-            if (row_state == sqlite::Step::failed) {
-                operation_failure = row_failure;
-                return false;
-            }
-            const bool row = row_state == sqlite::Step::row;
-            if (!row) {
-                break;
-            }
-            if (result.rows.size() == request.limit) {
-                io::FieldWriter cursor;
-                cursor.number(id);
-                cursor.number(result.identity.generation);
-                cursor.text(request.text);
-                cursor.text(request.filter);
-                cursor.text(domain);
-                cursor.number(offset + request.limit);
-                result.next_cursor = cursor.token();
-                break;
-            }
-            result.rows.push_back({q.number(0), {q.text(1), q.text(2), q.number(3), q.number(4) != 0}});
+        if (result.rows.size() > request.limit) {
+            result.rows.pop_back();
+            io::FieldWriter cursor;
+            cursor.number(id);
+            cursor.number(result.identity.generation);
+            cursor.text(request.text);
+            cursor.text(request.filter);
+            cursor.text(domain);
+            cursor.number(offset + request.limit);
+            result.next_cursor = cursor.token();
         }
         operation_output = std::move(result);
         return true;

@@ -6,6 +6,7 @@
 #include "world_source.hpp"
 #include "model_record.hpp"
 #include "geometry.hpp"
+#include <qcodex/measurement/scope.hpp>
 #include <format>
 #include <tuple>
 #include <numeric>
@@ -835,9 +836,10 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             if (snapshot.uv_layers.state == "decoded") {
-                mesh.uvs.emplace();
+                mesh.uv_layers.emplace_back();
                 for (const auto &value : *snapshot.uv_layers.values) {
-                    mesh.uvs->push_back({std::bit_cast<float>(value[0][0]), std::bit_cast<float>(value[0][1])});
+                    mesh.uv_layers.front().push_back(
+                        {std::bit_cast<float>(value[0][0]), std::bit_cast<float>(value[0][1])});
                 }
             }
             std::optional<serialization::Binary> source_packed;
@@ -900,6 +902,51 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
+    /// @brief 已装配网格的拥有型向量容量，供整图读取阶段与 OS 采样独立对照。
+    std::uint64_t mesh_geometry_capacity(const asset::MeshData &mesh) {
+        const auto bytes = [](const auto &values) -> std::uint64_t {
+            return std::uint64_t(values.capacity()) * sizeof(typename std::decay_t<decltype(values)>::value_type);
+        };
+        std::uint64_t size = bytes(mesh.positions) + bytes(mesh.triangles);
+        if (mesh.normals) {
+            size += bytes(*mesh.normals);
+        }
+        if (mesh.tangents) {
+            size += bytes(*mesh.tangents);
+        }
+        size += bytes(mesh.uv_layers) + bytes(mesh.color_layers);
+        for (const auto &layer : mesh.uv_layers) {
+            size += bytes(layer);
+        }
+        for (const auto &layer : mesh.color_layers) {
+            size += bytes(layer);
+        }
+        if (mesh.skin) {
+            size += bytes(mesh.skin->joints) + bytes(mesh.skin->weights);
+        }
+        return size;
+    }
+
+    namespace {
+        /// @brief 读取期按源表面排序，命中只借用旧块，未命中才移动新解码的通道。
+        /// @brief 同源连续表面的独立存储，最后一个网格引用释放时结束驻留。
+        struct SurfaceStorage {
+            std::vector<asset::MeshData> meshes;
+            std::uint64_t bytes = 0;
+
+            ~SurfaceStorage() {
+                QCODEX_MEASURE_COUNT(Ff25::ReleasedSurfaceBytes, bytes);
+            }
+        };
+
+        using SurfaceInput = std::variant<asset::MeshData, std::shared_ptr<const asset::MeshData>>;
+        const asset::MeshData &surface_mesh(const SurfaceInput &input) {
+            if (const auto *owned = std::get_if<asset::MeshData>(&input)) {
+                return *owned;
+            }
+            return *std::get<std::shared_ptr<const asset::MeshData>>(input);
+        }
+    }
     bool read_world_geometry(const fastfile::PackageGraph &graph,
         fastfile::zone::View body,
         WorldGeometry &operation_output,
@@ -908,7 +955,8 @@ namespace qcodex::asset_readers::ff25::native {
         asset::GeometryCoverage *coverage,
         const asset::AssetRef *root,
         const WorldZoneReader &external,
-        const asset::GeometryReadProgressSink &progress) {
+        const asset::GeometryReadProgressSink &progress,
+        const SurfaceReuse &reuse) {
         using namespace geometry;
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
@@ -975,6 +1023,7 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         WorldGeometry out;
+        std::vector<SurfaceInput> decoded_surfaces;
         const auto *ranges = inputs.child("array_058");
         if (!ranges) {
             operation_failure = {"invalid_content", "Missing world surface range layout"};
@@ -1139,6 +1188,7 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<std::uint32_t> active_zone;
         std::shared_ptr<const fastfile::PackageGraph> external_owner;
         ReadStage surface_progress(progress, asset::GeometryReadPhase::surfaces, order.size());
+        std::vector<SurfaceAddress> sources(reuse.record ? count : 0);
         std::size_t surface_count = 0;
         for (const auto n : order) {
             surface_progress.update(surface_count++);
@@ -1194,6 +1244,47 @@ namespace qcodex::asset_readers::ff25::native {
                         qcodex::localization::message(
                             "message.world-geometry.world_transient_slot_exceeds_original_array")};
                     return false;
+                }
+                const SurfaceAddress address{zone, indices, vertices};
+                const auto append = [&](SurfaceInput mesh) {
+                    if (coverage) {
+                        coverage->units.push_back({*root,
+                            "world_surface",
+                            "geometry",
+                            {},
+                            static_cast<std::uint32_t>(n),
+                            surface_mesh(mesh).material_slot,
+                            {},
+                            static_cast<std::uint32_t>(decoded_surfaces.size()),
+                            {}});
+                    }
+                    decoded_surfaces.push_back(std::move(mesh));
+                    out.zones.push_back(zone);
+                };
+                if (reuse.record) {
+                    sources[n] = address;
+                }
+                if (reuse.base && reuse.addresses) {
+                    const auto next = std::ranges::upper_bound(*reuse.addresses, n, {}, &SurfaceBlock::first);
+                    if (next != reuse.addresses->begin()) {
+                        const auto &block = *std::prev(next);
+                        const auto offset = n - block.first;
+                        if (offset < block.count && block.address == address &&
+                            block.mesh + offset < reuse.base->scene.meshes.size()) {
+                            const auto &mesh = reuse.base->scene.meshes[block.mesh + offset];
+                            std::uint32_t slot;
+                            if (!u32(row, surface_wire.at("material_index"), slot, attempt_1_failure)) {
+                                return false;
+                            }
+                            if (mesh.surface_index == n && mesh.material_slot == slot && slot < material_count) {
+                                append(reuse.base->scene.meshes.owner(block.mesh + offset));
+                                ++reuse.reads->reused_surfaces;
+                                reuse.reads->shared_surface_bytes +=
+                                    mesh_geometry_capacity(mesh) + mesh.payload.bytes.capacity();
+                                return true;
+                            }
+                        }
+                    }
                 }
                 const auto select = [&](std::uint32_t source,
                                         const Draw *&operation_output,
@@ -1326,19 +1417,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 if (mesh) {
-                    if (coverage) {
-                        coverage->units.push_back({*root,
-                            "world_surface",
-                            "geometry",
-                            {},
-                            static_cast<std::uint32_t>(n),
-                            material,
-                            {},
-                            static_cast<std::uint32_t>(out.meshes.size()),
-                            {}});
-                    }
-                    out.meshes.push_back(std::move(*mesh));
-                    out.zones.push_back(zone);
+                    append(std::move(*mesh));
                 } else {
                     ++unknown;
                     if (coverage) {
@@ -1384,21 +1463,57 @@ namespace qcodex::asset_readers::ff25::native {
                     indices, vertices, needs_zone ? zone : 0xffff, e.code, localization::render(e.message, "en")}];
             }
         }
-        std::vector<std::size_t> sorted(out.meshes.size());
+        std::vector<std::size_t> sorted(decoded_surfaces.size());
         std::iota(sorted.begin(), sorted.end(), 0);
-        std::sort(sorted.begin(), sorted.end(), [&](auto a, auto b) {
-            return out.meshes[a].surface_index < out.meshes[b].surface_index;
-        });
-        std::vector<asset::MeshData> ordered;
+        const auto surface = [&](std::size_t index) {
+            return surface_mesh(decoded_surfaces[index]).surface_index;
+        };
+        std::ranges::sort(sorted, {}, surface);
         std::vector<std::uint32_t> ordered_zones, remap(sorted.size());
-        ordered.reserve(sorted.size());
         ordered_zones.reserve(sorted.size());
+        out.meshes.reserve(sorted.size());
         for (const auto old : sorted) {
-            remap[old] = static_cast<std::uint32_t>(ordered.size());
-            ordered.push_back(std::move(out.meshes[old]));
+            remap[old] = static_cast<std::uint32_t>(ordered_zones.size());
             ordered_zones.push_back(out.zones[old]);
+            if (reuse.record) {
+                const auto first = surface(old);
+                const auto address = sources[first];
+                auto &blocks = *reuse.record;
+                if (!blocks.empty() && blocks.back().address == address &&
+                    blocks.back().first + blocks.back().count == first) {
+                    ++blocks.back().count;
+                } else {
+                    blocks.push_back({address, first, remap[old], 1});
+                }
+            } else if (auto *mesh = std::get_if<asset::MeshData>(&decoded_surfaces[old])) {
+                out.meshes.push_back(std::move(*mesh));
+            } else {
+                auto &borrowed = std::get<std::shared_ptr<const asset::MeshData>>(decoded_surfaces[old]);
+                const auto slot = borrowed->material_slot;
+                out.meshes.share(std::move(borrowed), slot);
+            }
         }
-        out.meshes = std::move(ordered);
+        if (reuse.record) {
+            QCODEX_MEASURE_SCOPE(Ff25::ShareWorldSurfaceBlocks);
+            QCODEX_MEASURE_COUNT(Ff25::WorldSurfaceBlocks, reuse.record->size());
+            for (const auto &range : *reuse.record) {
+                auto block = std::make_shared<SurfaceStorage>();
+                block->meshes.reserve(range.count);
+                auto &bytes = block->bytes;
+                for (std::size_t i = 0; i < range.count; ++i) {
+                    auto &mesh = std::get<asset::MeshData>(decoded_surfaces[sorted[range.mesh + i]]);
+                    bytes += mesh_geometry_capacity(mesh) + mesh.payload.bytes.capacity();
+                    block->meshes.push_back(std::move(mesh));
+                }
+                if (const auto budget = graph.memory_budget();
+                    budget && !budget->manage(block, bytes, operation_failure)) {
+                    return false;
+                }
+                for (const auto &mesh : block->meshes) {
+                    out.meshes.share(std::shared_ptr<const asset::MeshData>(block, &mesh), mesh.material_slot);
+                }
+            }
+        }
         out.zones = std::move(ordered_zones);
         if (coverage) {
             for (auto &unit : coverage->units) {
@@ -1423,12 +1538,15 @@ namespace qcodex::asset_readers::ff25::native {
             return !m.normals;
         });
         const auto uvs = std::ranges::count_if(out.meshes, [](const auto &m) {
-            return !m.uvs;
+            return !m.primary_uvs();
         });
         if (normals || uvs) {
             out.diagnostics.push_back({"semantic_unknown",
                 qcodex::localization::message(
                     "message.world-geometry.world_channels_unresolved_qtangent_surfaces_uv_surfaces", {normals, uvs})});
+        }
+        if (reuse.reads) {
+            reuse.reads->surfaces = static_cast<std::uint32_t>(out.meshes.size());
         }
         surface_progress.update(surface_count);
         operation_output = std::move(out);

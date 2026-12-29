@@ -46,6 +46,25 @@ namespace qcodex::application {
         }
         source::SourceContext context;
         if (selection.registration.empty()) {
+            // 已登记目录的完整刷新由 Catalog 一次发现。单文件及显式编码仍需先确定读取器。
+            if (selection.allow_unavailable && selection.encoding.empty()) {
+                std::error_code error;
+                const auto path = std::filesystem::canonical(selection.path, error);
+                if (!error) {
+                    source::LibrarySnapshot snapshot;
+                    if (!library.snapshot(snapshot, failure, stop)) {
+                        return false;
+                    }
+                    const auto root = io::path_key(path);
+                    if (std::ranges::find(snapshot.folders, root, &source::InstallationFolder::root) !=
+                        snapshot.folders.end()) {
+                        source::SourceContext registered;
+                        registered.input = registered.asset_root = registered.dependency_root = root;
+                        output = std::move(registered);
+                        return true;
+                    }
+                }
+            }
             source::SourceContext found_value;
             if (!formats.probe(selection.path, found_value, failure, stop)) {
                 return false;

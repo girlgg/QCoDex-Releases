@@ -754,7 +754,7 @@ namespace qcodex::asset_readers::ff24 {
                 std::uint32_t index,
                 const material::InstanceDesc &authored,
                 asset::MaterialPreviewPurpose,
-                std::span<const asset::MeshData> meshes,
+                asset::MeshView meshes,
                 const asset::SceneGeometry *scene,
                 asset::MaterialPreview &operation_output,
                 diagnostics::Failure &operation_failure,

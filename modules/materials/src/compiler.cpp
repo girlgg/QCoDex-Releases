@@ -281,7 +281,10 @@ namespace qcodex::materials {
             for (const auto &v : declaration_array(*d.manifest, "program_variants")) {
                 auto child = d.description;
                 child.key.variant = v.at("key").get_string();
-                child.source = v.at("source").get_string();
+                // 与有效程序声明保持一致，变体只覆盖显式声明的字段。
+                if (v.contains("source")) {
+                    child.source = v.at("source").get_string();
+                }
                 out.push_back(std::move(child));
             }
         }
@@ -402,6 +405,60 @@ namespace qcodex::materials {
         return true;
     }
 
+    /// @brief 按每个阶段的实际源码、入口和编译器身份发布不可变程序。
+    static bool finish_program(const Declaration &m, MaterialProgram result, MaterialProgram &operation_output,
+        diagnostics::Failure &operation_failure) {
+        result.execution = detail::execution_schema(m, result);
+        crypto::Sha256 hash;
+        if (!crypto::Sha256::open(hash, operation_failure)) {
+            return false;
+        }
+        const auto append = [&](std::string_view text, diagnostics::Failure &callback_failure) -> bool {
+            const auto size = std::to_string(text.size()) + ":";
+            if (!hash.append(std::as_bytes(std::span(size)), callback_failure)) {
+                return false;
+            }
+            return hash.append(std::as_bytes(std::span(text)), callback_failure);
+        };
+        if (!append("qcodex.material.shader-interface.2", operation_failure)) {
+            return false;
+        }
+
+        if (!append(shader::compiler_revision(), operation_failure)) {
+            return false;
+        }
+
+        if (!append("scene-vertex-188/instance-192/signed-rigid-palette/vulkan1.3/sm6.6", operation_failure)) {
+            return false;
+        }
+
+        for (const auto &phase : result.phases) {
+            if (!append(phase.name, operation_failure)) {
+                return false;
+            }
+
+            if (!append(phase.source.text, operation_failure)) {
+                return false;
+            }
+
+            for (const auto &entry : phase.entries) {
+                if (!append(entry.name, operation_failure)) {
+                    return false;
+                }
+
+                if (!append(std::to_string(static_cast<int>(entry.stage)), operation_failure)) {
+                    return false;
+                }
+            }
+        }
+        std::string identity;
+        if (!hash.finish(identity, operation_failure)) {
+            return false;
+        }
+        result.identity = std::move(identity);
+        operation_output = std::move(result);
+        return true;
+    }
     bool Compiler::compose_uncached(
         const ProgramKey &key, MaterialProgram &operation_output, diagnostics::Failure &operation_failure) const {
         const BundleScope *scope;
@@ -419,6 +476,35 @@ namespace qcodex::materials {
         Declaration m;
         if (!effective_program_manifest(*d.manifest, key.variant, m, operation_failure)) {
             return false;
+        }
+        if (const auto native = owner.bundle.graphics.find(key.algorithm); native != owner.bundle.graphics.end()) {
+            MaterialProgram result;
+            result.description = d.description;
+            result.description.key = key;
+            result.compilation = owner.compilation;
+            result.instance_schema = detail::instance_schema(m);
+            std::vector<std::pair<std::string, ParameterType>> fields;
+            for (const auto &parameter : result.description.parameters) {
+                fields.emplace_back(parameter.name, parameter.type);
+                result.defaults[parameter.name] = parameter.default_value;
+            }
+            result.layouts["MaterialParams"] = layout(fields);
+            for (const auto &stage : native->second) {
+                Composer source;
+                for (const auto &path : stage.files) {
+                    source.push(path, owner.read(path));
+                }
+                auto &phase = result.phases.emplace_back();
+                phase.name = stage.name;
+                phase.source = std::move(source.source);
+                for (const auto &vertex : stage.vertices) {
+                    phase.entries.push_back({vertex, shader::Stage::vertex});
+                }
+                for (const auto &fragment : stage.fragments) {
+                    phase.entries.push_back({fragment, shader::Stage::fragment});
+                }
+            }
+            return finish_program(m, std::move(result), operation_output, operation_failure);
         }
         const auto algorithm_source_path = sibling(d.manifest_path, m.at("source").get_string());
         constexpr auto extension = ".hlsl";
@@ -944,56 +1030,7 @@ namespace qcodex::materials {
             scoped.push("<end generated material scope>", texture_scope_end);
             phase.source = std::move(scoped.source);
         }
-        result.execution = detail::execution_schema(m, result);
-        crypto::Sha256 hash;
-        if (!crypto::Sha256::open(hash, operation_failure)) {
-            return false;
-        }
-        const auto append = [&](std::string_view text, diagnostics::Failure &callback_failure) -> bool {
-            const auto size = std::to_string(text.size()) + ":";
-            if (!hash.append(std::as_bytes(std::span(size)), callback_failure)) {
-                return false;
-            }
-            return hash.append(std::as_bytes(std::span(text)), callback_failure);
-        };
-        if (!append("qcodex.material.shader-interface.2", operation_failure)) {
-            return false;
-        }
-
-        if (!append(shader::compiler_revision(), operation_failure)) {
-            return false;
-        }
-
-        if (!append("scene-vertex-188/instance-192/signed-rigid-palette/vulkan1.3/sm6.6", operation_failure)) {
-            return false;
-        }
-
-        for (const auto &phase : result.phases) {
-            if (!append(phase.name, operation_failure)) {
-                return false;
-            }
-
-            if (!append(phase.source.text, operation_failure)) {
-                return false;
-            }
-
-            for (const auto &entry : phase.entries) {
-                if (!append(entry.name, operation_failure)) {
-                    return false;
-                }
-
-                if (!append(std::to_string(static_cast<int>(entry.stage)), operation_failure)) {
-                    return false;
-                }
-            }
-        }
-        std::string identity;
-        if (!hash.finish(identity, operation_failure)) {
-            return false;
-        }
-        result.identity = std::move(identity);
-        operation_output = std::move(result);
-        return true;
+        return finish_program(m, std::move(result), operation_output, operation_failure);
     }
     bool Compiler::instantiate(const material::InstanceDesc &desc,
         const TextureResolver &resolve,
@@ -1166,7 +1203,8 @@ namespace qcodex::materials {
                 if (!entries.emplace(entry.name, entry.stage).second) {
                     continue;
                 }
-                requests.emplace_back(description.key.algorithm + "/" + phase.name, source, entry.name, entry.stage);
+                auto unit = render::scene_entry_source(source, entry.name, entry.stage);
+                requests.emplace_back(description.key.algorithm + "/" + phase.name, unit, entry.name, entry.stage);
             }
         }
         std::vector<shader::SharedArtifact> artifacts;

@@ -1,5 +1,6 @@
 #pragma once
 #include "oodle.hpp"
+#include <qcodex/cache/contracts.hpp>
 #include <qcodex/io/read_only_file.hpp>
 #include <qcodex/source/context.hpp>
 #include <qcodex/asset/source.hpp>
@@ -33,7 +34,8 @@ namespace qcodex::asset_readers::ff25::native {
         static bool open_images(const source::SourceContext &,
             Streams &operation_output,
             diagnostics::Failure &operation_failure,
-            std::stop_token cancel = {});
+            std::stop_token cancel = {},
+            cache::ICache *indices = nullptr);
         bool read(std::uint64_t key,
             std::size_t expected,
             StreamData &operation_output,
@@ -57,14 +59,17 @@ namespace qcodex::asset_readers::ff25::native {
         Streams() = default;
 
     private:
-        bool initialize(
-            std::vector<std::filesystem::path> roots, diagnostics::Failure &operation_failure, std::stop_token);
+        bool initialize(std::vector<std::filesystem::path> roots,
+            diagnostics::Failure &operation_failure,
+            std::stop_token,
+            cache::ICache *indices = nullptr);
         struct Entry {
             std::uint64_t key, packed;
         };
         struct Package {
             std::shared_ptr<const io::ReadOnlyFile> file;
-            std::vector<Entry> entries;
+            /// @brief 按文件身份与打开修订共享有序表，目录和文件租约仍由本次读取核验。
+            std::shared_ptr<const std::vector<Entry>> entries;
         };
         std::vector<Package> packages;
         std::unique_ptr<Oodle> oodle;

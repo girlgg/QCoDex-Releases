@@ -71,7 +71,7 @@ namespace qcodex::preview::detail {
         bool adopt(const source::SourceContext &,
             const Request &,
             Source,
-            std::uint64_t,
+            std::uint64_t, std::uint64_t,
             std::shared_ptr<const Snapshot> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token) const;
@@ -90,6 +90,7 @@ namespace qcodex::preview::detail {
         std::shared_ptr<Core> core;
         source::SourceContext installation;
         Request request;
+        Service::AssemblyReader assembly;
         std::uint64_t id, generation = 0;
         mutable std::mutex mutex;
         std::condition_variable changed;

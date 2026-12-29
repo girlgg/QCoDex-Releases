@@ -11,8 +11,8 @@ namespace qcodex::catalog {
 namespace qcodex::exporting::detail {
     struct AnimationExport {
         static constexpr std::string_view contract = "qcodex.animation";
-        asset::SourceAnimation source;
-        std::optional<asset::SourceSkeleton> bound;
+        std::shared_ptr<const asset::SourceAnimation> source;
+        std::shared_ptr<const asset::SourceSkeleton> bound;
         animation::Binding binding;
         std::vector<std::vector<asset::BoneTransform>> frames;
         std::vector<localization::Text> warnings;
@@ -22,8 +22,7 @@ namespace qcodex::exporting::detail {
             std::stop_token) const;
         bool inputs(std::string &operation_output, diagnostics::Failure &operation_failure) const;
     };
-    bool prepare_animation(const SourceData &,
-        const ExecuteRequest &,
+    bool prepare_animation(const PrepareRequest &,
         const AnimationConfiguration &,
         AnimationExport &operation_output,
         diagnostics::Failure &operation_failure,

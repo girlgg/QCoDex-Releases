@@ -26,6 +26,8 @@ namespace qcodex::render {
 
     /// @brief 只在工作台构建阶段持有选定的天气、光照、贴花和水面资源。
     struct ViewConfiguration : pipeline::SceneView {
+        /// @brief 独立资产启用自动曝光时按前景视深测光，背景与照明贴图不影响范围。
+        bool asset_meter = false;
         ViewConfiguration() = default;
         explicit ViewConfiguration(pipeline::SceneView request) : pipeline::SceneView(std::move(request)) {}
         std::shared_ptr<const SkyAtlas> sky_atlas;

@@ -583,11 +583,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     if (memory && io::path_key(candidate.ref.source_path) == io::path_key(indexed->facts.path) &&
                         last && candidate.ref.ordinal <= *last) {
-                        catalog::CatalogEntry current;
-                        if (!references->asset(candidate.ref.asset_id, current, validation_failure)) {
+                        asset::AssetRef current;
+                        if (!references->reference(candidate.ref.asset_id, current, validation_failure)) {
                             return false;
                         }
-                        if (current.ref != candidate.ref || candidate.ref.identity != indexed->facts.identity ||
+                        if (current != candidate.ref || candidate.ref.identity != indexed->facts.identity ||
                             candidate.ref.adapter_revision != indexed->facts.adapter_revision ||
                             candidate.ref.reader_revision != indexed->facts.reader_revision ||
                             candidate.ref.source_revision != indexed->facts.input_sha256 ||

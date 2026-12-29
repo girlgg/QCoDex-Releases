@@ -36,19 +36,30 @@ namespace qcodex::render {
                 return false;
             }
             switch (d.format) {
+            case VK_FORMAT_R8_UNORM:
+            case VK_FORMAT_R8_UINT: {
+                out.texel = 1;
+                break;
+            }
+            case VK_FORMAT_R16_SFLOAT:
             case VK_FORMAT_R8G8_UNORM: {
                 out.texel = 2;
                 break;
             }
             case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
-            case VK_FORMAT_R8G8B8A8_UNORM: {
-            }
+            case VK_FORMAT_R8G8B8A8_UNORM:
+            case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+            case VK_FORMAT_R8G8B8A8_SRGB:
+            case VK_FORMAT_R16G16_SFLOAT:
+            case VK_FORMAT_R32_UINT:
             case VK_FORMAT_R32_SFLOAT: {
                 out.texel = 4;
                 break;
             }
             case VK_FORMAT_R16G16B16A16_SFLOAT:
+            case VK_FORMAT_R16G16B16A16_UINT:
             case VK_FORMAT_R16G16B16A16_UNORM:
+            case VK_FORMAT_R32G32_UINT:
             case VK_FORMAT_R32G32_SFLOAT: {
                 out.texel = 8;
                 break;
@@ -174,9 +185,10 @@ namespace qcodex::render {
                 }
                 const auto &actual = (*read_2).description();
                 usage = actual.usage;
-                /** @brief 核验真实声明的生产用途：计算准备使用 STORAGE，typed MRT 使用 COLOR_ATTACHMENT；复制仍要求 TRANSFER_SRC。 */
-                const auto producer =
-                    expected.usage & (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+                // 计算、颜色附件及同帧图像复制均可产生输出。录制时另查本帧是否实际写入。
+                const auto producer = expected.usage &
+                    (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                        VK_IMAGE_USAGE_TRANSFER_DST_BIT);
                 if (actual.type != expected.type || actual.size.width != expected.size.width ||
                     actual.size.height != expected.size.height || actual.format != expected.format ||
                     actual.depth != expected.depth || actual.array_layers != expected.array_layers ||

@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.wind_layer_depth",
+    "version": 1,
+    "name": "BF wind depth",
+    "description": "Frostbite independent position stream for OpaqueZOnly",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "wind_layer.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "windLayerDepth",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false
+  }
+}

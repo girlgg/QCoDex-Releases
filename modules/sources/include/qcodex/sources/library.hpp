@@ -25,6 +25,9 @@ namespace qcodex::sources {
             source::Registration &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token cancel = {}) const;
+        /// @brief 浏览已提交目录，按安装根和目录修订复用绑定，不切换选择。缺少索引时执行正常核验。
+        bool catalog_registration(
+            std::string_view, source::Registration &, diagnostics::Failure &, std::stop_token) const;
         /** @brief 首次仅发现目标登记并核验每个成员；至少一个成员可用即成功，逐成员失败留在 diagnostics。
          * @note 同步 IO 由实际调用者的后台入口调度；输出仅在成功时有效。
          */

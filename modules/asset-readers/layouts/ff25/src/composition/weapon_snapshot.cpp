@@ -300,8 +300,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                     }
                 }
                 if (catalog && !names.contains(key)) {
-                    auto &values = names[key];
-                    values.clear();
+                    std::vector<ModelCandidate> values;
                     catalog::CatalogQuery query;
                     query.type_ids = {"native:25:ddc67364"};
                     query.name_key = catalog::NameKeyFilter{"asset", std::format("{:016x}", key), 63};
@@ -317,10 +316,21 @@ namespace qcodex::asset_readers::ff25::weapons {
                                 return false;
                             }
 
-                            values.push_back({entry.name, entry.ref.asset_id});
+                            values.push_back({entry.name,
+                                entry.ref.asset_id,
+                                source_index.budget ? std::make_shared<const asset::AssetRef>(entry.ref) : nullptr});
                         }
                         query.cursor = page.next_cursor;
                     } while (query.cursor);
+                    if (source_index.budget && &names == &source_index.candidates) {
+                        const auto bytes = source_index.projection_charge.bytes() + candidate_cost(values);
+                        diagnostics::Failure pressure;
+                        if (!source_index.budget->grow(source_index.projection_charge, bytes, pressure)) {
+                            out.catalog_candidates = std::move(values);
+                            return true;
+                        }
+                    }
+                    names.emplace(key, std::move(values));
                 }
                 if (const auto candidates = names.find(key); candidates != names.end()) {
                     out.catalog_candidates = candidates->second;
@@ -553,7 +563,8 @@ namespace qcodex::asset_readers::ff25::weapons {
         const catalog::ReadSession *catalog,
         bool selected_only,
         const SnapshotIndex *source_index) {
-        auto names = input_names;
+        ModelNames local_names = input_names;
+        auto &names = source_index && input_names.empty() ? source_index->candidates : local_names;
         const bool defer_verification = source_index != nullptr;
         std::vector<Record> records;
         const auto primary = graph.zones()[0].session->records();
@@ -1111,6 +1122,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 const auto bytes = source_index->projection_charge.bytes() + projection_cost(item) + 80;
                 if (!source_index->budget->grow(source_index->projection_charge, bytes, operation_failure)) {
                     source_index->projections.clear();
+                    source_index->candidates.clear();
                     source_index->projection_charge.shrink(0);
                 } else {
                     source_index->projections.emplace(r.id, item);

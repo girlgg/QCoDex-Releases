@@ -1,5 +1,6 @@
 #include <qcodex/forward/irradiance.hpp>
 #include "sun.hpp"
+#include "particles.hpp"
 #include "local_shadows.hpp"
 #include <qcodex/forward/reference.hpp>
 #include <qcodex/render/scene_source.hpp>
@@ -42,6 +43,8 @@ namespace qcodex::pipeline::ff {
             bool environment;
             std::string lights, exposure, grid_buffer;
             std::shared_ptr<const SceneGeometry> local_scene;
+            ParticleFrame particles;
+            std::optional<std::uint32_t> weather_row;
             IrradianceView irradiance;
             LightGrid grid;
             SunProjection sun;
@@ -54,6 +57,9 @@ namespace qcodex::pipeline::ff {
         public:
             /// @brief 区域和状态随视图计划冻结。只复用已经提交到同一图形队列的结果。
             Terrain terrain;
+            QuadDraws quads;
+            ModelParticles models;
+            ImpactDraws impacts;
             LocalShadows local_shadows;
             std::vector<Matrix> spot_clips;
 
@@ -67,7 +73,7 @@ namespace qcodex::pipeline::ff {
                 std::vector<std::string> &inputs,
                 std::shared_ptr<const SceneGeometry> scene)
                 : environment(bool(frame.environment)), lights(prefix + "/lights"), exposure(prefix + "/exposure"),
-                  sun(*scene, frame) {
+                  weather_row(frame.map_weather_row), sun(*scene, frame) {
                 probe_buffer = prefix + "/probe-dispatch";
                 for (unsigned level = 0; level < frame.sun_cascades; ++level) {
                     sun_buffers.push_back(prefix + "/ff-sun" + (level ? "-" + std::to_string(level) : ""));
@@ -149,6 +155,51 @@ namespace qcodex::pipeline::ff {
                         exposure,
                         failure)) {
                     return false;
+                }
+                if (local_scene->effects) {
+                    sample_particles(
+                        *local_scene->effects, snapshot, visibility, weather_row, particles, local_scene->meshes);
+                    observations.particles = {{"eligible_components", particles.eligible},
+                        {"definitions", particles.definitions},
+                        {"unresolved_system_rows", particles.missing_systems},
+                        {"read_failed_components", particles.read_failed},
+                        {"quality_excluded_components", particles.quality_excluded},
+                        {"rejected_components", particles.rejected},
+                        {"outside_distance_components", particles.outside},
+                        {"initial_rows", particles.initial},
+                        {"spatial_rows", particles.spatial},
+                        {"conditional_rows", particles.pending},
+                        {"disabled_rows", particles.disabled},
+                        {"empty_references", particles.missing},
+                        {"below_threshold", particles.filtered},
+                        {"unverified_module19", particles.option19},
+                        {"live", particles.live},
+                        {"parent_particles", particles.parents},
+                        {"child_instances", particles.children},
+                        {"missing_children", particles.missing_children},
+                        {"unsupported_children", particles.unsupported_children},
+                        {"filtered_children", particles.filtered_children},
+                        {"fields", particles.fields},
+                        {"field_hits", particles.field_hits},
+                        {"child_starts", particles.spawns},
+                        {"child_soft_stops", particles.soft_stops},
+                        {"child_hard_stops", particles.hard_stops},
+                        {"root_births", particles.root_births},
+                        {"distance_submitted", particles.distance_submitted},
+                        {"distance_fallback", particles.distance_fallback},
+                        {"distance_activated", particles.distance_activated},
+                        {"child_births", particles.child_births},
+                        {"compiled_particles", particles.compiled},
+                        {"active_components", particles.active},
+                        {"waiting", particles.waiting},
+                        {"draining", particles.draining},
+                        {"samples", std::uint32_t(particles.quads.size())},
+                        {"unresolved_rows_or_components", particles.unsupported}};
+                    if (!models.write(execution, *local_scene->effects, visibility, particles, observations, failure) ||
+                        !impacts.write(execution, particles, observations, failure) ||
+                        !quads.write(execution, visibility, particles, observations, failure)) {
+                        return false;
+                    }
                 }
                 if (!irradiance.write(execution, frame, snapshot, visibility, observations, failure)) {
                     return false;
@@ -327,8 +378,8 @@ namespace qcodex::pipeline::ff {
     /// @brief FF24 线性探针与连续视图共享历史颜色。无预通道的玻璃仍可用盒交点。
     static bool screen_reflections(const SceneDraft &draft) {
         const auto &frame = draft.frame;
-        return frame.continuous_frames && draft.source->model_format == "native/fastfile/24" &&
-            frame.map_reflection_lighting && !frame.map_reflection_lighting->surface_ggx;
+        return frame.continuous_frames && renderer(frame).linear_probes && frame.map_reflection_lighting &&
+            !frame.map_reflection_lighting->surface_ggx;
     }
 
     void bind_lighting(PassGraphics &pass, const SceneDraft &draft, bool uses_receiver, bool transmission) {
@@ -401,11 +452,14 @@ namespace qcodex::pipeline::ff {
         code.append(shaders().at("direct_lighting.hlsl"));
     }
 
-    /// @brief 将帧入口附加到已组装的材质上。预通道和主色共享同一份 VS 和实例输入。
-    void surface_program(SceneDraft &draft, const MaterialProgram &program, PassGraphics &pass) {
-        auto &source = draft.surface_sources[&program];
+    /// @brief 将帧入口附加到已组装的材质上。独立实例乘数仅在获准的主色子面启用。
+    void surface_program(SceneDraft &draft, const MaterialProgram &program, PassGraphics &pass, bool model_particle) {
+        auto &source = draft.surface_sources[&program][model_particle ? 2u : 0u];
         if (!source) {
             auto code = std::make_shared<std::string>("#define QCODEX_VERTEX_INSTANCE_INDEX 1\n");
+            if (model_particle) {
+                code->append("#define QCODEX_INSTANCE_RESPONSE 1\n");
+            }
             // 材质阶段末尾会撤销纹理宏，附加入口只能依据该程序实际声明的槽位。
             if (draft.frame.samples != VK_SAMPLE_COUNT_1_BIT) {
                 code->append("#define FF_MULTISAMPLE 1\n");
@@ -461,8 +515,7 @@ namespace qcodex::pipeline::ff {
             if (program.defaults.contains("short_fresnel")) {
                 code->append("#define QCODEX_SHORT_FRESNEL (params.short_fresnel != 0u)\n");
             }
-            const auto &scene = *draft.source;
-            if (scene.model_format == "native/fastfile/24") {
+            if (renderer(draft.frame).legacy_shading) {
                 code->append("#define FF24 1\n");
             }
             if (program.defaults.contains("self_visibility_components")) {
@@ -621,8 +674,8 @@ namespace qcodex::pipeline::ff {
             model.plan.resources.push_back({image, PassImage{description, {}}, false, ResourceLifetime::transient});
 
             auto code = std::make_shared<std::string>(multi ? "#define FF_MULTISAMPLE 1\n" : "");
-            const bool contact = frame.sun_contact_shadows && model.draft.source->model_format == "native/fastfile/25";
-            if (model.draft.source->model_format == "native/fastfile/24") {
+            const bool contact = frame.sun_contact_shadows && renderer(frame).contact_shadows;
+            if (renderer(frame).legacy_shading) {
                 code->append("#define FF24 1\n");
             }
             code->append(shaders().at("screen.hlsl")).append(shaders().at("receiver_depth.hlsl"));
@@ -670,9 +723,8 @@ namespace qcodex::pipeline::ff {
             pass.bindings = {
                 {0, 0, prefix + "/frame"}, {0, 113, prefix + "/ff-sun"}, {0, 116, prefix + "/ff-receiver"}};
             if (frame.screen_occlusion && frame.continuous_frames) {
-                description.format = model.draft.source->model_format == "native/fastfile/24"
-                    ? VK_FORMAT_R16G16B16A16_SFLOAT
-                    : VK_FORMAT_R32_UINT;
+                description.format =
+                    renderer(frame).legacy_shading ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R32_UINT;
                 model.plan.resources.emplace_back(
                     prefix + "/ff-bounce", PassImage{description, {}}, false, ResourceLifetime::transient);
                 pass.state.colors.push_back({description.format});
@@ -748,9 +800,8 @@ namespace qcodex::pipeline::ff {
             const auto &frame = draft.frame;
             const auto &boxes = draft.source->medium_boxes;
             if (boxes.empty() || !frame.map_atmospheric_fog || !grid_capacity(draft) ||
-                !draft.result.updates->observations.camera_prepass_draws ||
-                draft.source->model_format != "native/fastfile/24" ||
-                frame.material_display != pipeline::MaterialDisplay::native) {
+                draft.result.updates->observations.camera_prepass_draws.value_or(0) == 0 ||
+                !renderer(frame).local_media || frame.material_display != pipeline::MaterialDisplay::native) {
                 return;
             }
             const auto &prefix = draft.prefix;
@@ -848,9 +899,79 @@ namespace qcodex::pipeline::ff {
             plan.passes.push_back({field + "/compose", std::move(resolve)});
         }
 
-        bool prepass(ModelDraws &model, Terrain &terrain, diagnostics::Failure &failure) {
+        // 独立接收只覆盖不写相机预通道的许可不透明世界。绝不替换绘制材质或主色深度比较。
+        bool supplemental_receiver(const SceneDraft &draft, const ModelDraws::Draw &draw) {
+            const auto &mesh = draft.source->meshes[draw.mesh];
+            const auto &instance = draft.materials[draw.material].instance;
+            return !mesh.camera_depth_prepass && instance == mesh.material &&
+                instance->state.alpha == AlphaMode::opaque && instance->program->surface_response &&
+                !instance->program->conditional_surface_response && world_mark_receiver(*draft.source->effects, mesh);
+        }
+
+        bool append_world_receivers(ModelDraws &model,
+            std::span<const ModelDraws::Draw> opaque,
+            ImpactDraws &impacts,
+            diagnostics::Failure &failure) {
+            auto &draft = model.draft;
+            if (!impacts.births || impacts.preview || impacts.world_meshes == impacts.paired_meshes) {
+                return true;
+            }
+            const auto prefix = draft.prefix + "/world";
+            const auto receiver = prefix + "/ff-receiver";
+            const auto depth = prefix + "/depth";
+            constexpr auto format = VK_FORMAT_R32G32_SFLOAT;
+            for (const auto &draw : opaque) {
+                if (!supplemental_receiver(draft, draw)) {
+                    continue;
+                }
+                PassGraphics pass;
+                if (!model.graphics(draw, pass, failure)) {
+                    return false;
+                }
+                const auto &instance = *draft.materials[draw.material].instance;
+                surface_program(draft, *instance.program, pass);
+                const auto load =
+                    impacts.supplemental_draws++ == 0 ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                if (load == VK_ATTACHMENT_LOAD_OP_CLEAR) {
+                    const auto allocate =
+                        [&](const std::string &id, VkFormat type, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+                        vulkan::ImageDescription desc{draft.frame.extent, type, usage, aspect, draft.frame.samples};
+                        model.plan.resources.emplace_back(id, PassImage{desc, {}}, false, ResourceLifetime::transient);
+                    };
+                    allocate(receiver,
+                        format,
+                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT);
+                    allocate(depth,
+                        VK_FORMAT_D32_SFLOAT,
+                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                        VK_IMAGE_ASPECT_DEPTH_BIT);
+                }
+                pass.fragment = "ff_mark_receiver";
+                pass.state.sample_shading = pass.state.samples != VK_SAMPLE_COUNT_1_BIT;
+                pass.state.depth_test = true;
+                pass.state.depth_write = true;
+                pass.state.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+                pass.state.depth_format = VK_FORMAT_D32_SFLOAT;
+                pass.state.stencil_format = VK_FORMAT_UNDEFINED;
+                pass.state.stencil.reset();
+                pass.state.colors = {{format}};
+                pass.colors = {{receiver, {}, load, {}}};
+                pass.depth = PassDepth{depth, load, 0};
+                if (!model.publish(0, draw, std::move(pass), draw.name + "/mark-receiver", failure)) {
+                    return false;
+                }
+            }
+            if (impacts.supplemental_draws) {
+                impacts.append(model, shaders().at("impact.hlsl"), true);
+            }
+            return true;
+        }
+
+        bool prepass(ModelDraws &model, Terrain &terrain, ImpactDraws &impacts, diagnostics::Failure &failure) {
             std::uint32_t count = 0;
             const auto receiver = model.draft.prefix + "/ff-receiver";
+            std::map<const MaterialProgram *, std::shared_ptr<const std::string>> receiving;
             constexpr auto format = VK_FORMAT_R32G32_SFLOAT;
             const auto allocate = [&]() {
                 vulkan::ImageDescription description{model.draft.frame.extent,
@@ -883,6 +1004,17 @@ namespace qcodex::pipeline::ff {
                     allocate();
                 }
                 ++count;
+                const auto &source = *model.draft.source;
+                if (!impacts.batches.empty() && source.effects &&
+                    world_mark_receiver(*source.effects, source.meshes[draw.mesh])) {
+                    ++impacts.receiver_draws;
+                    auto &code = receiving[&*instance.program];
+                    if (!code) {
+                        code = std::make_shared<const std::string>(
+                            "#define FF_WORLD_MARK_RECEIVER 1\n" + *pass.source.text);
+                    }
+                    pass.source.text = code;
+                }
                 pass.fragment = "ff_prepass";
                 pass.state.sample_shading = pass.state.samples != VK_SAMPLE_COUNT_1_BIT;
 
@@ -917,7 +1049,11 @@ namespace qcodex::pipeline::ff {
         }
 
         /// @brief 保留来源绘制顺序，仅在表面都有局部响应合同时启用分量组合。
-        bool append_opaque(ModelDraws &model, Terrain &terrain, bool &energy_ready, diagnostics::Failure &failure) {
+        bool append_opaque(ModelDraws &model,
+            ImpactDraws &impacts,
+            Terrain &terrain,
+            bool &energy_ready,
+            diagnostics::Failure &failure) {
             auto &draft = model.draft;
             const auto opaque = model.ordered(0);
             const auto separates = [&](const auto &draw) {
@@ -946,11 +1082,16 @@ namespace qcodex::pipeline::ff {
             for (auto &sky : skies) {
                 model.plan.passes.push_back(std::move(sky));
             }
-            if (!prepass(model, terrain, failure)) {
+            if (!prepass(model, terrain, impacts, failure)) {
                 return false;
             }
+            impacts.append(model, shaders().at("impact.hlsl"));
+            if (!append_world_receivers(model, opaque, impacts, failure)) {
+                return false;
+            }
+            std::map<const std::string *, std::shared_ptr<const std::string>> receivers;
             if (terrain.active()) {
-                append_energy_table(model.plan, draft.prefix, draft.source->model_format == "native/fastfile/24");
+                append_energy_table(model.plan, draft.prefix, renderer(draft.frame).legacy_shading);
                 energy_ready = true;
                 terrain.camera(model, false, split ? "" : model.context.hdr_resolve);
             }
@@ -967,14 +1108,30 @@ namespace qcodex::pipeline::ff {
                 const bool uses_receiver = paired(draft, draw);
                 if (instance.program->surface_response && !instance.program->conditional_surface_response) {
                     if (!energy_ready) {
-                        append_energy_table(
-                            model.plan, draft.prefix, draft.source->model_format == "native/fastfile/24");
+                        append_energy_table(model.plan, draft.prefix, renderer(draft.frame).legacy_shading);
                         energy_ready = true;
                     }
-                    surface_program(draft, *instance.program, pass);
+                    surface_program(draft,
+                        *instance.program,
+                        pass,
+                        draft.source->meshes[draw.mesh].dynamic_capacity &&
+                            surface_mode(instance, "instance_response"));
                     bind_lighting(pass, draft, uses_receiver, transmission);
                     if (surface_mode(instance, "self_visibility_components")) {
                         pass.vertex = "ff_visibility_vertex";
+                    }
+                    const bool supplemental = impacts.supplemental_draws && supplemental_receiver(draft, draw);
+                    if ((uses_receiver && impacts.active && !impacts.preview) || supplemental) {
+                        auto &source = receivers[pass.source.text.get()];
+                        if (!source) {
+                            source = std::make_shared<const std::string>(
+                                "#define FF_IMPACT_RECEIVER 1\n" + *pass.source.text);
+                        }
+                        pass.source.text = source;
+                        const auto target = supplemental ? draft.prefix + "/world" : draft.prefix;
+                        pass.bindings.push_back({0, 180, target + "/impact-color"});
+                        pass.bindings.push_back({0, 181, target + "/impact-normal"});
+                        pass.bindings.push_back({0, 182, target + "/impact-surface"});
                     }
                     if (uses_receiver) {
                         pass.bindings.push_back({0, 117, draft.prefix + "/ff-sun-visibility"});
@@ -982,7 +1139,12 @@ namespace qcodex::pipeline::ff {
                         pass.state.sample_shading = pass.state.samples != VK_SAMPLE_COUNT_1_BIT;
                     } else {
                         bind_sun_depth(pass, draft.prefix, draft.frame.sun_cascades, transmission);
-                        pass.fragment = separate ? "ff_opaque" : "ff_direct";
+                        if (supplemental) {
+                            pass.fragment = separate ? "ff_mark_opaque" : "ff_mark_direct";
+                            pass.state.sample_shading = pass.state.samples != VK_SAMPLE_COUNT_1_BIT;
+                        } else {
+                            pass.fragment = separate ? "ff_opaque" : "ff_direct";
+                        }
                     }
                 }
                 if (separate) {
@@ -1007,7 +1169,7 @@ namespace qcodex::pipeline::ff {
         }
 
         /// @brief 单 HDR 消光与其余混合绘制共用距离顺序。第二个源不占可见性附件。
-        bool append_blended(ModelDraws &model, bool energy_ready, diagnostics::Failure &failure) {
+        bool append_blended(ModelDraws &model, bool &energy_ready, diagnostics::Failure &failure) {
             auto &draft = model.draft;
             const bool transmission = has_transmission(draft);
             for (const auto &draw : model.ordered(2)) {
@@ -1019,8 +1181,7 @@ namespace qcodex::pipeline::ff {
                 const auto mode = surface_mode(instance, "extinction_mode");
                 if (mode) {
                     if (!energy_ready) {
-                        append_energy_table(
-                            model.plan, draft.prefix, draft.source->model_format == "native/fastfile/24");
+                        append_energy_table(model.plan, draft.prefix, renderer(draft.frame).legacy_shading);
                         energy_ready = true;
                     }
                     surface_program(draft, *instance.program, pass);
@@ -1081,6 +1242,9 @@ namespace qcodex::pipeline::ff {
             auto code = std::make_shared<std::string>();
             if (frame.auto_exposure) {
                 code->append("#define FF_AUTO_EXPOSURE 1\n");
+                if (frame.asset_meter) {
+                    code->append("#define FF_ASSET_METER 1\n");
+                }
             }
             if (map_sdr) {
                 append_display_lut(plan, prefix, bool(frame.color_grade));
@@ -1145,7 +1309,7 @@ namespace qcodex::pipeline::ff {
             for (auto &effect : scene_effect_passes(frame, prefix)) {
                 plan.passes.push_back(std::move(effect));
             }
-            const bool map_sdr = scene.map_scene && scene.model_format == "native/fastfile/24";
+            const bool map_sdr = scene.map_scene && renderer(frame).map_sdr;
             auto tone = display(plan, prefix, frame, scene, map_sdr);
             if (!frame.continuous_frames) {
                 plan.passes.push_back(std::move(tone));
@@ -1223,14 +1387,14 @@ namespace qcodex::pipeline::ff {
             plan.passes.push_back({prefix + "/ff-store", PassImageCopy{next, previous}});
         }
     }
-    bool build_frame(std::shared_ptr<const SceneGeometry> source_geometry,
+    bool FastfileRenderer::build_frame(std::shared_ptr<const SceneGeometry> source_geometry,
         const PreparedImageUploads &uploads,
         SceneView request,
         std::string prefix,
         SceneDraft &draft,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel,
-        std::shared_ptr<const SceneGeometryRecipe> recipe) {
+        std::shared_ptr<const SceneGeometryRecipe> recipe) const {
 
         if (!source_geometry || !source_geometry->pipeline || source_geometry->pipeline->kind() != Kind::ff ||
             prefix.empty() || !request.extent.width || !request.extent.height) {
@@ -1250,6 +1414,8 @@ namespace qcodex::pipeline::ff {
         draft.prefix = prefix;
         draft.frame = ViewConfiguration(std::move(request));
         auto &frame = draft.frame;
+        // FF 地图只走前向光栅，不要求按光追着色器的固定字节偏移读取静态顶点。
+        draft.share_static_attributes = draft.source->map_scene;
         frame.values.model = draft.source->display_model;
         frame.map_spot_lights = draft.source->map_spot_lights;
         if (!draft.source->light_regions.empty() &&
@@ -1257,8 +1423,8 @@ namespace qcodex::pipeline::ff {
             operation_failure = {"invalid_view", "Incomplete local light regions"};
             return false;
         }
-        // 无环境的独立模型使用受控的参考灯。黑色未受光面不能代表场景适应亮度。
-        frame.auto_exposure = frame.auto_exposure && (draft.source->map_scene || frame.environment);
+        // 独立资产由灯架决定是否测光。地图保留原场景曝光与适应曲线。
+        frame.asset_meter = !draft.source->owns_lighting() && frame.auto_exposure;
         select_scene_effects(frame, *draft.source);
         frame.map_light_profiles = draft.source->map_light_profiles;
         prepare_scene_irradiance(frame, *draft.source);
@@ -1270,6 +1436,9 @@ namespace qcodex::pipeline::ff {
         auto &result = draft.result;
         auto updates = std::make_unique<FrameView>(frame, prefix, result.execution.frame_inputs, draft.source);
         auto &terrain = updates->terrain;
+        auto &quads = updates->quads;
+        auto &models = updates->models;
+        auto &impacts = updates->impacts;
         auto &spot_clips = updates->spot_clips;
         auto &local_shadows = updates->local_shadows;
         auto &dispatches = updates->probe_dispatches;
@@ -1278,6 +1447,9 @@ namespace qcodex::pipeline::ff {
         if (!model.begin(uploads, operation_failure)) {
             return false;
         }
+        models.prepare(draft);
+        quads.prepare(model, uploads);
+        impacts.prepare(model, uploads);
         if (std::ranges::any_of(draft.draws, [&](const auto &draw) {
             return draw.phase == receiver_overlay_phase || camera_composition(*draft.materials[draw.material].instance);
         })) {
@@ -1319,7 +1491,7 @@ namespace qcodex::pipeline::ff {
             if (frame.screen_occlusion) {
                 code.append("\n#define FF_OCCLUSION 1\n");
             }
-            if (draft.source->model_format == "native/fastfile/24") {
+            if (legacy_shading) {
                 code.append("\n#define FF24 1\n");
             }
             append_lighting(code, frame, transmission);
@@ -1329,13 +1501,14 @@ namespace qcodex::pipeline::ff {
             }
         }
         bool energy_ready = false;
-        if (!append_probe_fields(model, shaders().at("probe_field.hlsl"), dispatches, operation_failure) ||
+        if (!append_probe_fields(model, quads, shaders().at("probe_field.hlsl"), dispatches, operation_failure) ||
             !append_sun(model, terrain, spot_clips, operation_failure) ||
             !local_shadows.prepare(model, operation_failure) ||
-            !append_opaque(model, terrain, energy_ready, operation_failure)) {
+            !append_opaque(model, impacts, terrain, energy_ready, operation_failure)) {
             return false;
         }
-        if (frame.screen_occlusion && frame.continuous_frames && result.updates->observations.camera_prepass_draws) {
+        if (frame.screen_occlusion && frame.continuous_frames &&
+            result.updates->observations.camera_prepass_draws.value_or(0) > 0) {
             const auto prior = prefix + "/ff-prior-hdr";
             vulkan::ImageDescription desc{frame.extent,
                 VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -1348,6 +1521,9 @@ namespace qcodex::pipeline::ff {
         passes.push_back(visibility_reconstruction(frame, prefix, draft.grid));
         if (!planner.append_opaque_groups(operation_failure)) {
             return false;
+        }
+        if (quads.has_color) {
+            quads.extinction(model, shaders().at("quad.hlsl"));
         }
         append_volume(model);
         const bool transparent =
@@ -1367,7 +1543,21 @@ namespace qcodex::pipeline::ff {
             !append_blended(model, energy_ready, operation_failure)) {
             return false;
         }
-        if (screen_reflections(draft)) {
+        if (quads.has_color) {
+            if (!energy_ready && std::ranges::any_of(quads.batches, [](const auto &entry) {
+                return entry.second.material.normal != UINT32_MAX && !entry.second.material.rgb_normal;
+            })) {
+                append_energy_table(model.plan, draft.prefix, renderer(draft.frame).legacy_shading);
+            }
+            quads.composite(model,
+                shaders().at("quad.hlsl"),
+                shaders().at("quad_light.hlsl"),
+                grid_capacity(draft) ? std::string_view(shaders().at("light_grid.hlsl")) : std::string_view{});
+        }
+        if (quads.has_offset) {
+            quads.offset(model, shaders().at("quad.hlsl"), shaders().at("displacement.hlsl"));
+        }
+        if (screen_reflections(draft) && result.updates->observations.camera_prepass_draws.value_or(0) > 0) {
             save_reflections(model);
         }
         append_display(model.plan, prefix, frame, *draft.source, transparent);

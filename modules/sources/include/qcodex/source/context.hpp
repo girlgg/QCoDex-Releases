@@ -133,6 +133,10 @@ namespace qcodex::source {
          */
         virtual std::filesystem::path indexed_asset_root(
             const std::filesystem::path &source_path, const std::filesystem::path &first_dependency) const = 0;
+        /// @brief 若目录枚举足以核对全部物理输入，返回 true 并给出可选配对文件路径，空路径表示单文件。
+        virtual bool discovery_inputs(const std::filesystem::path &, std::filesystem::path &) const {
+            return false;
+        }
         /**
          * @brief 执行一次格式识别并准备上下文；调用方不应先调用 accepts 重复识别同一输入。
          * @note unsupported_source 表示头不属于当前适配器，可继续尝试其他格式。

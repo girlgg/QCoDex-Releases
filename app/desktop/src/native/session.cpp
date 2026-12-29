@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include <qcodex/materials/source_materials.hpp>
 #include "about_pane.hpp"
 #include "assembly_pane.hpp"
 #include "catalog_pane.hpp"
@@ -135,6 +136,7 @@ namespace qcodex::desktop {
             std::optional<source::SourceContext> = {},
             std::optional<ModelMaterials::Binding> = {},
             bool original_asset = false);
+        bool open_assembly(const source::Registration &, composition::ModelSource, diagnostics::Failure &);
         bool open_entry(const source::SourceContext &, preview::Request, std::string, diagnostics::Failure &);
         void open_model_material(const source::SourceContext &, const preview::Snapshot &, ModelMaterials::Binding);
         void open_material_program(const materials::ProgramKey &);
@@ -194,6 +196,8 @@ namespace qcodex::desktop {
         CatalogPane::View browser_view = CatalogPane::View::assets;
         std::unique_ptr<ExportPane> exporter;
         std::unique_ptr<DictionaryPane> dictionary;
+        std::shared_ptr<std::atomic_uint64_t> name_epoch = std::make_shared<std::atomic_uint64_t>(1);
+        delegates::Connection name_subscription;
         std::unique_ptr<UpdatePane> updater;
         ToolWindow update_window{"###qcodex.tool.updates"};
         ToolWindow export_window{"###qcodex.tool.model-export"};
@@ -341,7 +345,24 @@ namespace qcodex::desktop {
             context,
             services.materials.shaders,
             std::make_shared<render::DeviceCache>(context),
-            std::make_shared<render::StagingBudget>(services.jobs.memory_budget())};
+            std::make_shared<render::StagingBudget>(services.jobs.memory_budget()),
+            std::make_shared<std::array<render::EnvironmentInput, 6>>(),
+            [this](const preview::LightingOptions &options, diagnostics::Failure &failure) {
+            auto updated = lighting;
+            updated.configuration.lighting = options;
+            updated.configuration.environment_path.reset();
+            if (!services.settings.save(updated, failure)) {
+                return false;
+            }
+            lighting = std::move(updated);
+            empty_view->set_lighting(options);
+            sequence_view->set_lighting(options);
+            secondary->set_lighting(options);
+            for (auto &tab : previews) {
+                tab->view.set_lighting(options);
+            }
+            return true;
+        }};
         preview_graphics.emplace(graphics);
         empty_view = std::make_unique<SceneView>(graphics, language);
         sequence_view = std::make_unique<SceneView>(graphics, language);
@@ -351,8 +372,14 @@ namespace qcodex::desktop {
             sequence_view->set_lighting(*lighting.configuration.lighting);
             secondary->set_lighting(*lighting.configuration.lighting);
         }
-        exporter = std::make_unique<ExportPane>(
-            services.workspace.exports, services.workspace.catalog, services.jobs, language);
+        exporter = std::make_unique<ExportPane>(services.workspace.composition_graph,
+            services.workspace.exports,
+            services.workspace.catalog,
+            services.jobs,
+            language);
+        name_subscription = services.sources.dictionary.changed().Subscribe([epoch = name_epoch] {
+            ++*epoch;
+        });
         dictionary = std::make_unique<DictionaryPane>(services.sources.dictionary,
             services.jobs,
             language,
@@ -366,8 +393,15 @@ namespace qcodex::desktop {
             return &browser->registration()->installation;
         });
         updater = std::make_unique<UpdatePane>(services.jobs, options.data_root, services.diagnostics.version);
-        assembly = std::make_unique<AssemblyPane>(services, [this](preview::Session session) {
-            open_asset(std::move(session));
+        assembly = std::make_unique<AssemblyPane>(services,
+            [this](
+                const source::Registration &source, composition::ModelSource selection, diagnostics::Failure &failure) {
+            return open_assembly(source, std::move(selection), failure);
+        },
+            [this](source::SourceContext installation, application::AssemblySelection selection) {
+            if (exporter->select(std::move(installation), {}, true, std::move(selection))) {
+                export_window.show();
+            }
         });
         model_configuration = std::make_unique<ModelConfigurationPane>(services, [this](preview::Session session) {
             open_asset(std::move(session));
@@ -540,6 +574,7 @@ namespace qcodex::desktop {
         const auto original_asset = request.original_asset;
         for (const auto &existing : previews) {
             if (existing->reference == reference && existing->original_asset == original_asset &&
+                existing->session.matches_dependencies(request.dependency_selections) &&
                 (existing->failure.code.empty() || existing->has_texture())) {
                 current_preview_id = existing->id;
                 opened_preview_id = existing->id;
@@ -557,9 +592,55 @@ namespace qcodex::desktop {
         return true;
     }
 
+    bool NativeSession::State::open_assembly(
+        const source::Registration &source, composition::ModelSource selection, diagnostics::Failure &failure) {
+        preview::CompositionOrigin key{source.installation.identity, source.id, {}, selection};
+        std::string label;
+        std::visit([&](auto &value) {
+            if constexpr (requires { value.display_name; }) {
+                label = std::exchange(value.display_name, {});
+            } else if constexpr (requires { value.base.display_name; }) {
+                label = std::exchange(value.base.display_name, {});
+            }
+        }, key.selection);
+        for (const auto &existing : previews) {
+            const auto &origin = existing->assembly;
+            if (origin && origin->registration == key.registration && origin->identity == key.identity &&
+                origin->selection == key.selection) {
+                current_preview_id = existing->id;
+                opened_preview_id = existing->id;
+                workspace.show(existing->id);
+                return true;
+            }
+        }
+        preview::Session session;
+        if (!application::start_composition_preview(services.workspace.previews,
+                services.workspace.characters,
+                services.workspace.weapons,
+                source.id,
+                source.installation,
+                std::move(selection),
+                session,
+                failure)) {
+            return false;
+        }
+        open_asset(std::move(session), {}, std::move(label), source.installation);
+        previews.back()->assembly = std::move(key);
+        return true;
+    }
+
     void NativeSession::State::open_model_material(
         const source::SourceContext &installation, const preview::Snapshot &model, ModelMaterials::Binding binding) {
         auto request = model.request;
+        if (const auto *document = std::get_if<std::shared_ptr<const composition::ModelDocument>>(&model.source)) {
+            if (!*document || binding.part >= (*document)->parts.size()) {
+                return;
+            }
+            // 组装请求的依赖属于整个配置。材质编辑会话从该部件的完整原始引用重新核验。
+            const auto &part = (*document)->parts[binding.part];
+            request.origin = preview::AssetOrigin{part.asset_ref()};
+            request.dependency_selections.clear();
+        }
         request.configuration.values["lod"] = binding.lod;
         request.inspect_materials = true;
         preview::Session session;
@@ -626,20 +707,27 @@ namespace qcodex::desktop {
             workspace.show(existing->second);
             return;
         }
-        materials::Source source;
-        diagnostics::Failure failure;
-        const bool found = services.materials.compiler->program_source(key, source, failure);
-        auto title = key.program;
-        if (found && !source.segments.empty()) {
-            const auto &path = source.segments.front().origin;
+        auto view = std::make_shared<Inspection::ProgramView>();
+        view->key = key;
+        const auto &compiler = *services.materials.compiler;
+        if (compiler.compose(key, view->program, view->failure) &&
+            compiler.program_source(key, view->original, view->failure)) {
+            compiler.declaration_source(key, view->declaration, view->failure);
+            for (const auto &phase : view->program->phases) {
+                if (phase.name == "main") {
+                    view->page = static_cast<int>(&phase - view->program->phases.data());
+                    break;
+                }
+            }
+        }
+        auto title = key.program.empty() ? key.algorithm : key.program;
+        if (!view->original.segments.empty()) {
+            const auto &path = view->original.segments.front().origin;
             title = path.substr(path.find_last_of('/') + 1);
         }
         const auto id = "shader-" + std::to_string(next_program_document++);
-        if (workspace.add_document(panel_types::material_shader,
-                id,
-                std::move(title),
-                [this, source = std::move(source), failure = std::move(failure)] {
-            inspector->draw_program_source(source, failure, language);
+        if (workspace.add_document(panel_types::material_shader, id, std::move(title), [this, view] {
+            inspector->draw_program_source(*view, language);
         })) {
             program_documents.emplace(key, id);
         }
@@ -732,6 +820,7 @@ namespace qcodex::desktop {
         }
         for (const auto &tab : previews) {
             tab->poll(services.workspace.previews, settings_pane->automatic_images());
+            tab->poll_material_names(services.sources.dictionary, name_epoch->load());
             if (std::exchange(tab->pending_registration, false)) {
                 workspace.hide("render");
                 const auto type = tab->original_asset ? panel_types::original_asset : panel_types::render;
@@ -1255,6 +1344,7 @@ namespace qcodex::desktop {
             Category{View::assets, ui::Icon::list, "ui.AssetPane.asset"},
             Category{View::assembly, ui::Icon::assembly, "ui.AssemblyPane.assembly"},
             Category{View::maps, ui::Icon::map, "ui.AssetPane.map"},
+            Category{View::particles, ui::Icon::sun, "ui.AssetPane.particles"},
             Category{View::ui, ui::Icon::layers, "ui.AssetPane.ui"},
         };
         static_assert(categories.size() == static_cast<std::size_t>(View::count));
@@ -1333,6 +1423,8 @@ namespace qcodex::desktop {
                 ImGuiMod_Ctrl | ImGuiKey_3, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_RouteUnlessBgFocused);
 
             const auto *preview = current_preview();
+            const auto *map_status = preview ? preview->map_status() : nullptr;
+            const auto *map_error = preview ? preview->map_error() : nullptr;
             const bool preview_failed = preview && !preview->failure.code.empty() &&
                 preview->failure.kind != diagnostics::FailureKind::cancelled;
             const auto &catalog_failure = browser->failure(browser_view);
@@ -1340,14 +1432,15 @@ namespace qcodex::desktop {
                 !catalog_failure.code.empty() && catalog_failure.kind != diagnostics::FailureKind::cancelled;
             const bool busy =
                 (preview && preview->preparing() && preview->failure.code.empty()) || browser->busy(browser_view);
-            const auto status = text(preview_failed ? "ui.Main.preview_failed"
-                    : catalog_failed                ? "ui.Main.could_not_load_assets"
-                    : busy                          ? "ui.Main.loading"
-                    : browser->registration()       ? "ui.Main.ready"
-                                                    : "ui.Main.no_catalog");
-            const auto dot_color = busy && !preview_failed && !catalog_failed
+            const auto status = text(preview_failed                              ? "ui.Main.preview_failed"
+                    : catalog_failed                                             ? "ui.Main.could_not_load_assets"
+                    : map_status && (map_error || preview->preparing() || !busy) ? map_status
+                    : busy                                                       ? "ui.Main.loading"
+                    : browser->registration()                                    ? "ui.Main.ready"
+                                                                                 : "ui.Main.no_catalog");
+            const auto dot_color = busy && !preview_failed && !catalog_failed && !map_error
                 ? ImGui::GetColorU32(ImGuiCol_NavCursor)
-                : ui::status_ink(preview_failed || catalog_failed);
+                : ui::status_ink(preview_failed || catalog_failed || map_error);
             draw.AddCircleFilled({pos.x + 15.0F * scale, pos.y + bar_height / 2.0F}, 3.0F * scale, dot_color);
 
             const ImVec2 label_pos{pos.x + 25.0F * scale, pos.y + (bar_height - ImGui::GetFontSize()) / 2.0F};
@@ -1355,6 +1448,11 @@ namespace qcodex::desktop {
             if (label_end > label_pos.x) {
                 draw.PushClipRect(label_pos, {label_end, pos.y + bar_height}, true);
                 draw.AddText(label_pos, ImGui::GetColorU32(ImGuiCol_TextDisabled), status.c_str());
+                if (map_error && !preview_failed && !catalog_failed &&
+                    ImGui::IsMouseHoveringRect(label_pos, {label_end, pos.y + bar_height})) {
+                    ImGui::SetTooltip(
+                        "%s · %s", map_error->code.c_str(), localization::render(map_error->message, language).c_str());
+                }
                 draw.PopClipRect();
             }
             ImGui::PopStyleColor();
@@ -2019,14 +2117,58 @@ namespace qcodex::desktop {
             }
         } else if (request.operation == "desktop.open") {
             const auto id = string_field(arguments, "asset");
-            if (id.empty()) {
-                failure = {"invalid_parameters", "Opening an asset requires its stable identifier"};
+            const auto selection_path = string_field(arguments, "selection");
+            if (id.empty() == selection_path.empty()) {
+                failure = {"invalid_parameters", "Specify either an asset or a preview selection"};
             } else {
                 if (!script_started && browser->querying_assets() && !browser->registration()) {
                     return;
                 }
                 if (!script_started) {
-                    script_started = browser->open_id(id, failure);
+                    std::optional<std::uint32_t> max_edge;
+                    if (const auto *value = field(arguments, "maxEdge")) {
+                        if (!serialization::read_integer_value(*value, max_edge.emplace()) || *max_edge > 16384) {
+                            failure = {"invalid_parameters", "maxEdge must be an integer from 0 to 16384"};
+                            reply(nullptr, &failure);
+                            return;
+                        }
+                    }
+                    std::vector<std::string> dependencies;
+                    if (const auto *array = field(arguments, "dependencyAssets")) {
+                        if (!array->is_array()) {
+                            failure = {"invalid_parameters", "dependencyAssets must be an array of asset identifiers"};
+                            reply(nullptr, &failure);
+                            return;
+                        }
+                        for (const auto &item : array->get<ScriptValue::array_t>()) {
+                            if (!item.is_string() || item.get_string().empty()) {
+                                failure = {
+                                    "invalid_parameters", "dependencyAssets requires nonempty asset identifiers"};
+                                reply(nullptr, &failure);
+                                return;
+                            }
+                            dependencies.push_back(item.get_string());
+                        }
+                    }
+                    if (!selection_path.empty()) {
+                        std::filesystem::path path;
+                        application::PreviewSelection selection;
+                        const auto &registration = browser->registration();
+                        if (max_edge || !dependencies.empty()) {
+                            failure = {"invalid_parameters", "Selection already specifies its model inputs"};
+                        } else if (io::decode_path(selection_path, path, failure) &&
+                            application::read_preview_selection(path, selection, failure)) {
+                            if (!registration || registration->id != selection.registration ||
+                                registration->installation.identity != selection.identity) {
+                                failure = {
+                                    "source_changed", "Select the matching installation before opening a composition"};
+                            } else {
+                                script_started = open_assembly(*registration, std::move(selection.source), failure);
+                            }
+                        }
+                    } else {
+                        script_started = browser->open_id(id, failure, max_edge, dependencies);
+                    }
                     if (script_started) {
                         script_preview_id = opened_preview_id;
                         if (const auto *tab = find_preview(script_preview_id); tab && asynchronous) {
@@ -2121,6 +2263,75 @@ namespace qcodex::desktop {
                     {"pipeline", std::string(pipeline::name(tab->view.current_pipeline()))}, {"submitted", true}});
                 return;
             }
+        } else if (request.operation == "desktop.materials") {
+            const auto target = string_field(arguments, "target");
+            auto *tab = target.empty() ? current_preview() : find_preview(panel_target(target));
+            if (!tab || !tab->snapshot || !tab->view.published_input() ||
+                tab->view.published_input()->snapshot != tab->snapshot || tab->model_materials.parts().empty()) {
+                failure = {"materials_unavailable", "The target has no published model materials"};
+                reply(nullptr, &failure);
+                return;
+            }
+            auto &list = tab->model_materials;
+            using Operation = ModelMaterials::Operation;
+            const auto action = string_field(arguments, "action");
+            std::string opened;
+            if (!action.empty()) {
+                static constexpr std::pair<std::string_view, Operation> operations[] = {
+                    {"visibility", Operation::visibility},
+                    {"isolate", Operation::isolate},
+                    {"highlight", Operation::highlight},
+                    {"reset", Operation::reset},
+                    {"open", Operation::open}};
+                const auto command = std::ranges::find_if(operations, [&](const auto &item) {
+                    return item.first == action;
+                });
+                std::size_t index = 0;
+                const auto *row = field(arguments, "row");
+                if (command == std::end(operations) ||
+                    (command->second != Operation::reset &&
+                        (!row || !serialization::read_integer_value(*row, index) ||
+                            index >= list.materials().size()))) {
+                    failure = {"invalid_parameters", "Expected a material action and valid row"};
+                    reply(nullptr, &failure);
+                    return;
+                }
+                const auto actions = list.apply(command->second, index);
+                const auto before = previews.size();
+                tab->apply_material_actions(actions);
+                if (actions.open) {
+                    if (previews.size() == before) {
+                        failure = {"material_unavailable", "Could not open the bound material"};
+                        reply(nullptr, &failure);
+                        return;
+                    }
+                    opened = opened_preview_id;
+                }
+            }
+            tab->reveal_materials = true;
+            ScriptValue::array_t parts;
+            for (const auto &group : list.parts()) {
+                ScriptValue::array_t rows;
+                for (auto index = group.first; index < group.end; ++index) {
+                    const auto &row = list.materials()[index];
+                    const auto binding = row.current.value_or(row.first);
+                    rows.emplace_back(ScriptValue::object_t{{"row", index},
+                        {"key", row.key},
+                        {"name", row.name},
+                        {"slot", binding.slot},
+                        {"lod", binding.lod},
+                        {"current", row.current.has_value()},
+                        {"visible", list.visible(index)},
+                        {"isolated", list.isolated(index)},
+                        {"highlighted", row.highlighted}});
+                }
+                parts.emplace_back(ScriptValue::object_t{{"part", group.part},
+                    {"asset", group.asset_id},
+                    {"name", group.name},
+                    {"materials", std::move(rows)}});
+            }
+            reply(ScriptValue::object_t{{"parts", std::move(parts)}, {"opened", opened}});
+            return;
         } else if (request.operation == "desktop.view") {
             const auto target = string_field(arguments, "target");
             auto *view = script_view(target);
@@ -2130,6 +2341,17 @@ namespace qcodex::desktop {
                 reply(nullptr, &invalid);
                 return;
             }
+            const auto renderer = string_field(arguments, "renderer");
+            if (field(arguments, "renderer")) {
+                const auto *scene =
+                    view && view->published_input() ? view->published_input()->geometry.scene.get() : nullptr;
+                if (!scene || renderer.empty() || scene->pipeline->resolve_renderer(*scene, renderer).empty()) {
+                    const diagnostics::Failure invalid{
+                        "incompatible_renderer", "Select a renderer available for this scene"};
+                    reply(nullptr, &invalid);
+                    return;
+                }
+            }
             const auto display = string_field(arguments, "surfaceMode");
             if (field(arguments, "surfaceMode") &&
                 (!view || (display != "lit" && display != "wire") || (display == "wire" && !view->wire_available()))) {
@@ -2137,11 +2359,30 @@ namespace qcodex::desktop {
                 reply(nullptr, &invalid);
                 return;
             }
-            std::optional<float> yaw, pitch, zoom, vertical_fov;
+            std::optional<preview::PreparedGeometry::MapFocus> focus;
+            if (const auto *data = field(arguments, "focus")) {
+                std::optional<float> x, y, z, radius;
+                if (!data->is_object() || !optional_number(data->get<ScriptValue::object_t>(), "x", x) ||
+                    !optional_number(data->get<ScriptValue::object_t>(), "y", y) ||
+                    !optional_number(data->get<ScriptValue::object_t>(), "z", z) ||
+                    !optional_number(data->get<ScriptValue::object_t>(), "radius", radius) || !x || !y || !z ||
+                    !radius || *radius <= 0) {
+                    const diagnostics::Failure invalid{
+                        "invalid_parameters", "Expected focus x, y, z and positive radius"};
+                    reply(nullptr, &invalid);
+                    return;
+                }
+                focus = preview::PreparedGeometry::MapFocus{{*x, *y, *z}, *radius};
+            }
+            std::optional<float> yaw, pitch, zoom, vertical_fov, effect_time;
             if (view && optional_number(arguments, "yaw", yaw) && optional_number(arguments, "pitch", pitch) &&
                 optional_number(arguments, "zoom", zoom) &&
                 optional_number(arguments, "verticalFovDegrees", vertical_fov) &&
-                view->set_camera(yaw, pitch, zoom, vertical_fov)) {
+                optional_number(arguments, "effectTimeSeconds", effect_time) &&
+                view->set_camera(yaw, pitch, zoom, vertical_fov, focus, effect_time)) {
+                if (!renderer.empty()) {
+                    view->set_renderer(renderer);
+                }
                 if (!display.empty()) {
                     view->set_display(
                         display == "lit" ? render::SurfaceMode::lit : render::SurfaceMode::wire, view->overlays());
@@ -2239,6 +2480,10 @@ namespace qcodex::desktop {
             }
             const auto *tab = target.empty() ? current_preview() : find_preview(panel_target(target));
             if (phase == "source" && tab && !tab->preparing() && tab->failure.code.empty()) {
+                if (const auto *error = tab->map_error()) {
+                    reply(nullptr, error);
+                    return;
+                }
                 reply(ScriptValue::object_t{{"phase", "source"}, {"generation", tab->snapshot->read_generation}});
                 return;
             }
@@ -2284,13 +2529,113 @@ namespace qcodex::desktop {
                     if ((phase == "upload" && state.uploaded) ||
                         (phase == "frame" && state.complete && state.number > after &&
                             (options.ui.offscreen || state.presented))) {
+                        ScriptValue::array_t levels, mips;
+                        ScriptValue::object_t particles;
+                        for (const auto &[name, value] : state.particles) {
+                            particles.emplace(name, value);
+                        }
+                        const auto &input = view->published_input();
+                        if (input && (input->geometry.scene_source || input->geometry.preview_source) &&
+                            input->geometry.materials && input->geometry.materials->appearance) {
+                            std::array<std::uint64_t, 32> counts{};
+                            for (const auto &slot : input->geometry.materials->appearance->images) {
+                                const auto &image = slot.description;
+                                if (image.map_mip_streamable && image.selected_mip &&
+                                    *image.selected_mip < counts.size()) {
+                                    ++counts[*image.selected_mip];
+                                }
+                            }
+                            for (auto count : counts) {
+                                mips.emplace_back(count);
+                            }
+                            while (!mips.empty() && counts[mips.size() - 1] == 0) {
+                                mips.pop_back();
+                            }
+                        }
+                        for (const auto count : state.visible_by_lod) {
+                            levels.emplace_back(count);
+                        }
+                        const auto reads = input && input->geometry.preview_source
+                            ? input->geometry.preview_source->map_reads
+                            : asset::SourceGeometryPreview::MapReads{};
+                        const auto overlap =
+                            input ? input->geometry.map_overlap : asset::SourceGeometryPreview::MapOverlap{};
+                        std::uint64_t upgraded_slots = 0;
+                        if (input && input->geometry.materials && input->geometry.materials->appearance) {
+                            const auto &images = input->geometry.materials->appearance->images;
+                            for (const auto &[index, lease] : input->image_leases) {
+                                if (lease && index < images.size() && images[index].description.selected_mip == 0) {
+                                    ++upgraded_slots;
+                                }
+                            }
+                        }
+                        const auto hd = tab ? tab->image_report : PreviewTab::ImageReport{};
                         reply(ScriptValue::object_t{{"phase", phase},
+                            {"textureUpgrade",
+                                ScriptValue::object_t{{"taskId", hd.notification},
+                                    {"active", hd.active},
+                                    {"total", hd.total},
+                                    {"updated", hd.updated},
+                                    {"cacheHits", hd.cached},
+                                    {"failed", hd.failed},
+                                    {"downloadBytes", hd.bytes},
+                                    {"publishedBatches", hd.batches},
+                                    {"publishedSlots", upgraded_slots}}},
+                            {"mapReads",
+                                ScriptValue::object_t{{"partitionOpens", reads.partitions},
+                                    {"surfaceOpens", reads.surface_partitions},
+                                    {"partitionHits", reads.partition_hits},
+                                    {"dependencyPages", reads.dependency_pages},
+                                    {"dependencyHits", reads.dependency_hits},
+                                    {"surfaces", reads.surfaces},
+                                    {"reusedSurfaces", reads.reused_surfaces},
+                                    {"indexed", reads.indexed},
+                                    {"measured", reads.measured},
+                                    {"unlocated", reads.unlocated},
+                                    {"missing", reads.missing},
+                                    {"levels", reads.levels},
+                                    {"commonLevels", reads.common_levels},
+                                    {"actualLevels", reads.actual_levels},
+                                    {"substituteLevels", reads.substitute_levels},
+                                    {"reusedLevels", reads.reused_levels},
+                                    {"sharedLevels", reads.shared_levels},
+                                    {"sharedSurfaceBytes", reads.shared_surface_bytes},
+                                    {"sharedModelBytes", reads.shared_model_bytes},
+                                    {"newModelBytes", reads.new_model_bytes},
+                                    {"localGeometryBytes", reads.local_geometry_bytes},
+                                    {"transferEstimate", reads.transfer_bytes},
+                                    {"geometryEstimate", reads.geometry_estimate},
+                                    {"availableLevels", reads.available_levels},
+                                    {"availableBytes", reads.available_bytes},
+                                    {"publishedCommon", overlap.common},
+                                    {"publishedReused", overlap.reused},
+                                    {"publishedSharedBytes", overlap.reused_bytes},
+                                    {"exitedLevels", overlap.retired},
+                                    {"exitedBytes", overlap.retired_bytes},
+                                    {"transferBytes", input ? input->geometry.map_transfer : 0},
+                                    {"admissionBytes", input ? input->geometry.map_estimate : 0},
+                                    {"bytes", reads.bytes},
+                                    {"commonBytes", reads.common_bytes}}},
+                            {"visibleByLod", std::move(levels)},
+                            {"particles", std::move(particles)},
+                            {"mapImagesByMip", std::move(mips)},
+                            {"uploadBytes", state.upload_bytes},
+                            {"deviceReuses", state.device_reuses},
+                            {"reusedMapImages", input ? input->geometry.reused_map_images : 0u},
+                            {"requestedMapImages", input ? input->geometry.requested_map_images : 0u},
                             {"generation", state.generation},
                             {"viewRevision", state.revision},
                             {"frame", state.number},
                             {"viewport", state.viewport},
                             {"pipeline", std::string(pipeline::name(view->current_pipeline()))},
+                            {"renderer", std::string(view->current_renderer())},
+                            {"lightingSource",
+                                input && input->geometry.scene && input->geometry.scene->owns_lighting() ? "scene"
+                                                                                                         : "preview"},
                             {"recordedDisplay", state.recorded_display},
+                            {"drawCalls", state.draw_calls},
+                            {"triangles", state.triangles},
+                            {"computeDispatches", state.compute_dispatches},
                             {"gpuComplete", state.complete},
                             {"presented", state.presented}});
                     }

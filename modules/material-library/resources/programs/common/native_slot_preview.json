@@ -16,6 +16,8 @@
       "iw24_primary_brdf"
     ],
     "param": [
+      { "name": "use_instance_palette", "type": "u32", "default": 0 },
+      { "name": "use_instance_grid", "type": "u32", "default": 0 },
       { "name": "extinction_mode", "type": "u32", "default": 0 },
       { "name": "bind_absorption", "type": "u32", "default": 0 },
       { "name": "bind_optical_thickness", "type": "u32", "default": 0 },
@@ -187,6 +189,7 @@
       },
       { "name": "use_l1_transition", "type": "u32", "default": 0 },
       { "name": "use_l1_detail_mask", "type": "u32", "default": 0 },
+      { "name": "instance_response", "type": "u32", "default": 0 },
       { "name": "use_emission", "type": "u32", "default": 0 },
       { "name": "use_l1_emission", "type": "u32", "default": 0 },
       { "name": "use_l1_tint_mask", "type": "u32", "default": 0 },
@@ -292,6 +295,8 @@
           "ref": "features/cod/surface.json#nog",
           "selector": "use_nog"
         },
+        { "ref": "features/cod/surface.json#instance_palette", "selector": "use_instance_palette" },
+        { "ref": "features/cod/surface.json#instance_grid", "selector": "use_instance_grid" },
         {
           "ref": "features/cod/surface.json#tint_mask",
           "selector": "use_tint_mask"

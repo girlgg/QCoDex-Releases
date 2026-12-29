@@ -33,6 +33,11 @@ namespace qcodex::asset_readers::ff25 {
             }
             assigned.insert(assigned.end(), native_types.begin(), native_types.end());
         };
+        add("particle", {0xb10e2d1eu});
+        result.back().contracts.push_back({"qcodex.preview.input.data", 1});
+        result.back().previewers.push_back("builtin.preview.data");
+        result.back().contracts.push_back({"qcodex.preview.input.record", 1});
+        result.back().previewers.push_back("builtin.preview.record");
         add("scene", {0x02dbd7a1u, 0xf2af5147u});
         result.back().contracts.push_back({"qcodex.preview.input.record", 1});
         result.back().previewers.push_back("builtin.preview.record");

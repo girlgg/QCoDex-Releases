@@ -10,7 +10,7 @@ QCoDex-Cmd.exe update-resources --id <安装ID>
 QCoDex-Cmd.exe remove-resource --id <安装ID>
 ```
 
-`resources` 只读取登记与本进程已发布的发现状态，不扫描游戏目录；`discovered: false` 表示该进程尚未发现该根。首次选择或使用 `--resource` 时只发现目标根；`update-resources` 明确重新发现指定根或全部登记。桌面启动按历史 ID 或登记根恢复已有目录。可恢复的索引提供浏览范围，登记维持 `discovered: false`，直到本进程实际发现来源。无可用索引时执行目标发现和建索引；显式重新加载来源库可发现其他缺失状态。失败刷新保留此前发布值，后续明确刷新会重试；没有永久“已验证”缓存。
+`resources` 只读取登记与本进程已发布的发现状态，不扫描游戏目录；`discovered: false` 表示该进程尚未发现该根。首次选择或使用 `--resource` 时只发现目标根；`update-resources` 明确重新发现指定根或全部登记。桌面启动按历史 ID 或登记根恢复已有目录，随后自动执行当前安装的增量核对。可恢复的索引提供浏览范围，登记维持 `discovered: false`，直到本进程实际发现来源。无可用索引时执行目标发现和建索引；显式重新加载来源库可发现其他缺失状态。失败刷新保留此前发布值，后续明确刷新会重试；没有永久“已验证”缓存。
 
 登记允许目录或 FF/FP 文件输入；文件先确定安装根，再完整发现该根，与重启或刷新使用相同范围。一次性的 `--source <文件>` 仍只选择该文件的来源。离线或目录不可读时仍可列出、移除登记；迁移只读取新根，不要求原根可读。
 
@@ -35,6 +35,8 @@ FF25 图像读取和导出会按完整流键使用同次安装明确发现的兼
 | 位置 | 内容 |
 | --- | --- |
 | `data/qcodex.sqlite3` | 根路径、成功文件索引、资产/名称、词库来源与候选、引用图 |
+| `data/qcodex.sqlite3.names/` | 永久名称索引段，与数据库一起备份 |
+| `data/qcodex.sqlite3.init.lock` | [创建和升级协调锁](catalog-maintenance.md#数据库启动与升级)，无需备份 |
 | `config/` | 窗口/布局、语言、下载、shader、灯光，以及各导出器和预览工厂的配置 |
 | `data/documents/animations/` | 用户动画工程 |
 | `data/downloads/`、`data/cache/` | 下载账本与可重建缓存 |

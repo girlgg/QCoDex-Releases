@@ -90,6 +90,7 @@ namespace qcodex::materials {
                 data.native_preview_omitted,
                 mips,
                 data.native_payload()};
+            request.pixel_owner = data.native_owner();
             render::PreparedImageUpload prepared;
             if (!render::prepare_image_upload(request, prepared, failure, cancel)) {
                 return false;
@@ -173,96 +174,126 @@ namespace qcodex::materials {
         std::string prefix,
         PreparedImageUploads result,
         const std::set<std::uint32_t> *changed,
+        const PreparedImageUploads *donor,
+        const std::map<std::uint32_t, std::uint32_t> &remap,
         PreparedImageUploads &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel) {
         const auto &images = appearance.images;
+        std::map<std::string_view, const render::PassResource *> definitions;
+        if (donor && !remap.empty()) {
+            for (const auto &resource : donor->resources) {
+                if (resource.immutable) {
+                    definitions.emplace(resource.id, &resource);
+                }
+            }
+        }
         std::map<std::pair<std::uint32_t, bool>, std::optional<ResidentTexture>> uploaded;
         std::map<std::pair<std::uint32_t, bool>, asset::DataDiagnostic> upload_failures;
-        for (const auto &mesh : model.meshes) {
-            for (const auto &binding : mesh.instance->bindings) {
-                const auto *input = std::get_if<TextureInput>(&binding.value);
-                if (input && input->texture) {
-                    if ((cancel).stop_requested()) {
-                        operation_failure = diagnostics::cancellation_failure();
-                        return false;
-                    }
+        const auto prepare_texture = [&](const TextureInput *input) {
+            if (input && input->texture) {
+                if ((cancel).stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
 
-                    const auto index = input->texture->value;
-                    if (changed && !changed->contains(index)) {
-                        continue;
-                    }
-                    if (result.sources.contains({index, input->view})) {
-                        continue;
-                    }
-                    if (index >= images.size()) {
-                        operation_failure = invalid(qcodex::localization::message(
-                            "message.image-uploads.material_upload_references_a_missing_image"));
-                        return false;
-                    }
-                    const auto &source = images[index];
-                    const auto &data = source.description;
-                    result.sources.emplace(std::pair{index, input->view},
-                        ImageUploadSource{data.logical_key,
-                            data.source,
-                            data.source_sha256,
-                            {data.width, data.height, data.depth, data.array_layers},
-                            data.internal_format,
-                            data.dxgi_format,
-                            data.mip_count,
-                            data.dimension,
-                            data.selected_mip,
-                            source.diagnostic,
-                            data.diagnostic,
-                            data.native_preview_omitted});
-                    const bool srgb = input->view == material::TextureView::srgb ||
-                        (input->view == material::TextureView::native && source.description.srgb);
-                    const auto key = std::pair{index, srgb};
-                    auto cached = uploaded.find(key);
-                    if (cached == uploaded.end()) {
-                        std::optional<ResidentTexture> resident;
-                        if (source.diagnostic) {
-                            if (source.diagnostic->code == "source_changed" || source.diagnostic->code == "cancelled") {
-                                operation_failure = source.diagnostic->code == "cancelled"
-                                    ? diagnostics::cancellation_failure()
-                                    : diagnostics::Failure{source.diagnostic->code, source.diagnostic->message};
-                                return false;
-                            }
-                            upload_failures.emplace(key, *source.diagnostic);
-                        } else {
-                            Upload upload_value;
-                            diagnostics::Failure upload_failure;
-                            const bool upload = prepare(source.description, srgb, upload_value, upload_failure, cancel);
-                            if (upload) {
-                                auto pending = std::move(upload_value);
-                                const auto id =
-                                    prefix + "/image/" + std::to_string(index) + (srgb ? "/srgb" : "/linear");
-                                pending.resident.resource = id;
-                                render::PassResource resource{id, std::move(pending.image), true};
-                                if (!resource.immutable_image_upload_key(
-                                        pending.resident.immutable_upload_key, operation_failure, cancel)) {
-                                    return false;
-                                }
-                                resident = std::move(pending.resident);
-                                result.resources.push_back(std::move(resource));
-                            } else {
-                                const auto &issue = upload_failure;
-                                if (issue.kind == diagnostics::FailureKind::cancelled ||
-                                    issue.code == "source_changed") {
-                                    operation_failure = issue;
-                                    return false;
-                                }
-                                upload_failures.emplace(key, asset::DataDiagnostic{issue.code, issue.message});
+                const auto index = input->texture->value;
+                if (changed && !changed->contains(index)) {
+                    return true;
+                }
+                if (result.sources.contains({index, input->view})) {
+                    return true;
+                }
+                if (index >= images.size()) {
+                    operation_failure = invalid(qcodex::localization::message(
+                        "message.image-uploads.material_upload_references_a_missing_image"));
+                    return false;
+                }
+                const auto &source = images[index];
+                const auto &data = source.description;
+                result.sources.emplace(std::pair{index, input->view},
+                    ImageUploadSource{data.logical_key,
+                        data.source,
+                        data.source_sha256,
+                        {data.width, data.height, data.depth, data.array_layers},
+                        data.internal_format,
+                        data.dxgi_format,
+                        data.mip_count,
+                        data.dimension,
+                        data.selected_mip,
+                        source.diagnostic,
+                        data.diagnostic,
+                        data.native_preview_omitted});
+                const bool srgb = input->view == material::TextureView::srgb ||
+                    (input->view == material::TextureView::native && source.description.srgb);
+                const auto key = std::pair{index, srgb};
+                auto cached = uploaded.find(key);
+                if (cached == uploaded.end()) {
+                    std::optional<ResidentTexture> resident;
+                    const auto id = prefix + "/image/" + std::to_string(index) + (srgb ? "/srgb" : "/linear");
+                    if (const auto old = remap.find(index); donor && old != remap.end() && !source.diagnostic) {
+                        const auto match = donor->textures.find({old->second, input->view});
+                        if (match != donor->textures.end()) {
+                            const auto saved = definitions.find(match->second.resource);
+                            if (saved != definitions.end()) {
+                                resident = match->second;
+                                resident->resource = id;
+                                result.resources.push_back(*saved->second);
+                                result.resources.back().id = id;
                             }
                         }
-                        cached = uploaded.emplace(key, std::move(resident)).first;
                     }
-                    if (cached->second) {
-                        result.textures.emplace(std::pair{index, input->view}, *cached->second);
-                    } else if (const auto issue = upload_failures.find(key); issue != upload_failures.end()) {
-                        result.diagnostics.push_back({index, input->view, issue->second});
+                    if (source.diagnostic) {
+                        if (source.diagnostic->code == "source_changed" || source.diagnostic->code == "cancelled") {
+                            operation_failure = source.diagnostic->code == "cancelled"
+                                ? diagnostics::cancellation_failure()
+                                : diagnostics::Failure{source.diagnostic->code, source.diagnostic->message};
+                            return false;
+                        }
+                        upload_failures.emplace(key, *source.diagnostic);
+                    } else if (!resident) {
+                        Upload upload_value;
+                        diagnostics::Failure upload_failure;
+                        const bool upload = prepare(source.description, srgb, upload_value, upload_failure, cancel);
+                        if (upload) {
+                            auto pending = std::move(upload_value);
+                            pending.resident.resource = id;
+                            render::PassResource resource{id, std::move(pending.image), true};
+                            if (!resource.immutable_image_upload_key(
+                                    pending.resident.immutable_upload_key, operation_failure, cancel)) {
+                                return false;
+                            }
+                            resident = std::move(pending.resident);
+                            result.resources.push_back(std::move(resource));
+                        } else {
+                            const auto &issue = upload_failure;
+                            if (issue.kind == diagnostics::FailureKind::cancelled || issue.code == "source_changed") {
+                                operation_failure = issue;
+                                return false;
+                            }
+                            upload_failures.emplace(key, asset::DataDiagnostic{issue.code, issue.message});
+                        }
                     }
+                    cached = uploaded.emplace(key, std::move(resident)).first;
                 }
+                if (cached->second) {
+                    result.textures.emplace(std::pair{index, input->view}, *cached->second);
+                } else if (const auto issue = upload_failures.find(key); issue != upload_failures.end()) {
+                    result.diagnostics.push_back({index, input->view, issue->second});
+                }
+            }
+            return true;
+        };
+        for (const auto &mesh : model.meshes) {
+            for (const auto &binding : mesh.instance->bindings) {
+                if (!prepare_texture(std::get_if<TextureInput>(&binding.value))) {
+                    return false;
+                }
+            }
+        }
+        for (const auto &input : model.scene_textures) {
+            if (!prepare_texture(&input)) {
+                return false;
             }
         }
         if ((cancel).stop_requested()) {
@@ -283,7 +314,8 @@ namespace qcodex::materials {
             output = {};
             return true;
         }
-        return prepare_uploads(model, *model.appearance, std::move(prefix), {}, nullptr, output, failure, cancel);
+        return prepare_uploads(
+            model, *model.appearance, std::move(prefix), {}, nullptr, nullptr, {}, output, failure, cancel);
     }
 
     bool prepare_image_changes(const PreparedMaterials &model,
@@ -292,7 +324,9 @@ namespace qcodex::materials {
         std::span<const std::uint32_t> changed,
         PreparedImageUploads &output,
         diagnostics::Failure &failure,
-        std::stop_token cancel) {
+        std::stop_token cancel,
+        const PreparedImageUploads *donor,
+        const std::map<std::uint32_t, std::uint32_t> &remap) {
         const std::set<std::uint32_t> indices(changed.begin(), changed.end());
         auto result = previous;
         std::set<std::string> retired;
@@ -313,6 +347,6 @@ namespace qcodex::materials {
             return indices.contains(entry.image);
         });
         return prepare_uploads(
-            model, appearance, "map-mips", std::move(result), &indices, output, failure, cancel);
+            model, appearance, "map-mips", std::move(result), &indices, donor, remap, output, failure, cancel);
     }
 } // namespace qcodex::materials

@@ -32,9 +32,54 @@ namespace qcodex::memory {
         Policy policy;
         std::mutex mutex, pressure_mutex;
         Statistics stats;
+        std::uint64_t pending = 0;
         std::vector<std::weak_ptr<Reclaimer::Callback>> reclaimers;
         std::map<std::weak_ptr<const void>, std::weak_ptr<const void>, std::owner_less<>> owners;
+        // 每个新所有者通常登记两个别名。按存活规模摊销遍历，避免连续登记时反复检查同一批活对象。
+        std::size_t registrations_until_sweep = 256;
+
+        /// @brief 持有 mutex 时清理失效的弱键。资源退账仍由最后一份租约负责。
+        void sweep_owners() {
+            QCODEX_MEASURE_SCOPE(Memory::SweepOwners);
+            QCODEX_MEASURE_COUNT(Memory::OwnerKeysVisited, owners.size());
+            const auto removed = std::erase_if(owners, [](const auto &item) {
+                return item.first.expired() && item.second.expired();
+            });
+            QCODEX_MEASURE_COUNT(Memory::OwnerKeysRemoved, removed);
+            registrations_until_sweep = (std::max)(std::size_t{256}, owners.size() / 2);
+        }
     };
+    Commitment::Commitment(std::shared_ptr<State> owner) : state(std::move(owner)) {}
+    Commitment::~Commitment() {
+        adjust(0);
+    }
+    bool Commitment::adjust(std::uint64_t bytes, std::uint64_t margin) {
+        const std::lock_guard lock(state->mutex);
+        const auto others = state->pending - pending;
+        if (bytes) {
+            SystemHeadroom room;
+            if (!system_headroom(room)) {
+                QCODEX_MEASURE_COUNT(Memory::CommitmentSampleFailure, 1);
+                return false;
+            }
+            const auto available = (std::min)(room.physical, room.commit);
+            if (margin > available || bytes > available - margin) {
+                QCODEX_MEASURE_QUEUE(Memory::InsufficientHeadroom, available);
+                return false;
+            }
+            if (others > available - margin - bytes) {
+                QCODEX_MEASURE_QUEUE(Memory::CompetingCommitments, others);
+                return false;
+            }
+        }
+        pending = bytes;
+        state->pending = others + bytes;
+        QCODEX_MEASURE_QUEUE(Memory::PendingBytes, state->pending);
+        return true;
+    }
+    std::shared_ptr<Commitment> Budget::commitment() const {
+        return std::shared_ptr<Commitment>(new Commitment(state));
+    }
     struct Lease::Account {
         std::shared_ptr<State> state;
         std::uint64_t bytes = 0, observed = 0;
@@ -221,6 +266,7 @@ namespace qcodex::memory {
             }
         }
         const std::lock_guard lock(state->mutex);
+        state->sweep_owners();
         const auto reclaimed = before > state->stats.reserved ? before - state->stats.reserved : 0;
         state->stats.reclaimed += reclaimed;
         QCODEX_MEASURE_COUNT(Memory::ReclaimedBytes, reclaimed);
@@ -231,6 +277,7 @@ namespace qcodex::memory {
             const std::lock_guard lock(state->mutex);
             if (const auto found = state->owners.find(value); found != state->owners.end()) {
                 if (auto owner = found->second.lock()) {
+                    QCODEX_MEASURE_COUNT(Memory::OwnersReused, 1);
                     return std::shared_ptr<const void>(std::move(owner), value.get());
                 }
             }
@@ -263,9 +310,6 @@ namespace qcodex::memory {
         }
         auto owner = std::make_shared<Owned>(std::move(charge), value);
         const std::lock_guard lock(state->mutex);
-        std::erase_if(state->owners, [](const auto &item) {
-            return item.first.expired() && item.second.expired();
-        });
         // 两个首次登记竞争时只发布一个拥有者；多余租约在锁外随局部对象释放。
         auto &registered = state->owners[value];
         if (auto existing = registered.lock()) {
@@ -273,6 +317,10 @@ namespace qcodex::memory {
         }
         registered = owner;
         state->owners[owner] = owner;
+        QCODEX_MEASURE_COUNT(Memory::OwnersRegistered, 1);
+        if (--state->registrations_until_sweep == 0) {
+            state->sweep_owners();
+        }
         return std::shared_ptr<const void>(std::move(owner), value.get());
     }
 }

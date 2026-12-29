@@ -8,8 +8,15 @@
 #include <variant>
 
 namespace qcodex::preview {
+    /** @brief 组装关系或模型部件的实际读取阶段，保留可本地化的说明。 */
+    struct AssemblyProgress {
+        std::string phase;
+        localization::Text message;
+        std::uint64_t completed = 0;
+        std::optional<std::uint64_t> total;
+    };
     /// @brief 原生读取阶段与单次资源流分别保留各自单位和总量。
-    using ReadProgress = std::variant<asset::StreamProgress, asset::GeometryReadProgress>;
+    using ReadProgress = std::variant<asset::StreamProgress, asset::GeometryReadProgress, AssemblyProgress>;
     using ReadProgressSink = std::function<void(const ReadProgress &)>;
     /**
      * @brief 按值捕获来源和工厂参数的预览请求，材质检查由请求显式指定。

@@ -128,8 +128,28 @@ namespace qcodex::exporting::detail {
             std::string stem,
             std::unique_ptr<Transaction> &operation_output,
             diagnostics::Failure &operation_failure,
-            std::stop_token);
+            std::stop_token,
+            bool connected = false);
         ~Transaction();
+        /// @brief 按来源枚举上次确认的本机块。缓存丢失或卷不支持硬链接时重建。
+        bool begin_blocks(std::string_view source, diagnostics::Failure &);
+        /// @brief 预留相对路径，命中时硬链接已验证的块。调用方仍通过 record 登记并持有 lease。
+        bool block(const std::filesystem::path &,
+            std::string key,
+            std::filesystem::path &,
+            bool &reused,
+            diagnostics::Failure &);
+        /// @brief 工程入口已经包含块清单，沿用文件事务的完整性检查，不额外构造离线清单。
+        bool validate_blocks(diagnostics::Failure &failure) {
+            std::string unused;
+            return prepare_manifest(unused, failure);
+        }
+        bool live() const {
+            return connected;
+        }
+        /// @brief 在接收器确认就绪后复核来源。发送提交后只按实际回执报告结果。
+        bool deliver_live(
+            std::string_view, ProjectReceipt &, diagnostics::Failure &, const std::function<bool()> &recheck);
         bool primary(std::string_view extension,
             std::filesystem::path &operation_output,
             diagnostics::Failure &operation_failure,
@@ -148,6 +168,10 @@ namespace qcodex::exporting::detail {
             std::string_view role,
             diagnostics::Failure &operation_failure,
             std::string metadata_json = "null") override;
+        /// @brief 借用已登记文件的收据，供工程入口文件引用。下次登记前有效。
+        std::span<const ArtifactRecord> recorded_files() const {
+            return artifacts;
+        }
         /// @brief 将所属编码器的已知元数据记录直接编码，再交给普通登记入口核验与记录。
         template<class Metadata>
             requires(!std::is_convertible_v<const Metadata &, std::string_view>)
@@ -178,6 +202,12 @@ namespace qcodex::exporting::detail {
 
     private:
         Transaction() = default;
+        bool connected = false;
+        std::filesystem::path cache_directory;
+        std::map<std::string, std::filesystem::path> cached;
+        std::map<std::filesystem::path, std::string> block_keys;
+        std::set<std::filesystem::path> reused_paths;
+        void retain_blocks(ProjectReceipt &);
         std::filesystem::path root, parent, destination;
         std::string stem;
         std::stop_token stop;

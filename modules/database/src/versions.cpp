@@ -225,6 +225,66 @@ DELETE FROM invalidated_files;DELETE FROM invalidated_versions;
 )sql",
                 operation_failure);
         }
+        /** @brief 新建语言包不会出现在旧来源依赖中，按本次写入的候选键使同目录目标失效。 */
+        bool invalidate_name_lookups(
+            Connection &db, Id file, std::vector<std::filesystem::path> &affected, diagnostics::Failure &failure) {
+            Query matches;
+            if (!matches.prepare(db,
+                    R"sql(
+SELECT DISTINCT l.asset_id,v.root_path,owner.relative_path,f.relative_path
+FROM version_files f
+JOIN versions v ON v.id=f.version_id
+JOIN index_units u ON u.file_id=f.id
+JOIN unit_type_counts t ON t.unit_id=u.id
+CROSS JOIN assets a ON a.unit_id=u.id AND a.type_id=t.type_id
+CROSS JOIN name_lookup_inputs l ON l.type_id=a.type_id AND l.key_domain=a.key_domain AND l.name_key=a.name_key
+JOIN assets root ON root.id=l.asset_id
+JOIN index_units r ON r.id=root.unit_id
+JOIN version_files owner ON owner.id=r.file_id AND owner.version_id=f.version_id
+WHERE f.id=? AND EXISTS(SELECT 1 FROM name_lookup_inputs k WHERE k.type_id=t.type_id)
+)sql",
+                    failure) ||
+                !matches.bind(1, file, failure)) {
+                return false;
+            }
+            std::vector<Id> stale;
+            std::set<std::filesystem::path> paths;
+            sqlite::Step step;
+            while ((step = matches.step(failure)) == sqlite::Step::row) {
+                std::filesystem::path root, owner, input;
+                if (!io::decode_path(matches.text(1), root, failure) ||
+                    !io::decode_path(matches.text(2), owner, failure) ||
+                    !io::decode_path(matches.text(3), input, failure)) {
+                    return false;
+                }
+                if (owner.parent_path() == input.parent_path()) {
+                    stale.push_back(matches.number(0));
+                    paths.insert(root / owner);
+                }
+            }
+            if (step == sqlite::Step::failed) {
+                return false;
+            }
+            if (stale.empty()) {
+                return true;
+            }
+            for (const auto sql : {"DELETE FROM asset_names WHERE language<>'' AND asset_id=?",
+                     "DELETE FROM display_name_details WHERE asset_id=?",
+                     "DELETE FROM asset_name_indices WHERE asset_id=?"}) {
+                Query remove;
+                if (!remove.prepare(db, sql, failure)) {
+                    return false;
+                }
+                for (const auto id : stale) {
+                    if (!remove.bind(1, id, failure) || remove.step(failure) == sqlite::Step::failed ||
+                        !remove.reset(failure)) {
+                        return false;
+                    }
+                }
+            }
+            affected.insert(affected.end(), paths.begin(), paths.end());
+            return true;
+        }
         /** @brief 汇总当前事务实际写入的文件，保持每个文件贡献一次目录修订。 */
         bool summarize_index_batch(Connection &db, diagnostics::Failure &failure) {
             QCODEX_MEASURE_SCOPE(Database::SummarizeIndexBatch);
@@ -534,10 +594,13 @@ WHERE versions.id=changes.version_id;
         storage::Query query;
         if (!query.prepare(*lease.db,
                 R"sql(
-SELECT f.relative_path,u.provider,u.family,u.format_version,u.adapter_revision,iv.root_path,i.relative_path
+SELECT f.relative_path,u.provider,u.family,u.format_version,u.adapter_revision,iv.root_path,i.relative_path,
+ u.reader_revision,coalesce(s.layout_revision,''),
+ EXISTS(SELECT 1 FROM file_dependencies other WHERE other.file_id=f.id AND other.input_slot<>1)
 FROM versions v
 JOIN version_files f ON f.version_id=v.id
 JOIN index_units u ON u.file_id=f.id AND u.source_key=''
+LEFT JOIN source_summaries s ON s.file_id=f.id
 LEFT JOIN file_dependencies d ON d.file_id=f.id AND d.input_slot=1
 LEFT JOIN version_files i ON i.id=d.dependency_file_id
 LEFT JOIN versions iv ON iv.id=i.version_id
@@ -561,8 +624,15 @@ ORDER BY f.relative_path
             if (!io::decode_path(query.text(0), relative, failure)) {
                 return false;
             }
-            IndexedSource source{
-                expected.root / relative, {}, query.text(1), query.text(2), query.text(3), query.text(4)};
+            IndexedSource source{expected.root / relative,
+                {},
+                query.text(1),
+                query.text(2),
+                query.text(3),
+                query.text(4),
+                query.text(7),
+                query.text(8),
+                query.number(9) != 0};
             if (!query.null(5)) {
                 std::filesystem::path dependency_root, dependency_relative;
                 if (!io::decode_path(query.text(5), dependency_root, failure) ||
@@ -1172,7 +1242,8 @@ ORDER BY f.relative_path
             return false;
         }
         storage::Transaction transaction;
-        if (!transaction.begin(db, true, failure) || !storage::ensure_asset_indexes(db, failure, observe) ||
+        if (!transaction.begin(db, true, failure) || !storage::pin_schema(db, failure) ||
+            !storage::ensure_asset_indexes(db, failure, observe) ||
             !storage::rebuild_asset_search(db, failure, observe)) {
             return false;
         }
@@ -1291,7 +1362,7 @@ ORDER BY f.relative_path
             }
         }
         storage::Transaction transaction;
-        if (!transaction.begin(db, true, failure)) {
+        if (!transaction.begin(db, true, failure) || !storage::pin_schema(db, failure)) {
             return false;
         }
         const auto before = sqlite3_total_changes64(db.handle());
@@ -1356,6 +1427,14 @@ ORDER BY f.relative_path
             (!storage::extend_dictionary_variants(db, impl->lease.state->dictionary_rules, failure, stop) ||
                 !storage::summarize_index_batch(db, failure))) {
             return false;
+        }
+        if (changed) {
+            for (std::size_t n = 0; n < files.size(); ++n) {
+                if (files[n]->changed &&
+                    !storage::invalidate_name_lookups(db, indexed_files[n], affected[n], failure)) {
+                    return false;
+                }
+            }
         }
         storage::Query layout;
         if (!layout.prepare(db,

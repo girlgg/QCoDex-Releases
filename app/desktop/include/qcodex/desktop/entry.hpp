@@ -44,6 +44,7 @@ namespace qcodex::sequence {
 namespace qcodex::composition {
     class ICharacters;
     class IWeapons;
+    class ICompositionGraph;
 }
 
 namespace qcodex::desktop {
@@ -87,6 +88,7 @@ namespace qcodex::desktop {
         const sequence::Library &sequences;
         const composition::ICharacters &characters;
         const composition::IWeapons &weapons;
+        const composition::ICompositionGraph &composition_graph;
     };
     /**
      * @brief 桌面会话装配视图，借用业务服务并共享材质准备依赖。

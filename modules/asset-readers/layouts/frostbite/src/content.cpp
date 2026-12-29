@@ -99,17 +99,30 @@ namespace qcodex::asset_readers::frostbite {
         return true;
     }
 
-    bool ContentRead::installation_file_digest(
-        const std::filesystem::path &relative, std::string &digest, diagnostics::Failure &failure) {
+    bool ContentRead::verify_render_image(diagnostics::Failure &failure) {
+        if (cancel.stop_requested()) {
+            failure = diagnostics::cancellation_failure();
+            return false;
+        }
+        if (render_image_verified) {
+            return true;
+        }
         const io::ReadOnlyFile *file;
-        return open(context.asset_root / relative, file, failure) &&
-            crypto::sha256_file(*file, digest, failure, cancel);
+        std::string digest;
+        if (!open(context.asset_root / L"bf6.exe", file, failure) ||
+            !crypto::sha256_file(*file, digest, failure, cancel)) {
+            return false;
+        }
+        if (digest != "45c89fe1d572b51f71c2783e7c3b1409fd6e9f06a3e3054d657d1a7079a01559") {
+            return unavailable_content(
+                failure, "The installed executable has no verified Frostbite render data layout");
+        }
+        render_image_verified = true;
+        return true;
     }
 
-    bool ContentRead::installation_file(const std::filesystem::path &relative,
-        std::size_t limit,
-        Bytes &output,
-        diagnostics::Failure &failure) {
+    bool ContentRead::installation_file(
+        const std::filesystem::path &relative, std::size_t limit, Bytes &output, diagnostics::Failure &failure) {
         const io::ReadOnlyFile *file;
         if (!open(context.asset_root / relative, file, failure)) {
             return false;
@@ -175,6 +188,50 @@ namespace qcodex::asset_readers::frostbite {
             query.cursor = std::move(page.next_cursor);
         } while (query.cursor);
         output = std::move(result);
+        return true;
+    }
+
+    bool ContentRead::layer_world(
+        const asset::AssetRef &owner, Body &result, std::string &uri, diagnostics::Failure &failure) {
+        if (!owner.native_key) {
+            return invalid_content(failure, "BF layer has no source identity");
+        }
+        std::vector<catalog::CatalogEntry> layers;
+        if (!candidates(owner.type_id, *owner.native_key, layers, failure, owner.source_path)) {
+            return false;
+        }
+        const auto layer = std::ranges::find(layers, owner, &catalog::CatalogEntry::ref);
+        if (layer == layers.end()) {
+            failure = {"source_changed", "BF layer is absent from the frozen catalog"};
+            return false;
+        }
+        std::string direct;
+        for (const auto &item : layer->name_evidence) {
+            if (item.kind == asset::NameKind::direct && !item.name.empty()) {
+                if (!direct.empty() && !ascii_equal(direct, item.name)) {
+                    return unavailable_content(failure, "BF layer has conflicting source URIs");
+                }
+                direct = item.name;
+            }
+        }
+        if (direct.empty()) {
+            return unavailable_content(failure, "BF layer has no direct source URI");
+        }
+        catalog::CatalogQuery query;
+        query.source_paths.push_back(owner.source_path);
+        query.type_ids.emplace_back(world_type);
+        std::vector<catalog::CatalogEntry> worlds;
+        if (!lookup(std::move(query), worlds, failure)) {
+            return false;
+        }
+        if (worlds.size() != 1) {
+            return unavailable_content(
+                failure, std::format("BF ocean layer has {} candidate worlds in its TOC", worlds.size()));
+        }
+        if (!occurrence(worlds.front(), result, failure)) {
+            return false;
+        }
+        uri = std::move(direct);
         return true;
     }
 

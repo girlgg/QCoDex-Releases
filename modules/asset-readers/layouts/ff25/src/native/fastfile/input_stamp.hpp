@@ -14,6 +14,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::shared_ptr<const InputStamp> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token = {});
+        bool relation_inputs(asset::RelationInputs &inputs) const override {
+            return inputs.collect(physical->lease);
+        }
         bool verify(diagnostics::Failure &operation_failure) const override;
         const std::string &key() const {
             return stamp_key;

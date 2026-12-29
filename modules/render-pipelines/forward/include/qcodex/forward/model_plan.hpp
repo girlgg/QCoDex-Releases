@@ -10,6 +10,7 @@ namespace qcodex::pipeline {
         std::shared_ptr<const SceneGeometry> source;
         std::string prefix;
         bool ray_geometry = false;
+        bool share_static_attributes = false;
         render::PassPlan inputs;
         std::vector<materials::SceneMaterial> materials;
         std::map<const materials::Instance *, std::size_t> material_ids;
@@ -33,13 +34,17 @@ namespace qcodex::pipeline {
         ScenePlan result;
         std::shared_ptr<const SceneGeometry> source;
         render::ViewConfiguration frame;
+        /// @brief 管线确认静态顶点仅按光栅属性访问，允许合并逐位相同的输入。
+        bool share_static_attributes = false;
         std::string prefix, camera_composition_prefix;
         std::shared_ptr<const SceneGeometryRecipe> recipe;
         std::vector<materials::SceneMaterial> materials;
         std::vector<SceneGeometryRecipe::Draw> draws;
         std::vector<materials::ProcessingGroup> captured_groups;
+        /// @brief 按实例输入通道数区分同一程序的顶点接口。
+        using SurfaceVariants = std::map<std::uint32_t, std::shared_ptr<const std::string>>;
         /// @brief 管线扩展的表面入口按原程序核验反射。键借用本草稿 materials 中的不可变程序。
-        std::map<const materials::MaterialProgram *, std::shared_ptr<const std::string>> surface_sources;
+        std::map<const materials::MaterialProgram *, SurfaceVariants> surface_sources;
         std::array<std::uint32_t, 2> grid{};
         bool stencil = false;
         VkFormat depth_format = VK_FORMAT_UNDEFINED;

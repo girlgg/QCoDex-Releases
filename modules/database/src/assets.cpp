@@ -128,11 +128,11 @@ namespace qcodex::database {
                 for (std::size_t start = 0; start < assets.size(); start += batch_size) {
                     auto batch = assets.subspan(start, std::min(batch_size, assets.size() - start));
                     std::string sql =
-                        "SELECT asset_id,language,name,origin,import_key,(SELECT reader_revision FROM asset_name_indices i WHERE i.asset_id=asset_names.asset_id) FROM asset_names WHERE asset_id IN (";
+                        "SELECT a.id,n.language,n.name,n.origin,n.import_key,i.reader_revision,n.asset_id FROM assets a LEFT JOIN asset_names n ON n.asset_id=a.id LEFT JOIN asset_name_indices i ON i.asset_id=a.id WHERE a.id IN (";
                     for (std::size_t i = 0; i < batch.size(); ++i) {
                         sql += i ? ",?" : "?";
                     }
-                    sql += ") ORDER BY asset_id,language,name,origin,import_key";
+                    sql += ") ORDER BY a.id,n.language,n.name,n.origin,n.import_key";
                     Query query;
                     if (!query.prepare(db, sql, failure)) {
                         return false;
@@ -152,9 +152,11 @@ namespace qcodex::database {
                         if (step == sqlite::Step::done) {
                             break;
                         }
-                        targets.at(query.number(0))
-                            ->names.push_back({query.text(1), query.text(2), query.text(3), query.text(4)});
-                        targets.at(query.number(0))->display_reader_revision = query.text(5);
+                        auto &asset = *targets.at(query.number(0));
+                        asset.display_reader_revision = query.text(5);
+                        if (query.number(6)) {
+                            asset.names.push_back({query.text(1), query.text(2), query.text(3), query.text(4)});
+                        }
                     }
                     std::string detail_sql =
                         "SELECT asset_id,language,text,lookup_key,source_path,source_revision,ordinal,error_code,error_message FROM display_name_details WHERE asset_id IN (";
@@ -243,7 +245,7 @@ namespace qcodex::database {
             // 文本谓词沿用词库解析视图；详情在基础行读取后按本批复合键解析，
             // 避免相关聚合子查询为整份词库建立临时索引。
             const std::string dictionary_key =
-                " FROM effective_dictionary WHERE source_id=?1 AND key_domain=a.key_domain AND name_key=a.name_key)";
+                " FROM effective_dictionary WHERE source_id=0 AND ?1>=0 AND key_domain=a.key_domain AND name_key=a.name_key)";
             const std::string dictionary_name = "(SELECT " + effective_name_expression() + dictionary_key;
             const std::string columns =
                 "a.id,u.file_id,a.ordinal,a.type_id,a.native_key,a.key_domain,a.name_key,a.locator,u.provider,u.family,u.format_version,u.adapter_revision,u.reader_revision,u.revision,u.format,u.source_key,u.object_revision,v.root_path,f.relative_path,t.display_name,c.provider,c.format,c.version,u.native_ordinal";
@@ -376,6 +378,16 @@ namespace qcodex::database {
                 where += ')';
                 type_predicate = where.substr(start);
             }
+            // 汇总表只有来源和类型，估算上界时不能拼接依赖资产行号的关系过滤。
+            const auto estimate_scope = where;
+            if (request.hide_empty_assemblies) {
+                where += " AND NOT EXISTS(SELECT 1 FROM assembly_browser r WHERE r.root_asset_id=a.id "
+                         "AND r.revision=2 AND r.status='no_assembly')";
+            }
+            if (request.missing_roster) {
+                where +=
+                    " AND NOT EXISTS(SELECT 1 FROM assembly_browser r WHERE r.root_asset_id=a.id AND r.revision=2)";
+            }
             const auto text_scope = where;
             bool broad_candidates = false;
             std::vector<SearchNode> expression = request.expression;
@@ -414,7 +426,11 @@ namespace qcodex::database {
                 special_predicates.push_back(std::move(predicate));
             }
             std::vector<std::string> candidate_tables(text_parameters.size());
-            const auto text_predicate = [&](bool candidates) {
+            const bool assembly_text = !request.assembly_name_language.empty() &&
+                std::ranges::any_of(special_predicates, [](const auto &predicate) {
+                return predicate.empty();
+            });
+            const auto text_predicate = [&](bool candidates, bool labels) {
                 std::vector<std::string> predicates;
                 std::size_t term = 0;
                 for (const auto &node : expression) {
@@ -429,7 +445,8 @@ namespace qcodex::database {
                                 "(" + p + " IS NOT NULL AND a.id IN (SELECT id FROM temp." + table + "))");
                         } else {
                             predicates.push_back("(COALESCE(a.native_key LIKE " + p + " ESCAPE '\\',0) OR COALESCE(" +
-                                dictionary_name + " LIKE " + p +
+                                (labels ? "(SELECT name FROM temp.search_labels WHERE id=a.id)" : dictionary_name) +
+                                " LIKE " + p +
                                 " ESCAPE '\\',0) OR EXISTS(SELECT 1 FROM asset_names n WHERE n.asset_id=a.id AND n.name LIKE " +
                                 p + " ESCAPE '\\'))");
                         }
@@ -443,7 +460,7 @@ namespace qcodex::database {
                 }
                 return predicates.empty() ? std::string{} : " AND (" + predicates.back() + ")";
             };
-            where += text_predicate(false);
+            where += text_predicate(false, assembly_text);
             const auto bind = [&](Query &q, diagnostics::Failure &bind_failure, bool include_text = true) {
                 if (!q.bind(1, request.dictionary_source, bind_failure)) {
                     return false;
@@ -557,6 +574,83 @@ namespace qcodex::database {
                 }
                 return true;
             };
+            const auto key_join = request.identities
+                ? " FROM assets a CROSS JOIN index_units u ON u.id=a.unit_id CROSS JOIN version_files f ON f.id=u.file_id "
+                : " FROM assets a JOIN index_units u ON u.id=a.unit_id JOIN version_files f ON f.id=u.file_id ";
+            const bool assembly_page = !request.assembly_name_language.empty();
+            std::shared_ptr<const AssemblyOrder> order;
+            std::optional<AssemblyScope> scope;
+            if (assembly_page && state && expression.empty() && !request.file && !request.unit_key &&
+                !request.ordinals && !request.files && !request.relative_paths &&
+                request.excluded_relative_paths.empty() && !request.key_domain && !request.name_key &&
+                !request.identity && !request.identities && !request.native_hash && !request.native_key &&
+                !request.missing_roster && !request.directory) {
+                scope.emplace(view,
+                    request.version,
+                    request.dictionary_source,
+                    request.path_prefix,
+                    request.assembly_name_language,
+                    request.hide_empty_assemblies,
+                    request.type_ids,
+                    request.character_types);
+                const std::lock_guard lock(state->search_mutex);
+                if (const auto found = state->assembly_orders.find(*scope); found != state->assembly_orders.end()) {
+                    order = found->second;
+                }
+            }
+            const auto prepare_labels = [&] {
+                QCODEX_MEASURE_SCOPE(Database::ResolveSearchNames);
+                // 先按目录和类型缩小范围，再按页详情的同一规则批量反查二进制词库。
+                // 仅在本连接本次查询使用，不将名称写回资产，也不枚举整个词库。
+                Query roots, insert;
+                if (!db.execute(
+                        "CREATE TEMP TABLE IF NOT EXISTS search_labels(id INTEGER PRIMARY KEY,name TEXT NOT NULL);DELETE FROM temp.search_labels",
+                        operation_failure) ||
+                    !roots.prepare(db,
+                        "SELECT a.id,a.key_domain,a.name_key" + std::string(key_join) + text_scope +
+                            " AND a.key_domain IS NOT NULL AND a.name_key IS NOT NULL",
+                        operation_failure) ||
+                    !bind(roots, operation_failure, false) ||
+                    !insert.prepare(db, "INSERT INTO temp.search_labels VALUES(?,?)", operation_failure)) {
+                    return false;
+                }
+                std::vector<Asset> batch;
+                for (;;) {
+                    const auto step = roots.step(operation_failure);
+                    if (step == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (step == sqlite::Step::row) {
+                        auto &root = batch.emplace_back();
+                        root.id = roots.number(0);
+                        root.key_domain = roots.text(1);
+                        root.name_key = roots.number(2);
+                        if (batch.size() < 256) {
+                            continue;
+                        }
+                    }
+                    if (!read_dictionary_names(db, batch, request.dictionary_source, operation_failure)) {
+                        return false;
+                    }
+                    for (const auto &root : batch) {
+                        if (root.dictionary_name &&
+                            (!insert.bind(1, root.id, operation_failure) ||
+                                !insert.bind(2, root.dictionary_name->name, operation_failure) ||
+                                insert.step(operation_failure) != sqlite::Step::done ||
+                                !insert.reset(operation_failure))) {
+                            return false;
+                        }
+                    }
+                    if (step == sqlite::Step::done) {
+                        break;
+                    }
+                    batch.clear();
+                }
+                return true;
+            };
+            if (assembly_page && !order && !prepare_labels()) {
+                return false;
+            }
             std::vector<bool> key_restricted;
             for (const auto &node : expression) {
                 key_restricted.push_back(node.kind == SearchNode::Kind::term ? bool(node.identity || node.native_hash)
@@ -568,21 +662,21 @@ namespace qcodex::database {
             // 小范围仍从来源/类型索引读取；宽范围包含搜索先扫描紧凑的覆盖索引，
             // 避免对每个资产随机探测词库和名称证据。短 ASCII 输入通常匹配密集，保留可提前停止的路径。
             // 这里只估算候选规模，不计算文本匹配总数。
-            if (!expression.empty() && !key_restricted.back() &&
-                (request.count_only ||
-                    std::ranges::all_of(expression,
-                        [](const auto &node) {
+            bool narrow_search = false;
+            const bool allow_broad_search = request.count_only || std::ranges::all_of(expression, [](const auto &node) {
                 return node.kind != SearchNode::Kind::term || node.text.size() >= 3;
-            })) &&
-                !request.file && !request.files && !request.identity && !request.identities && !request.native_hash &&
-                !request.native_key && !request.key_domain && !request.name_key && !request.ordinals) {
+            });
+            if (!assembly_page && !expression.empty() && !key_restricted.back() &&
+                (allow_broad_search || !request.type_ids.empty()) && !request.file && !request.files &&
+                !request.identity && !request.identities && !request.native_hash && !request.native_key &&
+                !request.key_domain && !request.name_key && !request.ordinals) {
                 std::uint64_t scoped_assets;
                 {
                     // 先结束估算语句。同一冻结连接再次查询时，后续需要重建 TEMP 候选表。
                     Query scope_count;
                     if (!scope_count.prepare(db,
                             "SELECT COALESCE(sum(a.assets),0) FROM unit_type_counts a JOIN index_units u ON u.id=a.unit_id JOIN version_files f ON f.id=u.file_id" +
-                                text_scope,
+                                estimate_scope,
                             operation_failure) ||
                         !bind(scope_count, operation_failure, false) ||
                         scope_count.step(operation_failure) != sqlite::Step::row) {
@@ -590,7 +684,13 @@ namespace qcodex::database {
                     }
                     scoped_assets = scope_count.number(0);
                 }
-                if (scoped_assets > 4096) {
+                if (scoped_assets <= 4096) {
+                    if (!prepare_labels()) {
+                        return false;
+                    }
+                    narrow_search = true;
+                    where = text_scope + text_predicate(false, true);
+                } else if (allow_broad_search) {
                     QCODEX_MEASURE_SCOPE(Database::SearchCandidates);
                     // 宽范围先从共享文本索引定位候选，词库键在当前快照内解析。
                     // 资产 ID 在 TEMP 主键去重；人工选择和未解析歧义仍沿用词库规则。
@@ -675,19 +775,90 @@ namespace qcodex::database {
                         }
                         candidate_tables[term - 1] = table;
                     }
-                    where = text_scope + text_predicate(true);
+                    where = text_scope + text_predicate(true, false);
+                }
+            }
+            if (assembly_page && !order) {
+                // 在指定来源内按完整角色键分组。命中任一别名就选中整组，分页和计数共用同一代表。
+                std::string character = "0";
+                if (!request.character_types.empty()) {
+                    character = "a.type_id IN (";
+                    for (std::size_t i = 0; i < request.character_types.size(); ++i) {
+                        if (i) {
+                            character += ",";
+                        }
+                        character += "?" + std::to_string(parameter + i);
+                    }
+                    character += ")";
+                }
+                const auto language = request.assembly_name_language == "zh-CN" ? "zh" : "en";
+                const auto sql =
+                    std::string(
+                        "WITH candidates AS (SELECT a.id,a.type_id,f.relative_path,f.id AS file,a.ordinal,CASE WHEN ") +
+                    character + " THEN coalesce(l.group_key,a.id) ELSE a.id END AS g,(1" + text_predicate(false, true) +
+                    ") AS hit,min(coalesce(l." + language +
+                    ",4),CASE WHEN a.id IN (SELECT id FROM temp.search_labels) THEN 2 ELSE 4 END) AS priority" +
+                    key_join + " LEFT JOIN assembly_listing l ON l.root_asset_id=a.id " + text_scope +
+                    "), ranked AS (SELECT *,first_value(id) OVER (PARTITION BY type_id,g ORDER BY priority,"
+                    "relative_path COLLATE NOCASE,file,ordinal,id) AS representative,max(hit) OVER (PARTITION BY type_id,g) AS matched FROM candidates) "
+                    "SELECT id,representative,type_id,CASE WHEN id<>representative THEN (SELECT lower(hex(substr(locator,1,32))) FROM assets WHERE assets.id=ranked.id) END "
+                    "FROM ranked WHERE matched ORDER BY priority,relative_path COLLATE NOCASE,file,ordinal,id";
+                Query groups;
+                if (!groups.prepare(db, sql, operation_failure) || !bind(groups, operation_failure)) {
+                    return false;
+                }
+                int index = parameter;
+                for (const auto &type : request.character_types) {
+                    if (!groups.bind(index++, type, operation_failure)) {
+                        return false;
+                    }
+                }
+                auto computed = std::make_shared<AssemblyOrder>();
+                std::size_t bytes = sizeof(AssemblyOrder);
+                for (;;) {
+                    const auto row = groups.step(operation_failure);
+                    if (row == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (row == sqlite::Step::done) {
+                        break;
+                    }
+                    const auto id = groups.number(0);
+                    const auto root = groups.number(1);
+                    if (id == root) {
+                        computed->roots.push_back(id);
+                        ++computed->counts[groups.text(2)];
+                    } else {
+                        computed->members[root].push_back(groups.text(3));
+                        bytes += 192;
+                    }
+                }
+                order = computed;
+                if (scope) {
+                    bytes += computed->roots.capacity() * sizeof(Id) + computed->counts.size() * 128;
+                    if (!state->memory->manage(computed, bytes, operation_failure)) {
+                        return false;
+                    }
+                    const std::lock_guard lock(state->search_mutex);
+                    if (state->assembly_orders.size() >= 4) {
+                        state->assembly_orders.clear();
+                    }
+                    state->assembly_orders[*scope] = order;
                 }
             }
             AssetPage result;
-            const bool fine = request.identity || request.identities || request.native_hash || request.native_key ||
-                request.key_domain || request.name_key || request.ordinals || !expression.empty();
+            const bool fine = !request.assembly_name_language.empty() || request.hide_empty_assemblies ||
+                request.missing_roster || request.identity || request.identities || request.native_hash ||
+                request.native_key || request.key_domain || request.name_key || request.ordinals || !expression.empty();
             const bool source_counts = !fine && !request.unit_key && request.type_ids.empty();
-            // locator 批次已限定候选；从资产身份索引起步，避免连接顺序把每批变成全版本扫描。
-            const auto key_join = request.identities
-                ? " FROM assets a CROSS JOIN index_units u ON u.id=a.unit_id CROSS JOIN version_files f ON f.id=u.file_id "
-                : " FROM assets a JOIN index_units u ON u.id=a.unit_id JOIN version_files f ON f.id=u.file_id ";
             result.matched_exact = request.summarize || request.count_by_type;
-            if (request.count_by_type) {
+            if (order) {
+                result.matched_exact = true;
+                result.matched = order->roots.size();
+                if (request.count_by_type) {
+                    result.type_counts.assign(order->counts.begin(), order->counts.end());
+                }
+            } else if (request.count_by_type) {
                 QCODEX_MEASURE_SCOPE(Database::ExactCount);
                 Query counts;
                 const auto sql = fine
@@ -730,7 +901,9 @@ namespace qcodex::database {
                 operation_output = std::move(result);
                 return true;
             }
-            const bool indexed = fine || (!request.type_ids.empty() && request.summarize && result.matched <= 4096);
+            const bool sparse =
+                result.matched_exact ? result.matched <= 4096 : request.known_matches && *request.known_matches <= 4096;
+            const bool indexed = fine || (!request.type_ids.empty() && sparse);
             const std::string direction = request.reverse ? " DESC" : " ASC";
             std::vector<Id> selected;
             const auto wanted = std::uint64_t(request.limit) + 1;
@@ -743,10 +916,14 @@ namespace qcodex::database {
                         ? unmentioned[node.left] && unmentioned[node.right]
                         : unmentioned[node.left] || unmentioned[node.right]);
             }
-            const bool streaming = !expression.empty() &&
+            const bool streaming = !narrow_search && request.assembly_name_language.empty() && !expression.empty() &&
                 (unmentioned.back() || broad_candidates ||
                     (expression.size() == 1 && expression.front().text.size() < 3));
-            if (streaming) {
+            if (order) {
+                const auto begin = std::min<std::uint64_t>(request.offset, order->roots.size());
+                const auto end = std::min<std::uint64_t>(begin + wanted, order->roots.size());
+                selected.assign(order->roots.begin() + begin, order->roots.begin() + end);
+            } else if (streaming) {
                 QCODEX_MEASURE_SCOPE(Database::StreamingPage);
                 Query files;
                 std::string file_seek;
@@ -813,6 +990,46 @@ namespace qcodex::database {
                     }
                     offset = 0;
                 }
+            } else if (!request.reference_keys.empty()) {
+                QCODEX_MEASURE_SCOPE(Database::ReferenceWindow);
+                // 以小键表驱动索引查找，名称与原生键逐对相交，不能把两列分别展开成 IN。
+                std::string sql = "WITH wanted_keys(slot,k,n) AS (VALUES ";
+                for (std::size_t i = 0; i < request.reference_keys.size(); ++i) {
+                    if (i) {
+                        sql += ',';
+                    }
+                    const auto key = param();
+                    sql += "(" + std::to_string(i) + "," + key + "," + param() + ")";
+                }
+                sql += ") SELECT a.id FROM wanted_keys w CROSS JOIN assets a "
+                       "CROSS JOIN index_units u ON u.id=a.unit_id CROSS JOIN version_files f ON f.id=u.file_id " +
+                    where +
+                    " AND a.name_key=w.k AND a.native_key COLLATE NOCASE=w.n "
+                    "ORDER BY w.slot,f.relative_path COLLATE NOCASE,f.id,a.ordinal LIMIT ?" +
+                    std::to_string(parameter);
+                Query ids;
+                if (!ids.prepare(db, sql, operation_failure) || !bind(ids, operation_failure)) {
+                    return false;
+                }
+                int slot = parameter - static_cast<int>(2 * request.reference_keys.size());
+                for (const auto &[key, native] : request.reference_keys) {
+                    if (!ids.bind(slot++, key, operation_failure) || !ids.bind(slot++, native, operation_failure)) {
+                        return false;
+                    }
+                }
+                if (!ids.bind(parameter, wanted, operation_failure)) {
+                    return false;
+                }
+                for (;;) {
+                    const auto row = ids.step(operation_failure);
+                    if (row == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (row == sqlite::Step::done) {
+                        break;
+                    }
+                    selected.push_back(ids.number(0));
+                }
             } else if (indexed) {
                 QCODEX_MEASURE_SCOPE(Database::IndexedPage);
                 std::string seek;
@@ -827,30 +1044,48 @@ namespace qcodex::database {
                     limit_parameter += 2;
                 }
                 Query ids;
-                if (!ids.prepare(db,
-                        "SELECT a.id" + std::string(key_join) + where + seek +
-                            " ORDER BY f.relative_path COLLATE NOCASE" + direction + ",f.id" + direction +
-                            ",a.ordinal" + direction + " LIMIT ?" + std::to_string(limit_parameter) +
-                            (request.position ? "" : " OFFSET ?" + std::to_string(limit_parameter + 1)),
-                        operation_failure) ||
-                    !bind(ids, operation_failure) ||
-                    (request.position &&
-                        (!ids.bind(parameter, request.position->file, operation_failure) ||
-                            !ids.bind(parameter + 1, request.position->ordinal, operation_failure))) ||
-                    !ids.bind(limit_parameter, wanted, operation_failure) ||
-                    (!request.position && !ids.bind(limit_parameter + 1, request.offset, operation_failure))) {
-                    return false;
-                }
-                for (;;) {
-                    const auto row = ids.step(operation_failure);
-                    if (row == sqlite::Step::failed) {
+                const auto cache_misses = [&] {
+                    int current = 0, high = 0;
+                    if (measurement::detail::recording.load(std::memory_order_relaxed)) {
+                        sqlite3_db_status(db.handle(), SQLITE_DBSTATUS_CACHE_MISS, &current, &high, 0);
+                    }
+                    return static_cast<unsigned>(current);
+                };
+                const auto before = cache_misses();
+                {
+                    QCODEX_MEASURE_SCOPE(Database::PagePrepareBind);
+                    if (!ids.prepare(db,
+                            "SELECT a.id" + std::string(key_join) + where + seek + " ORDER BY " +
+                                "f.relative_path COLLATE NOCASE" + direction + ",f.id" + direction + ",a.ordinal" +
+                                direction + " LIMIT ?" + std::to_string(limit_parameter) +
+                                (request.position ? "" : " OFFSET ?" + std::to_string(limit_parameter + 1)),
+                            operation_failure) ||
+                        !bind(ids, operation_failure) ||
+                        (request.position &&
+                            (!ids.bind(parameter, request.position->file, operation_failure) ||
+                                !ids.bind(parameter + 1, request.position->ordinal, operation_failure))) ||
+                        !ids.bind(limit_parameter, wanted, operation_failure) ||
+                        (!request.position && !ids.bind(limit_parameter + 1, request.offset, operation_failure))) {
                         return false;
                     }
-                    if (row == sqlite::Step::done) {
-                        break;
-                    }
-                    selected.push_back(ids.number(0));
                 }
+                {
+                    QCODEX_MEASURE_SCOPE(Database::PageStep);
+                    for (;;) {
+                        const auto row = ids.step(operation_failure);
+                        if (row == sqlite::Step::failed) {
+                            return false;
+                        }
+                        if (row == sqlite::Step::done) {
+                            break;
+                        }
+                        selected.push_back(ids.number(0));
+                    }
+                }
+                QCODEX_MEASURE_QUEUE(Database::PageMisses, cache_misses() - before);
+                QCODEX_MEASURE_QUEUE(
+                    Database::PageReprepare, sqlite3_stmt_status(ids.handle(), SQLITE_STMTSTATUS_REPREPARE, 0));
+                QCODEX_MEASURE_QUEUE(Database::PageSort, sqlite3_stmt_status(ids.handle(), SQLITE_STMTSTATUS_SORT, 0));
             } else {
                 QCODEX_MEASURE_SCOPE(Database::SourceOrderedPage);
                 // 先按来源和单元的有序索引推进，最多物化本页候选；详情不参与全源排序。
@@ -977,6 +1212,13 @@ namespace qcodex::database {
                     operation_failure = {"source_changed", "Selected page changed before its details were read"};
                     return false;
                 }
+                if (order) {
+                    for (auto &asset : result.assets) {
+                        if (const auto found = order->members.find(asset.id); found != order->members.end()) {
+                            asset.assembly_sources = found->second;
+                        }
+                    }
+                }
                 if (request.include_details &&
                     !read_names(db, result.assets, request.dictionary_source, operation_failure)) {
                     return false;
@@ -1062,6 +1304,42 @@ namespace qcodex::database {
             return true;
         }
     } // namespace storage
+    std::vector<std::uint8_t> AssetRepository::native_artifact(
+        NativeKind kind, std::string_view slot, std::stop_token stop) const {
+        storage::Lease lease;
+        diagnostics::Failure failure;
+        storage::Query q;
+        if (!lease.acquire(state, failure, stop) ||
+            !q.prepare(*lease.db,
+                "SELECT payload FROM native_artifacts WHERE kind=? AND slot=? AND length(payload)<=4194304",
+                failure) ||
+            !q.bind(1, static_cast<int>(kind), failure) || !q.bind(2, slot, failure) ||
+            q.step(failure) != sqlite::Step::row) {
+            return {};
+        }
+        return q.bytes(0);
+    }
+    bool AssetRepository::store_native_artifacts(
+        NativeKind kind, std::span<const std::pair<std::string, std::string>> records, std::stop_token stop) const {
+        storage::Write write;
+        diagnostics::Failure failure;
+        storage::Query q;
+        if (!write.begin(state, failure, stop) ||
+            !q.prepare(write.db(),
+                "INSERT INTO native_artifacts(kind,slot,payload) VALUES(?,?,?) ON CONFLICT(kind,slot) DO UPDATE SET payload=excluded.payload",
+                failure)) {
+            return false;
+        }
+        for (const auto &[slot, payload] : records) {
+            if (stop.stop_requested() || !q.bind(1, static_cast<int>(kind), failure) || !q.bind(2, slot, failure) ||
+                !q.blob(
+                    3, std::span(reinterpret_cast<const std::uint8_t *>(payload.data()), payload.size()), failure) ||
+                q.step(failure) != sqlite::Step::done || !q.reset(failure)) {
+                return false;
+            }
+        }
+        return write.commit(failure);
+    }
     bool AssetRepository::query(const AssetQuery &query,
         AssetPage &operation_output,
         diagnostics::Failure &operation_failure,
@@ -1308,6 +1586,14 @@ namespace qcodex::database {
         bool changed = false;
         std::vector<Id> changed_ids;
         std::set<Id> changed_files;
+        storage::Query existing_lookups, clear_lookups, lookup;
+        if (!existing_lookups.prepare(write.db(),
+                "SELECT type_id,key_domain,name_key FROM name_lookup_inputs WHERE asset_id=?",
+                operation_failure) ||
+            !clear_lookups.prepare(write.db(), "DELETE FROM name_lookup_inputs WHERE asset_id=?", operation_failure) ||
+            !lookup.prepare(write.db(), "INSERT INTO name_lookup_inputs VALUES(?,?,?,?)", operation_failure)) {
+            return false;
+        }
         std::map<const std::vector<NameInput> *, std::set<std::pair<Id, std::string>>> shared_dependencies;
         const bool file_only =
             !readiness.empty() && !expected_inputs && std::ranges::all_of(updates, [](const NameUpdate &update) {
@@ -1493,6 +1779,45 @@ namespace qcodex::database {
                     ready.step(operation_failure) == sqlite::Step::failed || !ready.reset(operation_failure)) {
                     return false;
                 }
+                using Lookup = std::tuple<std::string, std::string, std::uint64_t>;
+                std::set<Lookup> old_keys, new_keys;
+                for (const auto &key : update.lookups) {
+                    new_keys.emplace(key.type, key.domain, key.key);
+                }
+                if (!existing_lookups.bind(1, update.asset, operation_failure)) {
+                    return false;
+                }
+                for (;;) {
+                    const auto row = existing_lookups.step(operation_failure);
+                    if (row == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (row == sqlite::Step::done) {
+                        break;
+                    }
+                    old_keys.emplace(existing_lookups.text(0),
+                        existing_lookups.text(1),
+                        static_cast<std::uint64_t>(existing_lookups.number(2)));
+                }
+                if (!existing_lookups.reset(operation_failure)) {
+                    return false;
+                }
+                if (old_keys != new_keys) {
+                    if (!clear_lookups.bind(1, update.asset, operation_failure) ||
+                        clear_lookups.step(operation_failure) == sqlite::Step::failed ||
+                        !clear_lookups.reset(operation_failure)) {
+                        return false;
+                    }
+                    for (const auto &[type, domain, key] : new_keys) {
+                        if (!lookup.bind(1, update.asset, operation_failure) ||
+                            !lookup.bind(2, type, operation_failure) || !lookup.bind(3, domain, operation_failure) ||
+                            !lookup.bind(4, key, operation_failure) ||
+                            lookup.step(operation_failure) == sqlite::Step::failed ||
+                            !lookup.reset(operation_failure)) {
+                            return false;
+                        }
+                    }
+                }
             }
             if (before != sqlite3_total_changes64(write.db().handle())) {
                 changed = true;
@@ -1530,6 +1855,21 @@ namespace qcodex::database {
             if (before != sqlite3_total_changes64(write.db().handle())) {
                 changed = true;
                 changed_files.insert(completed.file);
+            }
+        }
+        // 仅刷新名称证据发生变化的已有浏览根。不会因普通名称更新重建原生关系。
+        if (!changed_ids.empty()) {
+            storage::Query listing;
+            if (!listing.prepare(write.db(),
+                    "INSERT OR REPLACE INTO assembly_listing SELECT * FROM assembly_listing_input WHERE root_asset_id=?",
+                    operation_failure)) {
+                return false;
+            }
+            for (const auto id : changed_ids) {
+                if (!listing.bind(1, id, operation_failure) || listing.step(operation_failure) != sqlite::Step::done ||
+                    !listing.reset(operation_failure)) {
+                    return false;
+                }
             }
         }
         const std::vector<Id> named_files(changed_files.begin(), changed_files.end());

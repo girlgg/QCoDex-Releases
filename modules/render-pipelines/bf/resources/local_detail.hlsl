@@ -1,0 +1,1 @@
+#define BF_COLOUR_DETAIL 1

@@ -1,4 +1,5 @@
 #pragma once
+#include "export_inputs.hpp"
 #include <qcodex/export/exporter.hpp>
 #include <type_traits>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -27,8 +28,8 @@ namespace qcodex::exporting::detail {
      */
     template<class O, class P> class SourceExporter final : public Exporter {
     public:
-        using Prepare = std::function<bool(
-            const SourceData &, const ExecuteRequest &, const O &, P &, diagnostics::Failure &, std::stop_token)>;
+        using Prepare =
+            std::function<bool(const PrepareRequest &, const O &, P &, diagnostics::Failure &, std::stop_token)>;
         using Encode = std::function<bool(
             P &, const O &, Transaction &, diagnostics::Failure &, std::stop_token, const ProgressSink &)>;
         SourceExporter(ExporterInfo info, Prepare prepare, Encode encode)
@@ -72,17 +73,19 @@ namespace qcodex::exporting::detail {
             }
             return OptionTraits<O>::validate(*value, sample, info.format, operation_failure);
         }
-        bool prepare(const SourceData &data,
-            const ExecuteRequest &request,
+        bool prepare(const PrepareRequest &input,
             std::unique_ptr<PreparedExport> &output,
             diagnostics::Failure &failure,
             std::stop_token stop) override {
             P prepared;
-            if (!prepare_input(data, request, prepared, failure, stop)) {
+            if (!prepare_input(input, prepared, failure, stop)) {
                 return false;
             }
-            output =
-                std::make_unique<Prepared>(std::make_shared<SourceExporter>(*this), data, request, std::move(prepared));
+            output = std::make_unique<Prepared>(std::make_shared<SourceExporter>(*this),
+                input.source,
+                input.target,
+                std::move(prepared),
+                input.inputs.group);
             return true;
         }
 
@@ -90,11 +93,15 @@ namespace qcodex::exporting::detail {
         /// @brief 格式实例、冻结请求及准备输入共同拥有到编码结束，调度只在执行适配层完成。
         class Prepared final : public PreparedExport {
         public:
-            Prepared(std::shared_ptr<const SourceExporter> exporter, SourceData data, ExecuteRequest request, P input)
+            Prepared(std::shared_ptr<const SourceExporter> exporter,
+                SourceData data,
+                ExecuteRequest request,
+                P input,
+                std::shared_ptr<const catalog::Service::SourceRead> group)
                 : exporter(std::move(exporter)), data(std::move(data)), request(std::move(request)),
-                  input(std::move(input)) {}
+                  input(std::move(input)), group(std::move(group)) {}
             bool encode(Exported &output, diagnostics::Failure &failure, std::stop_token stop) override {
-                return exporter->encode_prepared(input, data, request, output, failure, stop);
+                return exporter->encode_prepared(input, data, request, group, output, failure, stop);
             }
 
         private:
@@ -102,10 +109,14 @@ namespace qcodex::exporting::detail {
             SourceData data;
             ExecuteRequest request;
             P input;
+            std::shared_ptr<const catalog::Service::SourceRead> group;
         };
 
     private:
-        bool current(const SourceData &data, diagnostics::Failure &operation_failure, std::stop_token stop) const {
+        bool current(const SourceData &data,
+            std::shared_ptr<const catalog::Service::SourceRead> &group,
+            diagnostics::Failure &operation_failure,
+            std::stop_token stop) const {
             if (data.verify) {
                 if (!data.verify(operation_failure)) {
                     return false;
@@ -114,27 +125,19 @@ namespace qcodex::exporting::detail {
             if (data.body && data.ref.asset_id.empty()) {
                 return true;
             }
-            catalog::CatalogEntry value;
-            if (!data.catalog.asset(data.installation, data.ref.asset_id, value, operation_failure, stop)) {
-                return false;
-            }
-            if (value.ref != data.ref) {
-                operation_failure = diagnostics::Failure{
-                    "source_changed", localization::message("message.service.frozen_original_asset_source_changed")};
-                return false;
-            }
-            return true;
+            return data.catalog.check_frozen_source(data.installation, data.ref, group, operation_failure, stop);
         }
         static void progress(const SourceData &data, const ExecuteRequest &request, std::string stage) {
             if (request.progress) {
                 request.progress({std::move(stage), data.name, request.index, request.total});
             }
         }
-        bool prepare_input(const SourceData &data,
-            const ExecuteRequest &request,
+        bool prepare_input(const PrepareRequest &input,
             P &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) const {
+            const auto &data = input.source;
+            const auto &request = input.target;
             if (!validate(request.options, data.ref, operation_failure)) {
                 return false;
             }
@@ -149,16 +152,26 @@ namespace qcodex::exporting::detail {
                     return false;
                 }
             }
-            if (!current(data, operation_failure, stop)) {
+            auto &group = input.inputs.group;
+            const auto previous = group;
+            if (!current(data, group, operation_failure, stop)) {
                 return false;
             }
-
+            if (group) {
+                if (previous == group) {
+                    ++input.inputs.reused_groups;
+                } else {
+                    input.inputs.batch.prepared.reset();
+                    ++input.inputs.opened_groups;
+                }
+            }
             progress(data, request, "read");
-            return preparation(data, request, request.options.get<O>(), operation_output, operation_failure, stop);
+            return preparation(input, request.options.get<O>(), operation_output, operation_failure, stop);
         }
         bool encode_prepared(P &prepared,
             const SourceData &data,
             const ExecuteRequest &frozen_request,
+            std::shared_ptr<const catalog::Service::SourceRead> &group,
             Exported &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) const {
@@ -207,8 +220,13 @@ namespace qcodex::exporting::detail {
             }
 
             std::unique_ptr<qcodex::exporting::detail::Transaction> transaction;
-            if (!Transaction::create(
-                    request.staging, request.output, request.stem, transaction, operation_failure, stop)) {
+            if (!Transaction::create(request.settings.live ? request.output : request.staging,
+                    request.output,
+                    request.stem,
+                    transaction,
+                    operation_failure,
+                    stop,
+                    request.settings.live)) {
                 return false;
             }
             progress(data, request, "encode");
@@ -216,7 +234,7 @@ namespace qcodex::exporting::detail {
                 return false;
             }
 
-            if (!current(data, operation_failure, stop)) {
+            if (!current(data, group, operation_failure, stop)) {
                 return false;
             }
 
@@ -224,6 +242,24 @@ namespace qcodex::exporting::detail {
                 return false;
             }
 
+            std::vector<localization::Text> warnings;
+            if constexpr (requires { prepared.warnings; }) {
+                warnings = prepared.warnings;
+            }
+            if (transaction->live()) {
+                progress(data, request, "publish");
+                if (!transaction->validate_blocks(operation_failure)) {
+                    return false;
+                }
+                ProjectReceipt receipt;
+                if (!transaction->deliver_live(info.format, receipt, operation_failure, [&]() {
+                    return verify(operation_failure) && current(data, group, operation_failure, stop);
+                })) {
+                    return false;
+                }
+                operation_output = Exported{{}, std::move(warnings), {}, false, std::move(receipt)};
+                return true;
+            }
             std::string inputs;
             if (!prepared.inputs(inputs, operation_failure)) {
                 return false;
@@ -243,10 +279,6 @@ namespace qcodex::exporting::detail {
             SettingsValue values = SettingsValue::object_t{};
             for (const auto &field : info.settings.fields) {
                 values[field.key] = raw[field.key];
-            }
-            std::vector<localization::Text> warnings;
-            if constexpr (requires { prepared.warnings; }) {
-                warnings = prepared.warnings;
             }
             wire::Exporter descriptor;
             if (!exporter_record(info, descriptor, operation_failure)) {
@@ -274,7 +306,7 @@ namespace qcodex::exporting::detail {
                 return false;
             }
 
-            if (!current(data, operation_failure, stop)) {
+            if (!current(data, group, operation_failure, stop)) {
                 return false;
             }
 

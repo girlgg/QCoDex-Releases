@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.terrain_depth",
+    "version": 1,
+    "name": "BF terrain depth",
+    "description": "VisualTerrain primary height grid depth",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "terrain.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "terrainDepth",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false
+  }
+}

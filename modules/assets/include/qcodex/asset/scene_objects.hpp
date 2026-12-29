@@ -13,6 +13,10 @@ namespace qcodex::asset {
         Vec4 rotation{0, 0, 0, 1};
         bool visible = true;
         bool highlighted = false;
+        /// @brief 显式指定该放置属于主视图前景，仅用于支持前景分层的渲染管线。
+        bool foreground = false;
+        /// @brief 放置实例的时域分类。零为未指定，取值范围由场景管线核验。
+        std::uint32_t temporal_class = 0;
     };
 
     /** @brief 独立于时间轴和绘制后端的有序场景。首个来源确定坐标基准，身份由调用方分配且不复用。 */

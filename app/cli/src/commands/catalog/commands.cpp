@@ -1,4 +1,5 @@
 #include "console/cancellation.hpp"
+#include <qcodex/composition/roster_cache.hpp>
 #include <qcodex/cli/application.hpp>
 #include <qcodex/application/catalog.hpp>
 #include <qcodex/application/lui.hpp>
@@ -35,7 +36,48 @@ namespace qcodex::cli {
         LuaExecutionReport initialization;
     };
 
+    /// @brief 分页查看与桌面共用的浏览索引覆盖及部件数量，不输出原生定位载荷。
+    struct AssemblyCoverage {
+        std::string asset_id, name, status;
+        std::vector<std::string> sources, skin_sources;
+        std::optional<composition::WeaponEvidence> evidence;
+        std::size_t skins = 0, models = 0, variants = 0, blueprints = 0, slots = 0, options = 0, unavailable = 0;
+    };
+    struct AssemblyPage {
+        std::string schema = "qcodex.assembly-page/1";
+        std::uint64_t generation = 0, matched = 0;
+        std::uint32_t page_number = 1, page_size = 0;
+        std::vector<AssemblyCoverage> entries;
+    };
+
+    /// @brief 与桌面共用的当前预览变体、有效数值和程序阶段源码。
+    struct ImplementationReport {
+        std::string schema = "qcodex.material-implementation/1";
+        std::string algorithm, program, variant;
+        struct Parameter {
+            std::string name, type;
+            bool editable, supplied;
+            material::Value value;
+        };
+        struct Texture {
+            std::uint32_t slot;
+            std::optional<std::uint32_t> image;
+            std::vector<std::uint32_t> resources;
+            std::vector<std::string> inputs;
+        };
+        struct Stage {
+            std::string name;
+            std::vector<std::string> entries;
+            materials::Source source;
+        };
+        std::vector<Parameter> parameters;
+        std::vector<Texture> textures;
+        std::vector<asset::MaterialConstant> constants;
+        std::vector<Stage> stages;
+    };
+
     int run_catalog(Services &services,
+        const application::MaterialServices &materials,
         const CommandLine &request,
         std::ostream &output,
         std::ostream &errors,
@@ -225,22 +267,50 @@ namespace qcodex::cli {
         case Command::model_data:
         case Command::scene_data: {
             source::SourceContext installation;
-            if (diagnostics::Failure installation_input_failure; !services.resolve_installation(request.location,
+            if (request.command == Command::catalog_query && request.location.empty() && !request.resource_id.empty() &&
+                request.text_encoding.empty()) {
+                source::Registration registration;
+                diagnostics::Failure failure;
+                if (!services.resource_library.catalog_registration(request.resource_id, registration, failure, stop)) {
+                    return report_failure(errors, failure);
+                }
+                installation = std::move(registration.installation);
+            } else if (diagnostics::Failure installation_input_failure;
+                !services.resolve_installation(request.location,
                     request.resource_id,
                     installation,
                     installation_input_failure,
                     stop,
                     request.text_encoding,
-                    request.command == Command::catalog_refresh && request.sources.empty())) {
+                    request.command == Command::catalog_refresh && request.sources.empty() && !request.assembly_only)) {
                 return report_failure(errors, installation_input_failure);
             }
             if (request.command == qcodex::cli::Command::catalog_refresh) {
+                if (request.assembly_only) {
+                    diagnostics::Failure failure;
+                    std::uint64_t completed = 0;
+                    const auto progress = [&](const composition::RosterProgress &p) {
+                        completed = p.completed;
+                        errors << "assembly_rosters " << completed << "/" << p.total.value_or(0) << " "
+                               << localization::render(p.message) << "\n";
+                    };
+                    const catalog::SourceSelection selection{
+                        request.sources.empty() ? catalog::SourceScope::all : catalog::SourceScope::selected,
+                        request.sources};
+                    if (!services.catalog_loading.prepare_assembly(
+                            installation, failure, stop, progress, selection, request.force_refresh)) {
+                        return report_failure(errors, failure);
+                    }
+                    output << "{\"status\":\"ok\",\"prepared_roots\":" << completed << "}\n";
+                    return 0;
+                }
                 catalog::RefreshRequest refresh{installation,
                     {request.sources.empty() ? catalog::SourceScope::all : catalog::SourceScope::selected,
                         request.sources},
                     request.force_refresh,
                     true};
                 refresh.refresh_definitions = request.refresh_definitions;
+                refresh.fresh_discovery = !request.location.empty() && !installation.members.empty();
                 const auto report =
                     services.catalog_loading.refresh(std::move(refresh), stop, catalog_progress(errors));
                 if (diagnostics::Failure failure; !qcodex::cli::write_refresh(output,
@@ -283,14 +353,14 @@ namespace qcodex::cli {
             if (request.command == qcodex::cli::Command::material_data) {
                 qcodex::asset::MaterialReadOptions options;
 
-                options.shaders = request.shaders;
+                options.shaders = request.shaders || request.implementation;
                 std::shared_ptr<const asset::SourceMaterial> source_input_value;
                 if (diagnostics::Failure source_input_failure; !application::read_material(services.catalog,
                         installation,
                         request.asset_id,
                         std::move(options),
                         preview::Configuration{1,
-                            {{"decode_images", request.images},
+                            {{"decode_images", request.images || request.implementation},
                                 {"all_images", request.all_images},
                                 {"mip",
                                     request.mip ? glz::generic_sorted_u64(std::uint64_t(*request.mip))
@@ -301,6 +371,59 @@ namespace qcodex::cli {
                     return report_failure(errors, source_input_failure);
                 }
                 auto source = std::move(source_input_value);
+                if (request.implementation) {
+                    if (!materials.compiler || source->material >= source->appearance.materials.size()) {
+                        return report_failure(errors, {"material_unavailable", "Material not available"});
+                    }
+                    const auto &data = source->appearance.materials[source->material];
+                    const auto &selection = data.adaptation;
+                    if (!selection || selection->selected >= selection->candidates.size() ||
+                        !selection->candidates[selection->selected].instance) {
+                        return report_failure(errors, {"material_unavailable", "No selected material instance"});
+                    }
+                    const auto &instance = *selection->candidates[selection->selected].instance;
+                    application::MaterialInspection inspected;
+                    diagnostics::Failure failure;
+                    if (!application::inspect_material(*materials.compiler, instance, inspected, failure, stop)) {
+                        return report_failure(errors, failure);
+                    }
+                    const auto &program = *inspected.program;
+                    ImplementationReport report;
+                    report.algorithm = program.description.key.algorithm;
+                    report.program = program.description.key.program;
+                    report.variant = program.description.key.variant;
+                    for (const auto &param : program.description.parameters) {
+                        const auto value = instance.params.find(param.name);
+                        const bool supplied = value != instance.params.end();
+                        report.parameters.push_back({param.name,
+                            param.type.hlsl(),
+                            param.editable,
+                            supplied,
+                            supplied ? value->second : param.default_value});
+                    }
+                    for (const auto &slot : data.texture_slots) {
+                        auto &row = report.textures.emplace_back();
+                        row.slot = slot.index;
+                        row.image = slot.image;
+                        row.resources = slot.resources;
+                        if (slot.image) {
+                            row.inputs = inspected.image_inputs[*slot.image];
+                        }
+                    }
+                    report.constants = data.constants;
+                    for (const auto &phase : program.phases) {
+                        auto &stage = report.stages.emplace_back();
+                        stage.name = phase.name;
+                        for (const auto &entry : phase.entries) {
+                            stage.entries.push_back(entry.name);
+                        }
+                        stage.source = phase.source;
+                    }
+                    if (!write_json(output, report, failure)) {
+                        return report_failure(errors, failure);
+                    }
+                    return 0;
+                }
                 if (diagnostics::Failure checked_failure;
                     !qcodex::cli::write_material(output, *source, checked_failure)) {
                     return report_failure(errors, checked_failure);
@@ -371,13 +494,96 @@ namespace qcodex::cli {
             }
             if (request.command == qcodex::cli::Command::catalog_query) {
                 catalog::CatalogPage page;
+                auto query = request.query;
+                if (request.assembly_only) {
+                    query.domain = "assembly";
+                    const auto weapons = services.weapons.root_types(installation);
+                    auto supported = services.characters.root_types(installation);
+                    query.character_types = supported;
+                    supported.insert(supported.end(), weapons.begin(), weapons.end());
+                    if (query.type_ids.empty()) {
+                        query.type_ids = supported;
+                    }
+                    if (supported.empty() || std::ranges::any_of(query.type_ids, [&](const auto &id) {
+                        return !std::ranges::contains(supported, id);
+                    })) {
+                        return report_failure(errors, {"unsupported_asset", "No assembly reader for this type"});
+                    }
+                }
                 if (diagnostics::Failure page_failure; !application::query_catalog(services.catalog,
                         installation,
-                        {request.query, request.catalog_page, request.catalog_generation.value_or(0)},
+                        {.query = query,
+                            .page = request.catalog_page,
+                            .generation = request.catalog_generation.value_or(0),
+                            .latest_generation = request.assembly_only && !request.catalog_generation},
                         page,
                         page_failure,
                         stop)) {
                     return report_failure(errors, page_failure);
+                }
+                if (request.assembly_only) {
+                    composition::BrowserPage records;
+                    diagnostics::Failure failure;
+                    if (!composition::read_browser_groups(
+                            services.catalog, installation, page.entries, records, failure, stop)) {
+                        return report_failure(errors, failure);
+                    }
+                    AssemblyPage result;
+                    result.generation = page.status.generation;
+                    result.matched = page.matched;
+                    result.page_number = page.page_number;
+                    result.page_size = page.page_size;
+                    auto record = records.begin();
+                    for (const auto &entry : page.entries) {
+                        auto &row = result.entries.emplace_back();
+                        row.asset_id = entry.ref.asset_id;
+                        row.name = composition::browser_name(entry, "zh-CN");
+                        row.sources.push_back(entry.ref.asset_id);
+                        row.sources.insert(
+                            row.sources.end(), entry.assembly_sources.begin(), entry.assembly_sources.end());
+                        if (record == records.end() || record->root != entry.ref) {
+                            row.status = "pending";
+                            continue;
+                        }
+                        row.status = record->status;
+                        row.evidence = record->evidence;
+                        auto member = record;
+                        for (std::size_t i = 0; i < row.sources.size(); ++i) {
+                            for (const auto &character : member->characters) {
+                                row.skins += character.skins.size();
+                                for (const auto &skin : character.skins) {
+                                    row.skin_sources.push_back(character.asset.asset_id);
+                                    row.models += skin.components.size();
+                                }
+                            }
+                            ++member;
+                        }
+                        for (const auto &weapon : record->weapons) {
+                            row.variants += weapon.default_variants.size();
+                            row.blueprints += weapon.blueprints.size();
+                            if (weapon.default_appearance) {
+                                row.models += weapon.default_appearance->parts.size();
+                            }
+                            for (const auto &a : weapon.default_variants) {
+                                row.models += a.parts.size();
+                            }
+                            for (const auto &a : weapon.blueprints) {
+                                row.models += a.parts.size();
+                            }
+                        }
+                        for (const auto &a : record->appearances) {
+                            row.unavailable += !a.error_code.empty();
+                            row.slots += a.slots.size();
+                            for (const auto &slot : a.slots) {
+                                row.options += slot.options.size();
+                            }
+                        }
+                        record = member;
+                    }
+                    if (!write_json(output, result, failure)) {
+                        return report_failure(errors, failure);
+                    }
+                    return 0;
                 }
                 if (diagnostics::Failure checked_failure; !cli::write_catalog(output, page, checked_failure)) {
                     return report_failure(errors, checked_failure);

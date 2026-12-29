@@ -1,0 +1,35 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.gated_depth",
+    "version": 1,
+    "name": "BF gated depth",
+    "description": "Native position gate for half-precision position streams",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "gated_opaque.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "gatedDepth",
+    "param": [
+      {
+        "name": "gate_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false
+  }
+}

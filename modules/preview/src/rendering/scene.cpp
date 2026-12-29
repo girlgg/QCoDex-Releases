@@ -1,3 +1,4 @@
+#include <qcodex/preview/session.hpp>
 #include <qcodex/preview/rendering.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/localization/message.hpp>
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <map>
 #include <numeric>
+#include <numbers>
 namespace qcodex::preview {
     /** @brief 以灯光密集区域的中位点取景，避免远处独立布景拉远镜头。 */
     static std::optional<PreparedGeometry::MapFocus> map_focus(
@@ -53,7 +55,28 @@ namespace qcodex::preview {
             return !nearby(anchor, p);
         });
         PreparedGeometry::MapFocus focus;
+        const bool y_up = scene.source_up_axis == asset::SourceUpAxis::positive_y;
+        focus.eye_direction = y_up ? std::array{0.f, 0.f, 1.f} : std::array{0.f, 1.f, 0.f};
         focus.radius = 3.25f * meter;
+        if (scene.pipeline && scene.pipeline->kind() == pipeline::Kind::bf) {
+            // 灯群常在建筑内部。以灯群周围的街区为初始构图，保留完整世界裁剪。
+            focus.radius = 14.f * meter;
+            const auto vertical = y_up ? 1u : 2u;
+            const auto horizontal = y_up ? 2u : 1u;
+            float altitude = 0.5f;
+            float azimuth = std::numbers::pi_v<float> * 0.5f;
+            if (scene.map_directional_light) {
+                const auto &sun = scene.map_directional_light->source;
+                const float length = std::hypot(sun[0], sun[horizontal]);
+                if (length > 0.f) {
+                    azimuth = std::atan2(sun[horizontal], sun[0]);
+                    altitude = std::clamp(std::atan2(sun[vertical], length), 0.45f, 1.2f);
+                }
+            }
+            focus.eye_direction[0] = std::cos(altitude) * std::cos(azimuth);
+            focus.eye_direction[horizontal] = std::cos(altitude) * std::sin(azimuth);
+            focus.eye_direction[vertical] = std::sin(altitude);
+        }
         for (std::size_t i = 0; i < 3; ++i) {
             std::ranges::sort(points, {}, [i](const auto &p) {
                 return p[i];
@@ -69,18 +92,26 @@ namespace qcodex::preview {
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        bool neutral_inspection = false) {
+        bool neutral_inspection = false,
+        const render::Matrix *fixed_display = nullptr) {
         QCODEX_MEASURE_SCOPE(Preview::PrepareSceneGeometry);
         const auto &scene = source->scene;
         const pipeline::SceneInput input{source, neutral_inspection};
         materials::PreparedMaterials material_inputs;
-        if (!backend.prepare_materials(input, material_inputs, operation_failure, stop)) {
-            return false;
+        {
+            QCODEX_MEASURE_SCOPE(Preview::PrepareSceneMaterials);
+            if (!backend.prepare_materials(input, material_inputs, operation_failure, stop)) {
+                return false;
+            }
         }
         auto prepared_materials = std::make_shared<materials::PreparedMaterials>(std::move(material_inputs));
         qcodex::materials::PreparedImageUploads read_2;
-        if (!materials::prepare_images(*prepared_materials, source->asset.asset_id, read_2, operation_failure, stop)) {
-            return false;
+        {
+            QCODEX_MEASURE_SCOPE(Preview::PrepareSceneImages);
+            if (!materials::prepare_images(
+                    *prepared_materials, source->asset.asset_id, read_2, operation_failure, stop)) {
+                return false;
+            }
         }
         auto uploads = std::make_shared<materials::PreparedImageUploads>(std::move(read_2));
         const render::SpatialBounds empty{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
@@ -141,23 +172,38 @@ namespace qcodex::preview {
         }
         const bool collision_only = std::is_same_v<Source, asset::SourceGeometryPreview> && scene.meshes.empty();
         const auto normalization = render::display_normalization(world);
-        if (!normalization && !collision_only) {
+        if (!normalization && !collision_only &&
+            (scene.effect_sources.empty() || !scene.model_instances.empty() || !scene.instances.empty())) {
             operation_failure = diagnostics::Failure{"geometry_unavailable",
                 qcodex::localization::message("message.scene-preview.scene_has_no_finite_positive_display_bounds")};
             return false;
         }
-        const auto display = normalization ? normalization->transform : render::identity_matrix;
+        const auto display = fixed_display ? *fixed_display
+            : normalization                ? normalization->transform
+                                           : render::identity_matrix;
         auto prepared = std::make_shared<pipeline::SceneGeometry>();
-        if (!backend.project(input.source, *prepared_materials, display, *prepared, operation_failure, stop)) {
+        {
+            QCODEX_MEASURE_SCOPE(Preview::ProjectScene);
+            if (!backend.project(input.source, *prepared_materials, display, *prepared, operation_failure, stop)) {
+                return false;
+            }
+        }
+        if (!normalization && !collision_only && (!prepared->effects || !prepared->effects->preview_bounds)) {
+            operation_failure = {"geometry_unavailable", "No drawable geometry or independent effect bounds"};
             return false;
         }
         std::shared_ptr<const render::GeometrySummary> geometry;
-        if (!summarize_geometry(*prepared, geometry, operation_failure, stop)) {
-            return false;
+        {
+            QCODEX_MEASURE_SCOPE(Preview::SummarizeScene);
+            if (!summarize_geometry(*prepared, geometry, operation_failure, stop)) {
+                return false;
+            }
         }
         std::size_t instances = 0;
         for (const auto &mesh : prepared->meshes) {
-            instances += mesh.placements->values().size();
+            if (!mesh.dynamic_capacity) {
+                instances += mesh.placements->values().size();
+            }
         }
         PreparedGeometry result;
         result.source = source;
@@ -180,15 +226,17 @@ namespace qcodex::preview {
         } else {
             result.preview_source = source;
         }
+        QCODEX_MEASURE_QUEUE(Preview::SceneVertices, result.geometry->vertex_count);
+        QCODEX_MEASURE_QUEUE(Preview::SceneIndices, result.geometry->index_count);
         result.statistics.vertices = result.geometry->vertex_count;
         result.statistics.triangles = result.geometry->index_count / 3;
         result.statistics.instances = instances;
         for (std::size_t n = 0; n < scene.meshes.size(); ++n) {
-            const auto &mesh = scene.meshes[n];
-            GeometrySlot slot{mesh.material_slot, std::uint32_t(n), source->asset.asset_id};
+            const auto material_slot = scene.meshes.slot(n);
+            GeometrySlot slot{material_slot, std::uint32_t(n), source->asset.asset_id};
             if (result.materials->appearance) {
                 const auto &bindings = result.materials->appearance->model_slots;
-                const auto found = std::ranges::find(bindings, mesh.material_slot, &asset::ModelMaterialBinding::slot);
+                const auto found = std::ranges::find(bindings, material_slot, &asset::ModelMaterialBinding::slot);
                 if (found != bindings.end()) {
                     slot.material = found->material;
                 }
@@ -204,6 +252,25 @@ namespace qcodex::preview {
         operation_output = std::move(result);
         return true;
     }
+    bool prepare_map_geometry(const Snapshot &snapshot,
+        const pipeline::Pipeline &backend,
+        const render::Matrix &display,
+        PreparedGeometry &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        if (const auto *scene = std::get_if<std::shared_ptr<const asset::SourceScene>>(&snapshot.source);
+            scene && *scene) {
+            return prepare_scene(*scene, backend, output, failure, stop, false, &display);
+        }
+        const auto *preview = std::get_if<std::shared_ptr<const asset::SourceGeometryPreview>>(&snapshot.source);
+        if (!preview || !*preview) {
+            failure = {"invalid_preview", "Expected a map scene for view selection"};
+            return false;
+        }
+        return (*preview)->validate(failure) &&
+            prepare_scene(*preview, backend, output, failure, stop, false, &display);
+    }
+
     bool prepare_geometry(std::shared_ptr<const asset::SourceScene> source,
         const pipeline::Pipeline &backend,
         PreparedGeometry &operation_output,

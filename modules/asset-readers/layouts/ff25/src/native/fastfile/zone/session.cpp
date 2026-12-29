@@ -721,7 +721,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 if (!field_failure.code.empty() &&
                     (field_failure.kind == diagnostics::FailureKind::cancelled ||
                         (!asset::isolatable_content_error(field_failure.code) &&
-                            field_failure.code != "dependency_visibility_unavailable"))) {
+                            field_failure.code != "dependency_visibility_unavailable" &&
+                            field_failure.code != "dependency_visibility_unsupported_layout"))) {
                     operation_failure = std::move(field_failure);
                     return false;
                 }
@@ -774,6 +775,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 record.kind == 376 || record.kind == 378;
         }
         std::set<std::uint64_t> name_dependencies, module_dependencies;
+        // selected 只增不减。仅对整组仍全部跳过的目录区间复用同一输入的负筛。
+        std::vector<std::shared_ptr<const StateKeyGap>> evidence(selected.size());
+        std::vector<GapFilter> filters(selected.size() / GapFilter::width);
+        std::size_t filter_bytes = filters.capacity() * sizeof(GapFilter);
         for (;;) {
             Context context(input, {}, cancel, false);
             if (!context.initialize(operation_failure)) {
@@ -783,11 +788,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             context.registry_defaults = defaults;
             context.project_values = true;
             context.source_request_names = true;
-            struct Gap {
-                std::size_t ordinal;
-                std::shared_ptr<const StateKeyGap> evidence;
-            };
-            std::vector<Gap> gaps;
+            QCODEX_MEASURE_SCOPE(Ff25::Native::SourceNamePass);
+            std::size_t consecutive = 0;
+            std::size_t reused = 0;
+            std::size_t pending_bytes = 0;
+            for (const auto &gap : evidence) {
+                if (gap) {
+                    pending_bytes += gap->retained_bytes() + gap->reason.storage_bytes();
+                }
+            }
             std::vector<std::pair<std::size_t, View>> requests;
             struct Module {
                 std::uint64_t type_count, group;
@@ -828,9 +837,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
                 bytes += nodes(data.bindings) + nodes(data.asset_references) + nodes(data.name_pool) +
                     nodes(data.shared_cache) + nodes(data.script_string_sources) + nodes(data.binding_dependencies) +
-                    nodes(data.unresolved_bindings) + nodes(data.verified_names) + nodes(data.verified_shared) +
-                    nodes(data.unverified_names) + nodes(data.unverified_allocations) + nodes(data.default_clones) +
-                    nodes(data.default_redirects);
+                    nodes(data.unresolved_bindings) + nodes(data.name_gap_limits) + nodes(data.verified_names) +
+                    nodes(data.verified_shared) + nodes(data.unverified_names) + nodes(data.unverified_allocations) +
+                    nodes(data.default_clones) + nodes(data.default_redirects);
                 for (const auto &[_, targets] : data.bindings) {
                     bytes += targets.capacity() * sizeof(View);
                 }
@@ -873,9 +882,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         bytes += diagnostic(*index.error);
                     }
                 }
-                bytes += gaps.capacity() * sizeof(Gap) + requests.capacity() * sizeof(decltype(requests)::value_type) +
-                    (selected.capacity() + 7) / 8 + nodes(name_dependencies) + nodes(module_dependencies) +
-                    nodes(modules);
+                bytes += filter_bytes + context.gap_blocks.capacity() * sizeof(Context::GapBlock);
+                bytes += pending_bytes + evidence.capacity() * sizeof(evidence.front()) +
+                    requests.capacity() * sizeof(decltype(requests)::value_type) + (selected.capacity() + 7) / 8 +
+                    nodes(name_dependencies) + nodes(module_dependencies) + nodes(modules);
                 for (const auto &[_, module] : modules) {
                     bytes += names_bytes(module.names);
                 }
@@ -883,8 +893,19 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 for (const auto &field : fields) {
                     bytes += names_bytes(field.names);
                 }
-                if (!budget.grow(workspace, std::max(workspace.bytes(), base_bytes + bytes), operation_failure)) {
-                    return false;
+                if (!budget.grow(workspace, base_bytes + bytes, operation_failure)) {
+                    // 联合负筛是可选加速，先归还它的工作集，不能挤掉独立的原始证据。
+                    if (filters.empty()) {
+                        return false;
+                    }
+                    context.gap_blocks.clear();
+                    std::vector<GapFilter>().swap(filters);
+                    bytes -= filter_bytes;
+                    filter_bytes = 0;
+                    operation_failure = {};
+                    if (!budget.grow(workspace, base_bytes + bytes, operation_failure)) {
+                        return false;
+                    }
                 }
                 workspace.observe(base_bytes + bytes, false);
                 return true;
@@ -894,17 +915,42 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 const auto &range = ranges.assets[ordinal];
                 const auto &record = prepared_directory.records[ordinal];
                 const auto before = context.data.state_key_gaps.size();
-                if (!input.read(range.offset, range.size, serialized, operation_failure, cancel) ||
-                    !context.state_barrier(std::format("source_request_names:ordinal:{}", ordinal),
+                auto &gap = evidence[ordinal];
+                if (gap) {
+                    pending_bytes -= gap->retained_bytes() + gap->reason.storage_bytes();
+                    serialized = gap->serialized;
+                } else if (!input.read(range.offset, range.size, serialized, operation_failure, cancel)) {
+                    return false;
+                }
+                if (!context.state_barrier(std::format("source_request_names:ordinal:{}", ordinal),
                         operation_failure,
                         true,
                         serialized,
                         record.key,
-                        std::pair{record.kind, range.key})) {
+                        std::pair{record.kind, range.key},
+                        gap)) {
                     return false;
                 }
-                if (context.data.state_key_gaps.size() == before + 1) {
-                    gaps.push_back({ordinal, context.data.state_key_gaps.back()});
+                if (context.data.state_key_gaps.size() != before + 1) {
+                    consecutive = 0;
+                    gap.reset();
+                    return true;
+                }
+                reused += gap == context.data.state_key_gaps.back();
+                gap = context.data.state_key_gaps.back();
+                ++consecutive;
+                constexpr auto width = GapFilter::width;
+                if (!filters.empty() && (ordinal + 1) % width == 0 && consecutive >= width) {
+                    auto &filter = filters[ordinal / width];
+                    if (filter.bits.empty()) {
+                        const auto group = std::span(context.data.state_key_gaps).last(width);
+                        if (!filter.build(group, cancel)) {
+                            operation_failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
+                        filter_bytes += filter.bits.capacity() * sizeof(std::uint64_t);
+                    }
+                    context.gap_blocks.push_back({before + 1 - width, &filter});
                 }
                 return true;
             };
@@ -918,7 +964,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     if (!preserve(n)) {
                         return false;
                     }
-                    if (base_bytes + context.allocated > workspace.bytes() && !account()) {
+                    if (base_bytes + filter_bytes + pending_bytes + context.allocated > workspace.bytes() &&
+                        !account()) {
                         return false;
                     }
                     continue;
@@ -927,6 +974,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 context.physical_limit = static_cast<std::size_t>(range.offset + range.size);
                 context.ordinal = n;
                 context.kind = record.kind;
+                consecutive = 0;
                 // 此闭包只复用完整原 walker。部分字段快路已在之前单独尝试；
                 // 这里不把376未消费尾部的池写入或378的未闭绑定当作已知。
                 if (!context.begin_unit(operation_failure)) {
@@ -964,6 +1012,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return true;
                 }
             }
+            QCODEX_MEASURE_COUNT(Ff25::Native::SourceEvidenceReused, reused);
+            QCODEX_MEASURE_COUNT(Ff25::Native::SourceGapBlocks, context.gap_blocks.size());
             if (context.data.shared_unbounded_gap || context.data.registry_unbounded_gap) {
                 // 保留证据超预算时，原 Context 已提升为不透明边界；不能伪造精确负证明。
                 return true;
@@ -1095,18 +1145,23 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 fields.push_back(std::move(field));
             }
             bool expanded = false;
-            for (const auto &gap : gaps) {
+            for (std::size_t ordinal = 0; ordinal < evidence.size(); ++ordinal) {
+                auto &gap = evidence[ordinal];
+                if (!gap) {
+                    continue;
+                }
                 if (!context.check(operation_failure)) {
                     return false;
                 }
                 const bool needed_name = std::ranges::any_of(name_dependencies, [&](const auto key) {
-                    return gap.evidence->contains(key, StateKeySpace::names);
+                    return gap->contains(key, StateKeySpace::names);
                 });
                 const bool needed_module = std::ranges::any_of(module_dependencies, [&](const auto key) {
-                    return gap.evidence->contains(key, StateKeySpace::registry, 378);
+                    return gap->contains(key, StateKeySpace::registry, 378);
                 });
                 if (needed_name || needed_module) {
-                    selected[gap.ordinal] = true;
+                    selected[ordinal] = true;
+                    gap.reset();
                     expanded = true;
                 }
             }
@@ -1143,7 +1198,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         diagnostics::Failure &operation_failure,
         std::stop_token cancel,
         std::shared_ptr<const RegistryDefaults> defaults,
-        const std::function<bool(diagnostics::Failure &)> &prepare_ordered) try {
+        const std::function<bool(std::size_t, std::shared_ptr<const Session> &, diagnostics::Failure &)>
+            &prepare_ordered) try {
         QCODEX_MEASURE_SCOPE(Ff25::Native::ReadModelNameFields);
         if (!prepared_directory || !prepared_directory->context ||
             prepared_directory->records.size() != ranges.assets.size() || ranges.directory_end > input.size()) {
@@ -1270,26 +1326,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         QCODEX_MEASURE_COUNT(Ff25::Native::ModelNameFieldTargets, fields.size());
         QCODEX_MEASURE_COUNT(Ff25::Native::IndependentModelNameFields, independent);
         if (independent != fields.size()) {
-            if (!prepare_ordered(operation_failure)) {
-                return false;
-            }
             std::shared_ptr<const Session> prefix;
             const auto last_needed = std::ranges::find_if(fields.rbegin(), fields.rend(), [](const auto &field) {
                 return !field.ready;
             })->value.ordinal;
-            if (!parse(input,
-                    ranges,
-                    prefix,
-                    operation_failure,
-                    {.mode = Scope::Mode::through,
-                        .type_hash = 0xddc67364,
-                        .isolate_failures = true,
-                        .last_ordinal = last_needed},
-                    {},
-                    cancel,
-                    defaults,
-                    {},
-                    prepared_directory)) {
+            if (!prepare_ordered(last_needed, prefix, operation_failure)) {
                 return false;
             }
             QCODEX_MEASURE_COUNT(Ff25::Native::ModelNamePrefixPreparations, 1);
@@ -1345,6 +1386,24 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             "resource_limit", localization::message("message.session.native_session_allocation_failed")};
         return false;
     }
+    std::size_t Session::ordered_end(std::span<const Record> records, const Scope &scope) {
+        const bool images = scope.mode == Scope::Mode::image_records;
+        std::size_t parsed = 0;
+        for (const auto &r : records) {
+            const auto matches = [&](std::uint32_t type) {
+                return r.type_hash == type ||
+                    (!images && scope.mode != Scope::Mode::through_exact &&
+                        ((type == 0xd2e4d060 || type == 0xb35135fa) && r.type_hash == 0xddc67364)) ||
+                    (scope.mode != Scope::Mode::through_exact && type == 0x6f332041 &&
+                        (r.type_hash == 0xa5cb7c68 || r.type_hash == 0x93438d7c || r.type_hash == 0x510c4103));
+            };
+            if (matches(scope.type_hash) || std::ranges::any_of(scope.additional_types, matches)) {
+                parsed = r.ordinal + 1;
+            }
+        }
+        return parsed;
+    }
+
     bool Session::parse(WireInput input,
         const AssetDirectory &ranges,
         std::shared_ptr<const Session> &operation_output,
@@ -1495,22 +1554,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             auto parsed = records.size();
             if (requested) {
-                parsed = 0;
-                for (const auto &r : records) {
-                    const auto matches = [&](std::uint32_t type) {
-                        return r.type_hash == type ||
-                            (!images && scope.mode != Scope::Mode::through_exact &&
-                                ((type == 0xd2e4d060 || type == 0xb35135fa) && r.type_hash == 0xddc67364)) ||
-                            (scope.mode != Scope::Mode::through_exact && type == 0x6f332041 &&
-                                (r.type_hash == 0xa5cb7c68 || r.type_hash == 0x93438d7c || r.type_hash == 0x510c4103));
-                    };
-                    if (matches(*requested) || std::ranges::any_of(scope.additional_types, matches)) {
-                        parsed = r.ordinal + 1;
-                    }
-                }
+                parsed = ordered_end(records, scope);
                 if (!parsed) {
                     ctx.data.name_pool.clear();
                     ctx.data.shared_cache.clear();
+                    ctx.data.name_gap_limits.clear();
                     ctx.data.verified_names.clear();
                     ctx.data.unverified_names.clear();
                     ctx.data.verified_shared.clear();
@@ -1564,7 +1612,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 ctx.ordinal = r.ordinal;
                 ctx.capture_model = scope.capture && scope.mode == Scope::Mode::available &&
                     scope.type_hash == 0xddc67364 && scope.ordinal == r.ordinal;
-                ctx.capture_fields = scope.observe_fields && available && scope.ordinal == r.ordinal;
+                ctx.capture_fields = scope.observe_fields && available &&
+                    (scope.observe_type() ? scope.type_hash == r.type_hash : scope.ordinal == r.ordinal);
                 ctx.kind = r.kind;
                 const auto &range = ranges.assets[n];
                 if (r.type_hash != range.type_hash || ctx.cursor != range.offset) {

@@ -18,6 +18,9 @@ namespace qcodex::cli {
             preview.previewer = args[1];
             return result;
         }
+        const bool accepts_animation =
+            preview.operation == PreviewOperation::capture || preview.operation == PreviewOperation::render;
+        bool animation_options = false;
         bool edge_set = false, window_set = false;
         for (std::size_t n = 1; n < args.size(); ++n) {
             const auto key = args[n];
@@ -78,7 +81,8 @@ namespace qcodex::cli {
                     b.ptr != last.data() + last.size()) {
                     return CommandLine{Command::invalid, "Frame range must contain signed 64-bit frame numbers"};
                 }
-            } else if (preview.operation == PreviewOperation::render && (key == "--fps" || key == "--time")) {
+            } else if (accepts_animation && (key == "--fps" || key == "--time")) {
+                animation_options = true;
                 auto &number = key == "--fps" ? preview.frame_rate : preview.time_seconds;
                 const auto parsed = std::from_chars(value.data(), value.data() + value.size(), number);
                 if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) {
@@ -105,14 +109,14 @@ namespace qcodex::cli {
                     return CommandLine{
                         Command::invalid, "Existing file policy must be error, skip, overwrite or rename"};
                 }
-            } else if (preview.operation == PreviewOperation::render && key == "--animation-document" &&
-                preview.animation_document.empty()) {
+            } else if (accepts_animation && key == "--animation-document" && preview.animation_document.empty()) {
                 std::filesystem::path path;
                 if (diagnostics::Failure path_input_failure; !io::decode_path(value, path, path_input_failure)) {
                     return invalid_arguments(path_input_failure);
                 }
                 preview.animation_document = std::move(path);
-            } else if (preview.operation == PreviewOperation::render && key == "--animation-mode") {
+            } else if (accepts_animation && key == "--animation-mode") {
+                animation_options = true;
                 if (value == "additive") {
                     preview.render_animation_mode = asset::AnimPlaybackMode::additive;
                 } else if (value == "lerp_to_target") {
@@ -179,10 +183,16 @@ namespace qcodex::cli {
         }
         const bool game = !result.location.empty() || !result.resource_id.empty();
         if (preview.operation == PreviewOperation::capture || preview.operation == PreviewOperation::render) {
+            if (preview.operation == PreviewOperation::capture &&
+                ((animation_options && preview.animation_document.empty()) ||
+                    (!preview.animation_document.empty() && preview.document.empty()))) {
+                return CommandLine{Command::invalid, "Animated capture requires --document and --animation-document"};
+            }
             if ((preview.document.empty() == preview.material.empty()) ||
-                (preview.material_program && preview.material.empty()) || result.output.empty() || game ||
-                !result.asset_id.empty() || !preview.previewer.empty() || !preview.configuration.empty() ||
-                !preview.selection.empty() || edge_set || window_set || preview.inspect_materials) {
+                (preview.material_program && preview.material.empty()) || result.output.empty() ||
+                (game && preview.document.empty()) || !result.asset_id.empty() || !preview.previewer.empty() ||
+                !preview.configuration.empty() || !preview.selection.empty() || edge_set || window_set ||
+                preview.inspect_materials) {
                 return CommandLine{Command::invalid,
                     qcodex::localization::message(
                         "message.preview.preview_capture_requires_document_and_output_accepts_capture_settings_and_validation")};

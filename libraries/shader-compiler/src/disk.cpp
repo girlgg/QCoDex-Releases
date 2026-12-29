@@ -1,7 +1,9 @@
 #include "disk.hpp"
 #include <qcodex/serialization/cbor.hpp>
 #include <qcodex/crypto/sha256.hpp>
-#include <qcodex/io/atomic_file.hpp>
+#include <qcodex/io/file_lock.hpp>
+#include <Windows.h>
+#include <format>
 #include <qcodex/io/read_only_file.hpp>
 #include <qcodex/io/error.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -48,9 +50,9 @@ namespace qcodex::shader::storage {
         bool sample_index = false, input_sample_mask = false, output_sample_mask = false;
         bool fragment_depth = false, front_facing = false;
     };
-    /// @brief QCSH0002 的完整缓存记录；spirv 以 major type 2 字节串保存，不使用数值数组。
+    /// @brief V2 编译产物；spirv 以 major type 2 字节串保存，不使用数值数组。
     struct ArtifactRecord {
-        std::string key, compiler, source_sha256;
+
         ReflectionRecord reflection;
         std::vector<std::byte> spirv;
     };
@@ -164,21 +166,156 @@ template<> struct glz::meta<qcodex::shader::storage::ReflectionRecord> {
 
 template<> struct glz::meta<qcodex::shader::storage::ArtifactRecord> {
     using T = qcodex::shader::storage::ArtifactRecord;
-    static constexpr auto value = glz::object("key",
-        &T::key,
-        "compiler",
-        &T::compiler,
-        "source_sha256",
-        &T::source_sha256,
-        "reflection",
-        &T::reflection,
-        "spirv",
-        &T::spirv);
+    static constexpr auto value = glz::object("reflection", &T::reflection, "spirv", &T::spirv);
 };
 
 namespace qcodex::shader {
     namespace {
-        constexpr std::string_view magic = "QCSH0002";
+        constexpr std::uint64_t volume_limit = 1ull << 30;
+        /// @brief 每条记录同时提交请求映射与产物范围。末尾摘要覆盖两个键和范围，残缺尾部可直接覆盖。
+        struct Record {
+            char request[64], digest[64];
+            DiskIndex::Extent extent;
+            char checksum[64];
+        };
+        static_assert(sizeof(Record) == 208);
+        struct File {
+            HANDLE handle = INVALID_HANDLE_VALUE;
+            ~File() {
+                if (handle != INVALID_HANDLE_VALUE) {
+                    CloseHandle(handle);
+                }
+            }
+            bool open(const std::filesystem::path &path, bool write, diagnostics::Failure &failure) {
+                handle = CreateFileW(path.c_str(),
+                    GENERIC_READ | (write ? GENERIC_WRITE : 0),
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr,
+                    write ? OPEN_ALWAYS : OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL,
+                    nullptr);
+                if (handle == INVALID_HANDLE_VALUE) {
+                    failure = {"shader_cache_open", std::format("Open shader container: {}", GetLastError())};
+                    return false;
+                }
+                return true;
+            }
+            bool size(std::uint64_t &out, diagnostics::Failure &failure) const {
+                LARGE_INTEGER size;
+                if (!GetFileSizeEx(handle, &size)) {
+                    failure = {"shader_cache_size", "Cannot query shader container"};
+                    return false;
+                }
+                out = size.QuadPart;
+                return true;
+            }
+            bool append(std::uint64_t offset, std::string_view bytes, diagnostics::Failure &failure) const {
+                LARGE_INTEGER at;
+                at.QuadPart = offset;
+                DWORD count = 0;
+                if (!SetFilePointerEx(handle, at, nullptr, FILE_BEGIN) ||
+                    !WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) ||
+                    count != bytes.size() || !FlushFileBuffers(handle)) {
+                    failure = {"shader_cache_write", "Cannot persist shader container"};
+                    return false;
+                }
+                return true;
+            }
+        };
+        std::filesystem::path volume(const std::filesystem::path &root, std::uint32_t number) {
+            return root / std::format("artifacts_{:04}.bin", number);
+        }
+        bool checksum(const Record &record, std::string &hash, diagnostics::Failure &failure, std::stop_token stop) {
+            return crypto::sha256(
+                std::as_bytes(std::span(&record, 1)).first(offsetof(Record, checksum)), hash, failure, stop);
+        }
+        /// @brief 仅映射索引并吸收上次游标之后的新记录。写者在首字节持锁，正文从第八字节开始。
+        bool refresh(DiskIndex &index, const File &file, diagnostics::Failure &failure, std::stop_token stop) {
+            std::uint64_t size = 0;
+            if (!file.size(size, failure)) {
+                return false;
+            }
+            if (size < index.cursor) {
+                index.requests.clear();
+                index.artifacts.clear();
+                index.cursor = 0;
+            }
+            if (size < 16) {
+                return true;
+            }
+            if (index.cursor == 0) {
+                LARGE_INTEGER at;
+                at.QuadPart = 8;
+                char header[8];
+                DWORD count = 0;
+                if (!SetFilePointerEx(file.handle, at, nullptr, FILE_BEGIN) ||
+                    !ReadFile(file.handle, header, 8, &count, nullptr) || count != 8 ||
+                    std::memcmp(header, "QCSHIDX2", 8)) {
+                    failure = {"invalid_shader_cache", "Invalid shader index header"};
+                    return false;
+                }
+                index.cursor = 16;
+            }
+            if (size - index.cursor < sizeof(Record)) {
+                return true;
+            }
+            struct Mapping {
+                HANDLE handle = nullptr;
+                const std::byte *data = nullptr;
+                ~Mapping() {
+                    if (data) {
+                        UnmapViewOfFile(data);
+                    }
+                    if (handle) {
+                        CloseHandle(handle);
+                    }
+                }
+            } map;
+            map.handle = CreateFileMappingW(file.handle, nullptr, PAGE_READONLY, 0, 0, nullptr);
+            if (map.handle) {
+                map.data = static_cast<const std::byte *>(MapViewOfFile(map.handle, FILE_MAP_READ, 0, 0, 0));
+            }
+            if (!map.data) {
+                failure = {"shader_cache_map", "Cannot map shader index"};
+                return false;
+            }
+            while (size - index.cursor >= sizeof(Record)) {
+                Record record;
+                std::memcpy(&record, map.data + index.cursor, sizeof(record));
+                std::string hash;
+                if (!checksum(record, hash, failure, stop)) {
+                    return false;
+                }
+                index.cursor += sizeof(record);
+                if (hash != std::string_view(record.checksum, 64) || !record.extent.size ||
+                    record.extent.size > volume_limit || record.extent.offset > volume_limit - record.extent.size) {
+                    continue;
+                }
+                std::string digest(record.digest, 64);
+                index.requests.insert_or_assign(std::string(record.request, 64), digest);
+                index.artifacts.insert_or_assign(digest, record.extent);
+            }
+            return true;
+        }
+        bool load(DiskIndex &index,
+            const std::filesystem::path &root,
+            const DiskIndex::Extent &extent,
+            std::vector<std::byte> &bytes,
+            diagnostics::Failure &failure) {
+            bytes.resize(extent.size);
+            std::lock_guard lock(index.read_mutex);
+            auto &stream = index.readers[extent.volume];
+            if (!stream.is_open()) {
+                stream.open(volume(root, extent.volume), std::ios::binary);
+            }
+            if (!stream.seekg(static_cast<std::streamoff>(extent.offset)) ||
+                !stream.read(reinterpret_cast<char *>(bytes.data()), extent.size)) {
+                index.readers.erase(extent.volume);
+                failure = {"shader_cache_read", "Cannot read shader payload"};
+                return false;
+            }
+            return true;
+        }
 
         std::shared_ptr<storage::Layout> cache_layout(const std::shared_ptr<const TypeLayout> &source) {
             if (!source) {
@@ -301,7 +438,8 @@ namespace qcodex::shader {
             return true;
         }
     }
-    bool read_artifact(const std::filesystem::path &path,
+    bool read_artifact(DiskIndex &index,
+        const std::filesystem::path &path,
         const std::shared_ptr<memory::Budget> &cpu,
         std::string_view key,
         std::string_view source_hash,
@@ -309,42 +447,50 @@ namespace qcodex::shader {
         SharedArtifact &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        io::ReadOnlyFile opened_value;
-        if (diagnostics::Failure opened_failure; !io::ReadOnlyFile::open(path, opened_value, opened_failure)) {
-            if (opened_failure.system_error == std::errc::no_such_file_or_directory) {
+        std::string expected;
+        DiskIndex::Extent extent;
+        {
+            std::lock_guard guard(index.mutex);
+            const auto request_key = std::string(key);
+            if (!index.requests.contains(request_key)) {
+                const auto name = path / "index.bin";
+                std::error_code ec;
+                if (!std::filesystem::exists(name, ec) && !ec) {
+                    operation_output.reset();
+                    return true;
+                }
+                io::FileLock lock;
+                File file;
+                if (!io::FileLock::acquire(
+                        name, lock, operation_failure, stop, io::LockPolicy::wait, io::LockMode::shared) ||
+                    !file.open(name, false, operation_failure) || !refresh(index, file, operation_failure, stop)) {
+                    return false;
+                }
+            }
+            const auto found = index.requests.find(request_key);
+            if (found == index.requests.end()) {
                 operation_output.reset();
                 return true;
             }
-            operation_failure = opened_failure;
-            return false;
+            expected = found->second;
+            extent = index.artifacts.at(expected);
         }
-        auto file = std::move(opened_value);
-        const auto size = file.opened_observation().size;
-        if (size < 72) {
-            operation_failure = diagnostics::Failure{
-                "invalid_shader_cache", localization::message("message.disk.shader_cache_extent_differs")};
-            return false;
-        }
+        const std::uint64_t size = extent.size;
         memory::Lease scratch;
         if (!cpu->reserve(size * 3, scratch, operation_failure)) {
             return false;
         }
         scratch.observe(size * 3, true);
         std::vector<std::byte> bytes;
-        if (!file.read_bytes(0, static_cast<std::size_t>(size), bytes, operation_failure, stop)) {
+        if (!load(index, path, extent, bytes, operation_failure)) {
             return false;
         }
-        if (std::memcmp(bytes.data(), magic.data(), magic.size())) {
-            operation_failure = diagnostics::Failure{
-                "invalid_shader_cache", localization::message("message.disk.shader_cache_schema_differs")};
-            return false;
-        }
-        const auto payload = std::span(bytes).subspan(72);
+        const auto payload = std::span(bytes);
         std::string hash;
         if (!crypto::sha256(payload, hash, operation_failure, stop)) {
             return false;
         }
-        if (hash != std::string(reinterpret_cast<const char *>(bytes.data() + 8), 64)) {
+        if (hash != expected) {
             operation_failure = diagnostics::Failure{
                 "invalid_shader_cache", localization::message("message.disk.shader_cache_digest_differs")};
             return false;
@@ -362,14 +508,13 @@ namespace qcodex::shader {
             return false;
         }
         auto a = std::make_shared<Artifact>();
-        a->key = std::move(record.key);
-        a->compiler = std::move(record.compiler);
-        a->source_sha256 = std::move(record.source_sha256);
+        a->key = key;
+        a->compiler = compiler_revision();
+        a->source_sha256 = source_hash;
         if (!publish_reflection(std::move(record.reflection), a->reflection, operation_failure)) {
             return false;
         }
-        if (a->key != key || a->compiler != compiler_revision() || a->source_sha256 != source_hash ||
-            a->reflection.entry_point != request.entry_point || a->reflection.stage != request.stage) {
+        if (a->reflection.entry_point != request.entry_point || a->reflection.stage != request.stage) {
             operation_failure = diagnostics::Failure{
                 "invalid_shader_cache", localization::message("message.disk.shader_cache_identity_differs")};
             return false;
@@ -386,7 +531,7 @@ namespace qcodex::shader {
                 "invalid_shader_cache", localization::message("message.disk.shader_cache_spir_v_identity_differs")};
             return false;
         }
-        if (!file.verify(operation_failure)) {
+        if (!crypto::sha256(std::span(record.spirv), a->module_hash, operation_failure, stop)) {
             return false;
         }
 
@@ -398,16 +543,14 @@ namespace qcodex::shader {
         operation_output = std::move(a);
         return true;
     }
-    bool write_artifact(const std::filesystem::path &path,
+    bool write_artifact(DiskIndex &index,
+        const std::filesystem::path &path,
         const Artifact &a,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         const auto code = std::as_bytes(std::span(a.spirv));
-        storage::ArtifactRecord record{a.key,
-            a.compiler,
-            a.source_sha256,
-            cache_reflection(a.reflection),
-            std::vector<std::byte>(code.begin(), code.end())};
+        storage::ArtifactRecord record{
+            cache_reflection(a.reflection), std::vector<std::byte>(code.begin(), code.end())};
         std::string payload;
         if (const auto error = glz::write_cbor(record, payload)) {
             operation_failure = {"invalid_shader_cache", glz::format_error(error, payload)};
@@ -417,22 +560,76 @@ namespace qcodex::shader {
         if (!crypto::sha256(std::as_bytes(std::span(payload)), hash, operation_failure, stop)) {
             return false;
         }
-        std::vector<std::byte> bytes;
-        bytes.reserve(72 + payload.size());
-        const auto append = [&](auto values) {
-            const auto view = std::as_bytes(values);
-            bytes.insert(bytes.end(), view.begin(), view.end());
-        };
-        append(std::span(magic));
-        append(std::span(hash));
-        append(std::span(payload));
-        std::error_code directory_error;
-        std::filesystem::create_directories(path.parent_path(), directory_error);
-        if (directory_error) {
-            operation_failure = diagnostics::Failure{
-                "io_error", io::error_message(directory_error), diagnostics::FailureKind::error, directory_error};
+        if (payload.size() > volume_limit || a.key.size() != 64) {
+            operation_failure = {"shader_cache_extent", "Invalid shader entry"};
             return false;
         }
-        return io::publish_atomically(path, bytes, operation_failure, stop);
+        std::error_code ec;
+        std::filesystem::create_directories(path, ec);
+        if (ec) {
+            operation_failure = {"shader_cache_directory", io::error_message(ec)};
+            return false;
+        }
+        std::lock_guard guard(index.mutex);
+        const auto name = path / "index.bin";
+        io::FileLock lock;
+        File file;
+        if (!io::FileLock::acquire(name, lock, operation_failure, stop) || !file.open(name, true, operation_failure) ||
+            !refresh(index, file, operation_failure, stop)) {
+            return false;
+        }
+        if (!index.cursor) {
+            if (!file.append(8, "QCSHIDX2", operation_failure)) {
+                return false;
+            }
+            index.cursor = 16;
+        }
+        Record item{};
+        auto &extent = item.extent;
+        bool reuse = false;
+        if (const auto existing = index.artifacts.find(hash); existing != index.artifacts.end()) {
+            extent = existing->second;
+            std::vector<std::byte> original;
+            diagnostics::Failure ignored;
+            reuse = extent.size == payload.size() && load(index, path, extent, original, ignored) &&
+                !std::memcmp(original.data(), payload.data(), payload.size());
+        }
+        if (!reuse) {
+            extent.size = static_cast<std::uint32_t>(payload.size());
+            for (extent.volume = 0;; ++extent.volume) {
+                if (stop.stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                File data;
+                if (!data.open(volume(path, extent.volume), true, operation_failure) ||
+                    !data.size(extent.offset, operation_failure)) {
+                    return false;
+                }
+                if (extent.offset <= volume_limit - extent.size) {
+                    if (!data.append(extent.offset, payload, operation_failure)) {
+                        return false;
+                    }
+                    break;
+                }
+            }
+        } else if (const auto existing = index.requests.find(a.key);
+            existing != index.requests.end() && existing->second == hash) {
+            return true;
+        }
+        std::memcpy(item.digest, hash.data(), 64);
+        std::memcpy(item.request, a.key.data(), 64);
+        std::string digest;
+        if (!checksum(item, digest, operation_failure, stop)) {
+            return false;
+        }
+        std::memcpy(item.checksum, digest.data(), 64);
+        if (!file.append(index.cursor, {reinterpret_cast<const char *>(&item), sizeof(item)}, operation_failure)) {
+            return false;
+        }
+        index.cursor += sizeof(item);
+        index.requests.insert_or_assign(a.key, hash);
+        index.artifacts.insert_or_assign(hash, extent);
+        return true;
     }
-} // namespace qcodex::shader
+}

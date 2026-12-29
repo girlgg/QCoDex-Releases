@@ -62,7 +62,7 @@ namespace qcodex::preview {
         state->generation = 1;
         std::shared_ptr<const Snapshot> snapshot;
         if (!core->adopt(
-                installation, state->request, std::move(source), state->id, snapshot, operation_failure, stop)) {
+                installation, state->request, std::move(source), state->id, 1, snapshot, operation_failure, stop)) {
             return false;
         }
         state->event({Event::Kind::running, 1, Status::loading});
@@ -175,7 +175,7 @@ namespace qcodex::preview::detail {
     bool Core::adopt(const source::SourceContext &installation,
         const Request &request,
         Source input,
-        std::uint64_t id,
+        std::uint64_t id, std::uint64_t generation,
         std::shared_ptr<const Snapshot> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) const {
@@ -195,7 +195,7 @@ namespace qcodex::preview::detail {
 
         auto result = std::make_shared<Snapshot>();
         result->session_id = id;
-        result->read_generation = 1;
+        result->read_generation = generation;
         result->request = request;
         const RegisteredFactory *info;
         if (!factory(request.previewer_id, info, operation_failure)) {

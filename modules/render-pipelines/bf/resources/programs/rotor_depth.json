@@ -1,0 +1,41 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.rotor_depth",
+    "version": 1,
+    "name": "BF rotating part depth",
+    "description": "Frostbite independent position and part streams",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": -1000,
+      "bias_slope": -1
+    },
+    "source": "rotor_depth.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rotorDepth",
+    "param": [
+      {
+        "name": "rotation_words",
+        "type": {
+          "vec4u_array": 3
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "static_rotor",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": true
+  }
+}

@@ -67,8 +67,10 @@ namespace qcodex::exporting::detail {
         }
         return {};
     }
-    bool require_exportable_model(
-        const asset::SourceModel &source, diagnostics::Failure &operation_failure, ModelSkinning skinning) {
+    bool export_supported_skin(const asset::MeshData &mesh) {
+        return mesh.skin && !skin_export_restriction(*mesh.skin);
+    }
+    bool require_exportable_model(const asset::SourceModel &source, diagnostics::Failure &operation_failure) {
         if (!source.model.validate(operation_failure)) {
             return false;
         }
@@ -78,25 +80,16 @@ namespace qcodex::exporting::detail {
                 qcodex::localization::message("message.geometry.the_model_has_no_exportable_geometry")};
             return false;
         }
-        if (skinning == ModelSkinning::supported) {
-            for (const auto &mesh : source.model.meshes) {
-                const auto restriction = mesh.skin ? skin_export_restriction(*mesh.skin) : std::nullopt;
-                if (restriction) {
-                    operation_failure = {restriction->reason, restriction->message};
-                    return false;
-                }
-            }
-        }
         if (!source.appearance || source.appearance->model_slots.size() != source.model.material_keys.size()) {
             operation_failure = diagnostics::Failure{"invalid_export",
                 qcodex::localization::message("message.geometry.the_model_lacks_original_material_slot_sources")};
             return false;
         }
-        if (!source.native_export) {
+        if (!source.native_fields_loaded) {
             operation_failure = diagnostics::Failure{"invalid_export",
                 qcodex::localization::message("message.geometry.the_export_model_lacks_native_source_fields")};
             return false;
         }
-        return source.native_export->validate(source.model, *source.appearance, operation_failure);
+        return source.appearance->validate_native_fields(operation_failure);
     }
 } // namespace qcodex::exporting::detail

@@ -106,7 +106,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                         localization::message("message.geometry-source.iw_ff25_f0_index_source", {"out_of_bounds"})};
                     return false;
                 }
-                if (face_start > mesh.triangles.size() || face_count > mesh.triangles.size() - face_start) {
+                if (face_start > mesh.faces().size() || face_count > mesh.faces().size() - face_start) {
                     operation_failure = diagnostics::Failure{"invalid_content",
                         localization::message(
                             "message.geometry-source.iw_ff25_f0_index_source", {"actual_triangles_mismatch"})};
@@ -167,8 +167,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                         used_vertices[vertex] = true;
                         native[corner] = vertex;
                     }
-                    if (mesh.triangles[face_start + f] !=
-                        std::array<std::uint32_t, 3>{native[0], native[2], native[1]}) {
+                    if (mesh.faces()[face_start + f] != std::array<std::uint32_t, 3>{native[0], native[2], native[1]}) {
                         operation_failure = diagnostics::Failure{"invalid_content",
                             localization::message(
                                 "message.geometry-source.iw_ff25_f0_index_source", {"actual_triangles_mismatch"})};
@@ -328,7 +327,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         const auto surface = mapping ? mapping->surface_index : source.surface_index;
         const auto material = mapping ? mapping->material_slot
                                       : std::uint64_t(source.source_material_slot) + source.preview_material_base;
-        if (!vertices || !faces || !count || vertices != mesh.positions.size() || faces != mesh.triangles.size() ||
+        if (!vertices || !faces || !count || vertices != mesh.positions.size() || faces != mesh.faces().size() ||
             surface != mesh.surface_index || material != mesh.material_slot || !layout.meshlet.size ||
             tables.size() % layout.meshlet.size || tables.size() / layout.meshlet.size != count ||
             source.native_to_preview != std::array<std::uint32_t, 3>{0, 2, 1}) {

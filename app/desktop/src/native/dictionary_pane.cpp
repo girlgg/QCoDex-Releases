@@ -44,6 +44,7 @@ namespace qcodex::desktop {
         std::function<const source::SourceContext *()> installation)
         : executor(jobs), catalog(catalog), programs(std::move(programs)), installation(std::move(installation)),
           cache_root(std::move(root)), service(service), language(std::move(language)), requests(jobs, jobs::Lane::io) {
+        query.domain = "ff";
     }
 
     std::string DictionaryPane::text(std::string_view id) const {
@@ -398,17 +399,9 @@ namespace qcodex::desktop {
     }
 
     void DictionaryPane::draw_entries() {
-        if (browse && !browse->status.commit.empty()) {
+        if (browse && browse->status.identity.source_id && !browse->status.commit.empty()) {
             const auto &source = browse->status.identity.source;
             ui::detail((source.repository + " @ " + source.branch).c_str());
-        }
-        bool ff24 = query.domain == "native:24:asset";
-        if (ImGui::Checkbox("FF24", &ff24)) {
-            query.domain = ff24 ? "native:24:asset" : "asset";
-            query.cursor.reset();
-            back.clear();
-            reload();
-            return;
         }
         const std::array filters{"", "conflicts", "manual", "local"};
         const std::array labels{"ui.NameDictionaryPane.all_mappings",

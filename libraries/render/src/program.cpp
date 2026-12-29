@@ -1,3 +1,4 @@
+#include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/render/program.hpp>
 #include <qcodex/render/device_cache.hpp>
@@ -110,6 +111,7 @@ namespace qcodex::render {
     bool program_identity(std::span<const shader::SharedArtifact> artifacts,
         std::string &operation_output,
         diagnostics::Failure &operation_failure) {
+        QCODEX_MEASURE_SCOPE(Render::ProgramIdentity);
         std::vector<std::pair<shader::Stage, std::string>> keys;
         for (const auto &artifact : artifacts) {
             if (!artifact) {
@@ -117,7 +119,8 @@ namespace qcodex::render {
                     qcodex::localization::message("message.program.a_program_stage_has_no_artifact")};
                 return false;
             }
-            keys.emplace_back(artifact->reflection.stage, artifact->key);
+            keys.emplace_back(
+                artifact->reflection.stage, (artifact->module_hash.empty() ? artifact->key : artifact->module_hash));
         }
         std::ranges::sort(keys);
         std::string identity = "qcodex-program/1;";
@@ -474,6 +477,7 @@ namespace qcodex::render {
         const Bindings *previous,
         std::span<const std::uint32_t> shared_groups,
         DescriptorPoolArena *arena) {
+        QCODEX_MEASURE_SCOPE(Render::OpenBindings);
         auto value = std::unique_ptr<Bindings>(new Bindings());
         if (!value->initialize(std::move(program),
                 std::move(previous),

@@ -18,7 +18,7 @@ EngineFragmentOutput engine_fragment(Surface s);
 Surface engine_surface(VertexOutput input, bool front_facing) {
     Surface s = (Surface)0;
     s.world_position = input.world_position; s.model_position = input.model_position; s.baked_sample = input.baked_sample;
-    s.source_instance_y = input.source_instance_y;
+    s.source_instance_xy = input.source_instance_xy;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     s.lightmap_uv = input.lightmap_uv;
 #endif

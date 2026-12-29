@@ -305,49 +305,15 @@ namespace qcodex::render {
             const auto passes = plan.passes.passes.size();
             plan.passes.progress->total = passes + (passes + plan.passes.resources.size()) * frame_slots;
         }
-        for (const auto &pass : plan.passes.passes) {
-            if (cancel.stop_requested()) {
-                operation_failure = diagnostics::cancellation_failure();
-                return false;
-            }
-            if (const auto *graphics = std::get_if<PassGraphics>(&pass.value)) {
-                if (qcodex::shader::SharedArtifact validated_value; !prepare_pass_shader(plan.passes,
-                        graphics->source,
-                        graphics->vertex,
-                        shader::Stage::vertex,
-                        validated_value,
-                        operation_failure,
-                        cancel)) {
-                    return false;
-                }
-                if (qcodex::shader::SharedArtifact validated_value; !graphics->fragment.empty() &&
-                    !prepare_pass_shader(plan.passes,
-                        graphics->source,
-                        graphics->fragment,
-                        shader::Stage::fragment,
-                        validated_value,
-                        operation_failure,
-                        cancel)) {
-                    return false;
-                }
-            } else if (const auto *compute = std::get_if<PassCompute>(&pass.value)) {
-                qcodex::shader::SharedArtifact validation;
-                if (!prepare_pass_shader(plan.passes,
-                        compute->source,
-                        compute->entry,
-                        shader::Stage::compute,
-                        validation,
-                        operation_failure,
-                        cancel)) {
-                    return false;
-                }
-            }
-            if (plan.passes.progress) {
-                plan.passes.progress->completed.fetch_add(1, std::memory_order_relaxed);
-            }
+        std::shared_ptr<const PreparedPassPlan> prepared;
+        std::uint64_t identity_ns = 0;
+        if (!prepare_pass_plan(std::move(plan.passes), prepared, identity_ns, operation_failure, cancel)) {
+            return false;
         }
         result->statistics.shaders_ms =
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() -
+            double(identity_ns) / 1e6;
+        result->statistics.resources_ms += double(identity_ns) / 1e6;
         for (std::uint32_t slot = 0; slot < frame_slots; ++slot) {
             if ((cancel).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
@@ -356,7 +322,7 @@ namespace qcodex::render {
 
             std::unique_ptr<qcodex::render::PassRenderer> execution;
             if (!PassRenderer::open(context,
-                    plan.passes,
+                    prepared,
                     jobs,
                     staging,
                     execution,
@@ -632,7 +598,10 @@ namespace qcodex::render {
             return false;
         }
         if (!view.skin_frame_control.empty()) {
-            const std::uint32_t animated = pose ? 1 : 0;
+            // 共享姿态的部件即使在静止帧也可能有非单位的源绑定修正。
+            const std::uint32_t animated = pose || std::ranges::any_of(scene->reference_joints, [](const auto &joint) {
+                return joint != identity_matrix;
+            });
             if (!execution.write_buffer(
                     view.skin_frame_control, std::as_bytes(std::span(&animated, 1)), operation_failure)) {
                 return false;
@@ -769,6 +738,9 @@ namespace qcodex::render {
             return false;
         }
         view.visibility.project(placements, update.projection_clips(), view.frame.model);
+        if (!update.validate_visibility(visible, operation_failure)) {
+            return false;
+        }
         if (view.path_batch_samples) {
             if (reset) {
                 std::fill(view.recorded_samples.begin(), view.recorded_samples.end(), 0);
@@ -884,6 +856,7 @@ namespace qcodex::render {
             if (!display.recorded_display.empty()) {
                 stats.recorded_display = std::move(display.recorded_display);
             }
+            stats.source_draws.append_range(display.source_draws);
             stats.draw_calls += display.draw_calls;
             stats.triangles += display.triangles;
             stats.compute_dispatches += display.compute_dispatches;
@@ -894,6 +867,7 @@ namespace qcodex::render {
                        commands, stats, operation_failure, view.order, &visible, mode, display_flags, batch_samples)) {
             return false;
         }
+        stats.visible_by_lod = visible.visible_by_lod;
         stats.denoise = denoise_report(slot);
         stats.denoise.requested =
             snapshot.denoise.value_or(denoise_execution ? denoise_execution->preferences : DenoiseOptions{}).kind;
@@ -920,6 +894,7 @@ namespace qcodex::render {
         if (pending_slot != slot) {
             throw std::logic_error("Submission does not match the recorded view slot");
         }
+        view.frame_executions[slot]->submitted();
         view.recorded_samples[slot] += pending_samples;
         pending_slot.reset();
     }

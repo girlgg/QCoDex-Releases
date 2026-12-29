@@ -1,6 +1,7 @@
 #pragma once
 #include <qcodex/render/spatial.hpp>
 #include <iterator>
+#include <span>
 #include <stdexcept>
 namespace qcodex::render {
     /**
@@ -11,6 +12,10 @@ namespace qcodex::render {
         virtual ~GeometryVertexSource() = default;
         virtual std::size_t size() const = 0;
         virtual SceneVertex at(std::size_t) const = 0;
+        /// @brief 全部输出位置的精确局部界。未提供时由消费者遍历，变换来源不得沿用旧界。
+        virtual std::optional<SpatialBounds> bounds() const {
+            return std::nullopt;
+        }
     };
     /**
      * @brief 自有顶点或共享顶点来源的统一读取视图。
@@ -51,6 +56,12 @@ namespace qcodex::render {
             std::vector<SceneVertex>{}.swap(this->owned);
             vertex_source = std::move(value);
         }
+        std::optional<SpatialBounds> bounds() const {
+            return vertex_source ? vertex_source->bounds() : std::nullopt;
+        }
+        bool streamed() const {
+            return bool(vertex_source);
+        }
         bool read_bytes(
             std::size_t, std::span<std::byte>, diagnostics::Failure &operation_failure, std::stop_token = {}) const;
         struct Iterator {
@@ -85,6 +96,39 @@ namespace qcodex::render {
         std::vector<SceneVertex> owned;
         std::shared_ptr<const GeometryVertexSource> vertex_source;
     };
+    /// @brief 只读三角形索引，保留原网格拓扑或独立生成的连续索引，字节顺序与绘制一致。
+    class GeometryIndices {
+    public:
+        using Faces = std::vector<std::array<std::uint32_t, 3>>;
+        GeometryIndices() = default;
+        explicit GeometryIndices(std::shared_ptr<const Faces> source) : faces(std::move(source)) {
+            static_assert(sizeof(Faces::value_type) == 3 * sizeof(std::uint32_t));
+        }
+        GeometryIndices(std::vector<std::uint32_t> values)
+            : generated(std::make_shared<const std::vector<std::uint32_t>>(std::move(values))) {}
+        std::size_t size() const {
+            return faces ? 3 * faces->size() : generated ? generated->size() : 0;
+        }
+        bool empty() const {
+            return size() == 0;
+        }
+        std::uint32_t operator[](std::size_t n) const {
+            return faces ? (*faces)[n / 3][n % 3] : (*generated)[n];
+        }
+        std::span<const std::byte> bytes() const {
+            if (faces) {
+                return std::as_bytes(std::span(*faces));
+            }
+            if (generated) {
+                return std::as_bytes(std::span(*generated));
+            }
+            return {};
+        }
+
+    private:
+        std::shared_ptr<const Faces> faces;
+        std::shared_ptr<const std::vector<std::uint32_t>> generated;
+    };
     /**
      * @brief 渲染几何、索引与通道覆盖，不把未声明通道推断为已支持。
      */
@@ -92,7 +136,8 @@ namespace qcodex::render {
         std::uint32_t mesh = 0;
         GeometryVertices vertices;
         std::vector<std::uint8_t> direction_flags;
-        std::vector<std::uint32_t> indices, wire_indices;
+        GeometryIndices indices;
+        std::vector<std::uint32_t> wire_indices;
         std::uint32_t vertex_channels = 0;
         std::vector<std::array<float, 4>> material_values;
         std::shared_ptr<const InstanceSet> placements;

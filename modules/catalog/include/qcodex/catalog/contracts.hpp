@@ -1,9 +1,11 @@
 #pragma once
+#include <functional>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/asset/source.hpp>
 #include <qcodex/asset/names.hpp>
 #include <map>
+#include <span>
 
 namespace qcodex::catalog {
     /**
@@ -41,6 +43,8 @@ namespace qcodex::catalog {
     /** @brief 资产完整引用、显示和独立内容能力；名称变化不改 ref。 */
     struct CatalogEntry {
         asset::AssetRef ref;
+        /// @brief 同一逻辑角色的其他来源身份，保留各自的预览与导出绑定。
+        std::vector<std::string> assembly_sources;
         std::string name, type_name, source_name, state;
         bool record_available = false;
         bool text_available = false;
@@ -49,6 +53,8 @@ namespace qcodex::catalog {
         bool scene_available = false;
         bool material_available = false;
         bool name_ambiguous = false;
+        /// @brief 当前读取规则下已有持久结算，包含已核验无译名的条目。
+        bool display_names_current = false;
         std::vector<asset::NameEvidence> name_evidence;
         std::optional<asset::NormalizedNameKey> normalized_name_key;
         std::optional<names::Name> shared_name;
@@ -95,6 +101,14 @@ namespace qcodex::catalog {
         /// @brief 仅填充条目的完整 AssetRef；筛选及游标与普通查询一致，匹配数由分页推导。
         /// @note count_only 仍返回精确匹配数。
         bool references_only = false;
+        /// @brief 仅取尚未持久化组装关系的根，供目录完成后补齐。
+        bool missing_roster = false;
+        /// @brief 组装浏览时隐藏已核验无组装内容的根，保留未解析项。
+        bool hide_empty_assemblies = false;
+        /// @brief 组装浏览按当前语言显示名或内部名优先排列，空值保持原顺序。
+        std::string assembly_name_language;
+        /// @brief 由组装提供方声明，只有这些类型允许在来源范围内按完整原生键聚合。
+        std::vector<std::string> character_types;
     };
 
     /**
@@ -142,6 +156,12 @@ namespace qcodex::catalog {
         std::vector<CatalogSourceEntry> entries;
     };
 
+    /// @brief 同一名称域内成对筛选的原生身份，名称键在一次窗口内互异。
+    struct ReferenceKey {
+        std::uint64_t name;
+        std::string native;
+    };
+
     /**
      * @brief 面向提供方的冻结目录查询与引用解析合同，不暴露数据库私有访问。
      * @note 由请求借用的固定目录代次与名称视图；提供方解释各自身份规则。实现由 ReadSession 持有，调用期间须保持存活。
@@ -154,7 +174,30 @@ namespace qcodex::catalog {
         virtual bool reference_revision(std::string &, diagnostics::Failure &) const = 0;
 
         virtual bool query(CatalogPage &, diagnostics::Failure &, const CatalogQuery &) const = 0;
+        /** @brief 在冻结目录内按键序返回完整候选前缀。空组为确定未命中，未返回的尾部须继续单键读取。
+         * @note 最多 128 个键。行数超限时不发布最后的不完整组，结果不包含来源选择或缺席证明。
+         */
+        virtual bool reference_window(const std::filesystem::path &directory,
+            std::string_view type,
+            std::string_view domain,
+            std::span<const ReferenceKey> keys,
+            std::uint32_t limit,
+            std::vector<std::vector<asset::AssetRef>> &rows,
+            diagnostics::Failure &failure) const = 0;
 
+        /** @brief 在当前目录视图按类型筛选文件内直接名称，只返回命中项的身份。
+         * @note 哈希函数须无状态且仅借用当前名称。冻结事务内复用反查表，调用方须重新核验原始引用及文本。
+         */
+        virtual bool match_direct_names(const std::filesystem::path &directory,
+            std::string_view type,
+            std::uint64_t (*hash_name)(std::string_view),
+            std::uint64_t key,
+            std::vector<std::string> &ids,
+            diagnostics::Failure &failure) const = 0;
+        /// @brief 在冻结范围内读取完整引用，不准备显示名称和预览能力。
+        virtual bool reference(std::string_view id, asset::AssetRef &, diagnostics::Failure &) const = 0;
+        /// @brief 在同一冻结范围内核验一组完整引用。失败时不授予部分证明。
+        virtual bool verify_references(std::span<const asset::AssetRef>, diagnostics::Failure &) const = 0;
         virtual bool asset(std::string_view id, CatalogEntry &, diagnostics::Failure &) const = 0;
     };
 
@@ -193,28 +236,6 @@ namespace qcodex::catalog {
         std::vector<std::filesystem::path> paths;
     };
 
-    /** @brief 已执行名称目标的实际结果；failure 与成功互斥，unavailable 是成功中无中英文译名的子集。 */
-    struct DisplayNameOutcome {
-        std::optional<asset::DataDiagnostic> failure;
-        bool unavailable = false;
-        /// @brief 来源组调用失败的本次工作身份；逐目标投影按此去重，不另加到 failed。
-        std::optional<std::string> failed_source_batch;
-    };
-    using DisplayNameOutcomes = std::map<std::string, DisplayNameOutcome>;
-    /** @brief 一次加载的名称覆盖及实际待处理目标；revision 固定目录、词库、读取版本和文本编码。
-     * @note 仅在同一修订复用；局部加载的计划不代表整个域已覆盖，取消不抹去已提交目标。
-     */
-    struct DisplayNamePlan {
-        std::string revision;
-        std::vector<std::string> types, domains;
-        std::vector<asset::DisplayNameTarget> targets;
-        /// @brief 实际结算结果按目标身份保存；完整 AssetRef 仅由 targets 保存一份。
-        DisplayNameOutcomes outcomes;
-        std::vector<std::filesystem::path> source_paths;
-        /// @brief 全范围已核对持久成功标记；targets 仅含本次物化目标，其余名称由读取视图提供。
-        bool full_scope = false;
-    };
-
     /** @brief 本次请求定义处理的结算；unavailable 保留未支持或缺输入，不冒充内容读取成功。 */
     struct BusinessIndexStatus {
         std::uint64_t requested = 0, processed = 0, reused = 0, unavailable = 0, failed = 0;
@@ -225,8 +246,6 @@ namespace qcodex::catalog {
 
     /** @brief 刷新已提交成果、基础目录 / 名称 / 业务状态及实际失败的领域报告。 */
     struct CatalogRefresh {
-        /// @brief 应用名称阶段使用的冻结计划；供同次加载的面板补齐需求复用，不序列化为历史。
-        std::shared_ptr<const DisplayNamePlan> name_plan;
         std::optional<source::SourceContext> source;
         BusinessIndexStatus business;
         bool names_ready = false;

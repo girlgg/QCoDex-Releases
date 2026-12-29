@@ -1,0 +1,88 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.weapon_mask_depth",
+    "version": 1,
+    "name": "BF weapon coverage",
+    "description": "First-person depth with coverage and ordered dithering",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "weapon_mask_depth.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "weaponMaskDepth",
+    "fragment_entry": "weaponCoverage",
+    "param": [
+      {
+        "name": "mask_words",
+        "type": {
+          "vec4u_array": 2
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "scope_word",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "mask_layout",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "unbiased",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ],
+    "program_variants": [
+      {
+        "key": "static_weapon_mask",
+        "when_u32": {
+          "mask_layout": 3
+        },
+        "vertex_entry": "staticWeaponMaskDepth"
+      },
+      {
+        "key": "static_weapon_mask_single",
+        "when_u32": {
+          "mask_layout": 4
+        },
+        "vertex_entry": "staticWeaponMaskDepth"
+      }
+    ]
+  }
+}

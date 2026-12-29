@@ -115,6 +115,11 @@ namespace qcodex::asset_readers::ff25::native {
             {"behavior_constants", WireLayout::behavior_constants},
             {"behavior_compact_body", WireLayout::behavior_compact_body},
             {"vehicle_root13712", WireLayout::vehicle_root13712},
+            {"vehicle_root13768", WireLayout::vehicle_root13768},
+            {"gametype_root1040", WireLayout::gametype_root1040},
+            {"nameplate_root1120", WireLayout::nameplate_root1120},
+            {"suit_animation_row1224", WireLayout::suit_animation_row1224},
+            {"suit_root10016", WireLayout::suit_root10016},
             {"vehicle_components", WireLayout::vehicle_components},
             {"vehicle_compact_body", WireLayout::vehicle_compact_body},
             {"suit_fields", WireLayout::suit_fields},
@@ -1447,14 +1452,25 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 if (const auto *build = member(*definition, "build")) {
-                    const auto *selected = record(build);
-                    std::uint32_t changelist;
-                    if (!selected || !number(*build, "changelist", changelist) || !changelist) {
+                    const auto add_build = [&](const Value &entry) {
+                        const auto *selected = record(&entry);
+                        std::uint32_t changelist;
+                        if (!selected || !number(entry, "changelist", changelist) || !changelist ||
+                            std::ranges::any_of(root.alternatives, [&](const auto &variant) {
+                            return variant.changelist == changelist;
+                        })) {
+                            return false;
+                        }
+                        root.alternatives.insert(
+                            root.alternatives.begin(), FeatureRoot::Alternative{{}, selected, changelist});
+                        return true;
+                    };
+                    if (build->is_array()
+                            ? build->get_array().empty() || !std::ranges::all_of(build->get_array(), add_build)
+                            : !add_build(*build)) {
                         failure = {code, std::format("Invalid FF25 build layout for kind {}", kind)};
                         return false;
                     }
-                    root.alternatives.insert(
-                        root.alternatives.begin(), FeatureRoot::Alternative{{}, selected, changelist});
                 }
                 if (const auto *choice = member(*definition, "pool_choice")) {
                     const auto *candidate = record(choice);
@@ -2286,8 +2302,7 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         };
         const auto &terrain_root = output.roots.at(117);
-        for (const auto &variant : terrain_root.alternatives) {
-            const auto &terrain = *variant.record;
+        const auto validate_terrain = [&](const FeatureRecord &terrain) {
             const auto *chunks = terrain.child("chunks");
             const auto *descriptors = terrain.child("descriptors");
             const auto *images = terrain.child("images");
@@ -2299,11 +2314,6 @@ namespace qcodex::asset_readers::ff25::native {
                 images->element->fields.front().kind != 14) {
                 failure = {code, "FF25 terrain requires chunks, descriptors and image references"};
                 return false;
-            }
-            // 与默认紧凑根同尺寸的构建分支没有扩展 AVT 表。
-            if (variant.changelist && terrain_root.fallback && terrain.wire.size == terrain_root.fallback->wire.size &&
-                !terrain.wire.fields.contains("avt_enabled")) {
-                continue;
             }
             if (!sized(terrain, "avt_enabled", 1) || !terrain.constants.contains("avt_enabled_value") ||
                 !terrain.constants.contains("missing_image_index")) {
@@ -2317,11 +2327,15 @@ namespace qcodex::asset_readers::ff25::native {
                     return field && field->action == FeatureAction::array && field->stride == stride &&
                         field->count_width == 4 && !field->signed_count;
                 };
-                if (!sized(geometry, "terrain_levels", 4) || !sized(geometry, "coverage_columns", 4) ||
-                    !sized(geometry, "coverage_depth", 4) || !sized(geometry, "terrain_center_x", 4) ||
-                    !sized(geometry, "terrain_center_y", 4) || !sized(geometry, "terrain_half_x", 4) ||
-                    !sized(geometry, "terrain_half_y", 4) || !coverage_table("field_88", 2) ||
-                    !coverage_table("field_98", 1)) {
+                const bool has_mask = geometry.child("field_88") || geometry.child("field_98") ||
+                    geometry.wire.fields.contains("coverage_depth") ||
+                    geometry.wire.fields.contains("coverage_columns");
+                if (has_mask == geometry.constants.contains("cutout_asset") || !sized(geometry, "terrain_levels", 4) ||
+                    !sized(geometry, "terrain_center_x", 4) || !sized(geometry, "terrain_center_y", 4) ||
+                    !sized(geometry, "terrain_half_x", 4) || !sized(geometry, "terrain_half_y", 4) ||
+                    (has_mask &&
+                        (!sized(geometry, "coverage_columns", 4) || !sized(geometry, "coverage_depth", 4) ||
+                            !coverage_table("field_88", 2) || !coverage_table("field_98", 1)))) {
                     failure = {code, "FF25 terrain lacks its fixed LOD domain or coverage tables"};
                     return false;
                 }
@@ -2378,6 +2392,22 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = {code, "FF25 terrain lacks its terrain image or decal payload fields"};
                 return false;
             }
+            return true;
+        };
+        if (!terrain_root.fallback || !validate_terrain(*terrain_root.fallback)) {
+            return false;
+        }
+        for (const auto &variant : terrain_root.alternatives) {
+            if (!validate_terrain(*variant.record)) {
+                return false;
+            }
+        }
+        const auto *cutout = record("VirtualCutoutMap");
+        if (!cutout || !sized(*cutout, "page_side", 4) || !sized(*cutout, "columns", 4) ||
+            !sized(*cutout, "page_count", 4) || !cutout->child("array_20") || !cutout->child("array_30") ||
+            cutout->child("array_20")->stride != 2 || cutout->child("array_30")->stride != 4) {
+            failure = {code, "FF25 terrain cutout page table or bit storage is invalid"};
+            return false;
         }
         const auto *region = record("TerrainDecalRegion");
         const auto *planar = record("TerrainDecalPlanar");
@@ -3586,7 +3616,7 @@ namespace qcodex::asset_readers::ff25::native {
                 pose->constants.contains("orientation_scale") && pose->constants.at("orientation_scale") > 0 &&
                 pose->constants.at("orientation_scale") <= UINT32_MAX;
         };
-        const auto valid_static_draw = [&](const FeatureRecord &draw, bool expanded) {
+        const auto valid_static_draw = [&](const FeatureRecord &draw) {
             const auto counted = [&](std::string_view name) -> const FeatureField * {
                 const auto *field = draw.child(name);
                 return field && field->action == FeatureAction::array && field->count_width == 4 ? field : nullptr;
@@ -3605,7 +3635,8 @@ namespace qcodex::asset_readers::ff25::native {
                 selectors->element->constants.at("partition_shift") >= 32 ||
                 !selectors->element->constants.contains("sample_mask") ||
                 selectors->element->constants.at("sample_mask") > UINT32_MAX || !poses ||
-                poses->count_offset != selectors->count_offset || !valid_pose(poses->element)) {
+                poses->count_offset != selectors->count_offset || !valid_pose(poses->element) ||
+                !sized(*poses->element, "placement_flags", 2)) {
                 return false;
             }
             for (const auto kind : {"ordinary_kind",
@@ -3617,9 +3648,6 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!draw.constants.contains(kind) || draw.constants.at(kind) > UINT16_MAX) {
                     return false;
                 }
-            }
-            if (!expanded) {
-                return true;
             }
             const auto *ambient = counted("ambient_collections");
             const auto *ambient_poses = counted("ambient_poses");
@@ -3732,8 +3760,7 @@ namespace qcodex::asset_readers::ff25::native {
             if (!world_name || world_name->action != FeatureAction::cstring || !first ||
                 first->action != FeatureAction::embedded || !draw_inputs ||
                 draw_inputs->action != FeatureAction::embedded || !valid_draw_inputs(*draw_inputs->element) || !draw ||
-                draw->action != FeatureAction::embedded ||
-                !valid_static_draw(*draw->element, world->constants.at("expanded") != 0) ||
+                draw->action != FeatureAction::embedded || !valid_static_draw(*draw->element) ||
                 (world->constants.at("expanded") && draw->element != record("WorldDrawExpanded")) || !lights ||
                 lights->action != FeatureAction::array || lights->count_width != 4 ||
                 (lights->element != map_light && lights->element != map_light_selectable) || !probes ||
@@ -3765,7 +3792,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto *spline_rule = member(document, "world_spline");
         const auto *expanded_draw = record("WorldDrawExpanded");
-        if (!spline_rule || !expanded_draw || !valid_static_draw(*expanded_draw, true)) {
+        if (!spline_rule || !expanded_draw || !valid_static_draw(*expanded_draw)) {
             failure = {code, "FF25 World requires its declared spline geometry layout"};
             return false;
         }

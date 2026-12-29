@@ -114,16 +114,6 @@ namespace qcodex::render {
                 {0, 11, sky + "/sky-atlas"},
                 {0, 12, sky + "/sky-motion"},
                 {0, 13, sky + "/sky-motion-coefficients"}};
-        } else if (atlas.panorama) {
-            pass.fragment = "fs_sky_panorama";
-            pass.bindings = {{0, 0, prefix + "/frame"},
-                {0, 3, sky + "/sky-atlas"},
-                {0, 5, prefix + "/environment-sampler"},
-                {0, 30, sky + "/sky-gradient"},
-                {0, 31, sky + "/sky-mask"},
-                {0, 32, sky + "/sky-angles"},
-                {0, 33, sky + "/sky-panorama-mapping"},
-                {0, 34, prefix + "/sampler"}};
         }
         if (atlas.mask_blend) {
             pass.fragment = "fs_sky_mask_blend";
@@ -180,7 +170,7 @@ namespace qcodex::render {
         clear.state.colors.push_back({VK_FORMAT_R32G32B32A32_UINT});
         clear.state.colors.back().blend.colorWriteMask = 0;
         clear.colors.push_back({visibility, "", VK_ATTACHMENT_LOAD_OP_CLEAR, {}});
-        if (frame.sky_atlas) {
+        if (frame.sky_atlas && !frame.sky_atlas->panorama) {
             bind_sky(prefix, clear, *frame.sky_atlas, 0);
         }
         return clear;

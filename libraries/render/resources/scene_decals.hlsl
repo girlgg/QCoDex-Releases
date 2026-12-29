@@ -118,16 +118,14 @@ void scene_project_static_decals(float3 world_position, float3 world_normal, boo
                 }
                 const float3 tint = volume.color_modulation.xyz;
                 const float4 decal = scene_decal_sample(volume.color, surface_uv, true);
-                color = lerp(color, decal.rgb * lerp(1.0, tint * tint, modulation), opacity);
+                color = lerp(color, decal_color(decal.rgb, tint, modulation), opacity);
                 if (apply_surface && volume.reflectance.z != 0.0) {
                     reflectance = lerp(reflectance, decal.a * volume.reflectance.x + volume.reflectance.y, opacity);
                 }
             }
             if (apply_surface && volume.surface.width != 0u) {
                 const float4 packed = scene_decal_sample(volume.surface, surface_uv, true);
-                const float2 signed_normal = (packed.ga * 2.0 - 1.0) * volume.gloss_normal.z;
-                const float2 oct = 0.5 * float2(signed_normal.x + signed_normal.y, signed_normal.x - signed_normal.y);
-                const float3 tangent_normal = normalize(float3(oct, 1.0 - abs(oct.x) - abs(oct.y)));
+                const float3 tangent_normal = decal_normal(packed.ga, volume.gloss_normal.z);
                 const float2 oriented = tangent_normal.x * volume.surface_u.xy + tangent_normal.y * volume.surface_v.xy;
                 const float3 projected = tangent_normal.z * volume.facing.xyz +
                     oriented.x * normalize(volume.row_x.xyz) + oriented.y * normalize(volume.row_y.xyz);

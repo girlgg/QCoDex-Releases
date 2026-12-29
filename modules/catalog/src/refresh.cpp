@@ -343,6 +343,8 @@ namespace qcodex::catalog {
         std::map<database::Id, database::Version> roots;
         std::map<database::Id, source::SourceContext> contexts;
         std::vector<database::File> previous;
+        std::vector<database::File> known_inputs;
+        std::map<std::filesystem::path, database::IndexBinding> verified_bindings;
         std::vector<asset::SourceCandidate> candidates;
         /// @brief 发现时固定候选的内存估算；规范路径只计算一次，重复候选保留首项。
         std::map<std::filesystem::path, std::uint64_t> candidate_charges;
@@ -365,7 +367,11 @@ namespace qcodex::catalog {
               state(service.state), memory(service.memory) {}
         ~RefreshOperation() {
             if (admitted) {
-                state->refresh_active.store(false);
+                {
+                    const std::lock_guard lock(state->mutex);
+                    state->refresh_active.store(false);
+                }
+                state->scan_changed.notify_all();
             }
         }
         catalog::CatalogRefresh execute();
@@ -415,6 +421,10 @@ namespace qcodex::catalog {
             }
             auto id = std::move(id_input_value);
             catalog = std::move(id);
+            {
+                const std::lock_guard lock(state->mutex);
+                state->scans.erase(catalog);
+            }
             std::vector<database::Version> versions_input_value;
             if (!database.versions().list(versions_input_value, failure, stop)) {
                 return false;
@@ -452,6 +462,55 @@ namespace qcodex::catalog {
             progress({"failed", localization::render(failure.message), 0, std::nullopt});
         }
 
+        /// @brief 仅成功绑定的文件允许复用。目录新成员、修订变化和可选输入变化仍走提供方的完整观察。
+        bool discovery_inputs(sources::DiscoveryInputs &prior, diagnostics::Failure &failure) {
+            if (!database.versions().inputs(root_version.id, known_inputs, failure, stop)) {
+                return false;
+            }
+            if (force || previous.empty()) {
+                return true;
+            }
+            std::vector<database::IndexedSource> bindings;
+            if (!database.versions().indexed_sources(root_version, bindings, failure, stop)) {
+                return false;
+            }
+            std::map<std::filesystem::path, const database::File *> observations;
+            for (const auto &file : known_inputs) {
+                std::filesystem::path relative;
+                if (!io::decode_path(file.relative_path, relative, failure)) {
+                    return false;
+                }
+                observations.emplace(io::path_key(roots.at(file.version).root / relative), &file);
+            }
+            for (const auto &binding : bindings) {
+                const auto path = io::path_key(binding.path);
+                const auto file = observations.find(path);
+                if (file == observations.end() || binding.extra_inputs) {
+                    continue;
+                }
+                sources::DiscoveryInput input;
+                input.identity = {binding.provider, binding.family, binding.format_version};
+                input.adapter_revision = binding.adapter_revision;
+                input.primary = {path, file->second->size, file->second->modified_time};
+                if (!binding.first_dependency.empty()) {
+                    const auto dep = observations.find(io::path_key(binding.first_dependency));
+                    if (dep == observations.end()) {
+                        continue;
+                    }
+                    input.companion = source::ObservedFile{dep->first, dep->second->size, dep->second->modified_time};
+                }
+                auto &saved = verified_bindings[path];
+                saved.provider = binding.provider;
+                saved.family = binding.family;
+                saved.format_version = binding.format_version;
+                saved.adapter_revision = binding.adapter_revision;
+                saved.reader_revision = binding.reader_revision;
+                saved.layout_revision = binding.layout_revision;
+                prior.emplace(path, std::move(input));
+            }
+            return true;
+        }
+
         bool discover(diagnostics::Failure &failure) {
             QCODEX_MEASURE_SCOPE(Catalog::DiscoverFiles);
             stage("discover", {}, 0, {}, 1);
@@ -459,7 +518,18 @@ namespace qcodex::catalog {
             progress({"discover", {}, 0, std::nullopt});
             if (request.sources.scope == SourceScope::all) {
                 source::FolderDiscovery discovery;
-                if (!formats.scan(root_version.root, discovery, failure, stop) ||
+                sources::DiscoveryInputs prior;
+                const bool fresh = request.fresh_discovery && !context.members.empty() &&
+                    context.dependency_root == root_version.root &&
+                    std::ranges::all_of(context.members, [](const auto &member) {
+                    return member.discovered_files != nullptr;
+                });
+                if (fresh) {
+                    if (!database.versions().inputs(root_version.id, known_inputs, failure, stop)) {
+                        return false;
+                    }
+                } else if (!discovery_inputs(prior, failure) ||
+                    !formats.scan(root_version.root, discovery, failure, stop, {}, &prior) ||
                     !sources::aggregate_installation(
                         root_version.root, std::move(discovery.sources), formats.formats(), context, failure)) {
                     return false;
@@ -467,10 +537,52 @@ namespace qcodex::catalog {
                 contexts[root_version.id] = context;
                 if (!context.identity.provider_id.empty()) {
                     assets::SourceDiscovery discovered_input_value;
-                    if (!source_service.discover(context, discovered_input_value, failure, stop)) {
+                    // 完整清单仍随绑定交给预览和索引。仅本次提供方发现跳过已核验的物理输入。
+                    auto remaining = context;
+                    std::set<std::filesystem::path> verified;
+                    for (const auto &[path, input] : prior) {
+                        if (!input.verified) {
+                            verified_bindings.erase(path);
+                            continue;
+                        }
+                        auto &candidate = candidates.emplace_back();
+                        candidate.path = path;
+                        candidate.components.push_back({path, input.primary.size, {}, input.primary.modified});
+                        verified.insert(path);
+                        if (input.companion) {
+                            const auto &other = *input.companion;
+                            candidate.components.push_back({other.path, other.size, {}, other.modified});
+                            verified.insert(other.path);
+                        }
+                    }
+                    QCODEX_MEASURE_COUNT(Catalog::VerifiedDiscoveryFiles, verified.size());
+                    if (!verified.empty()) {
+                        std::shared_ptr<std::vector<std::filesystem::path>> pending;
+                        const auto restrict_files = [&](source::SourceContext &member) {
+                            if (!member.discovered_files) {
+                                return;
+                            }
+                            if (!pending) {
+                                pending = std::make_shared<std::vector<std::filesystem::path>>();
+                                for (const auto &path : *member.discovered_files) {
+                                    if (!verified.contains(io::path_key(path))) {
+                                        pending->push_back(path);
+                                    }
+                                }
+                            }
+                            member.discovered_files = pending;
+                        };
+                        restrict_files(remaining);
+                        for (auto &member : remaining.members) {
+                            restrict_files(member);
+                        }
+                    }
+                    if (!source_service.discover(remaining, discovered_input_value, failure, stop)) {
                         return false;
                     }
-                    candidates = std::move(discovered_input_value.candidates);
+                    for (auto &candidate : discovered_input_value.candidates) {
+                        candidates.push_back(std::move(candidate));
+                    }
                     discovery_failures = std::move(discovered_input_value.failures);
                     for (const auto &unavailable: discovery_failures) {
                         report_discovery_failure(unavailable.source, unavailable.file, unavailable.failure);
@@ -500,7 +612,9 @@ namespace qcodex::catalog {
             }
             report.discovered = candidates.size() + unavailable_files.size();
             for (const auto &candidate: candidates) {
-                candidate_charges.emplace(io::path_key(candidate.path), candidate.index_memory_bytes);
+                if (!candidate.provider_key.empty()) {
+                    candidate_charges.emplace(io::path_key(candidate.path), candidate.index_memory_bytes);
+                }
             }
             report.discover_ms = std::chrono::duration<double, std::milli>(Clock::now() - discover_started).count();
             return true;
@@ -574,11 +688,11 @@ namespace qcodex::catalog {
 
             // Observe dependency inputs as well as discoverable asset files. Compare the
             // raw Windows write time (100 ns) and size before reading any file bytes.
-            std::vector<database::File> inputs_input_value;
-            if (!database.versions().inputs(root_version.id, inputs_input_value, failure, stop)) {
+            if (request.sources.scope != SourceScope::all &&
+                !database.versions().inputs(root_version.id, known_inputs, failure, stop)) {
                 return false;
             }
-            auto inputs = std::move(inputs_input_value);
+            auto inputs = std::move(known_inputs);
             for (const auto &old : inputs) {
                 if ((stop).stop_requested()) {
                     failure = diagnostics::cancellation_failure();
@@ -645,7 +759,11 @@ namespace qcodex::catalog {
                     // 依赖文件记录不等于成功目录；格式读取器变更也须重新准备并通知反向依赖。
                     database::IndexBinding binding;
                     diagnostics::Failure binding_failure;
-                    if (!bindings.source(old->id, binding, binding_failure)) {
+                    const auto prior = verified_bindings.find(candidate.path);
+                    if (prior != verified_bindings.end()) {
+                        binding = prior->second;
+                    }
+                    if (prior == verified_bindings.end() && !bindings.source(old->id, binding, binding_failure)) {
                         if (binding_failure.code != "source_changed") {
                             failure = std::move(binding_failure);
                             return false;
@@ -679,23 +797,25 @@ namespace qcodex::catalog {
                     if (reader_changed && !affect_dependents(*old, failure)) {
                         return false;
                     }
-                    std::vector<database::File> expected_input_value;
-                    if (!bindings.inputs_for_file(old->id, expected_input_value, failure)) {
-                        return false;
-                    }
-                    auto expected = std::move(expected_input_value);
-                    std::set<std::filesystem::path> before, after;
-                    for (const auto &input : expected) {
-                        std::filesystem::path path;
-                        if (!io::decode_path(input.relative_path, path, failure)) {
+                    if (prior == verified_bindings.end()) {
+                        std::vector<database::File> expected_input_value;
+                        if (!bindings.inputs_for_file(old->id, expected_input_value, failure)) {
                             return false;
                         }
-                        before.insert(io::path_key(roots.at(input.version).root / path));
+                        auto expected = std::move(expected_input_value);
+                        std::set<std::filesystem::path> before, after;
+                        for (const auto &input : expected) {
+                            std::filesystem::path path;
+                            if (!io::decode_path(input.relative_path, path, failure)) {
+                                return false;
+                            }
+                            before.insert(io::path_key(roots.at(input.version).root / path));
+                        }
+                        for (const auto &component : candidate.components) {
+                            after.insert(io::path_key(component.path));
+                        }
+                        membership_changed = before != after;
                     }
-                    for (const auto &component : candidate.components) {
-                        after.insert(io::path_key(component.path));
-                    }
-                    membership_changed = before != after;
                 }
                 if (force || !old || changed.contains(old->id) || membership_changed || reader_changed ||
                     plan.contains({root_version.id, relative})) {
@@ -1217,17 +1337,30 @@ namespace qcodex::catalog {
                 }
                 auto view = std::move(view_input_value);
                 catalog::CatalogStatus status_input_value;
-                if (!detail::status(view, root_version, context, source_service, status_input_value, failure)) {
+                if (!view.version(root_version.id, root_version, failure) ||
+                    !detail::status(view, root_version, context, source_service, status_input_value, failure)) {
                     return false;
                 }
                 auto status = std::move(status_input_value);
                 report.status = std::move(status);
             }
             report.status.full_scan = request.sources.scope == SourceScope::all && !report.cancelled &&
-                std::ranges::none_of(discovery_failures, [](const auto &item) { return item.file.empty(); });
+                !report.failure && !stop.stop_requested() &&
+                std::ranges::none_of(discovery_failures, [](const auto &item) {
+                return item.file.empty();
+            });
             report.status.complete = report.status.full_scan && !report.failed;
             report.status.source_errors = report.failed;
-            report.status.freshness = report.cancelled || report.failed ? "unverified" : "current";
+            report.status.freshness = report.cancelled || report.failed || report.failure ? "unverified" : "current";
+            if (!catalog.empty()) {
+                auto scan = std::make_shared<CatalogState::Scan>(
+                    root_version.id, root_version.catalog_revision, context, report.status, report.failures);
+                {
+                    const std::lock_guard lock(state->mutex);
+                    state->scans.insert_or_assign(catalog, std::move(scan));
+                }
+                state->scan_changed.notify_all();
+            }
             return true;
         }
 
@@ -1257,10 +1390,6 @@ namespace qcodex::catalog {
                     {},
                     true
                 };
-            }
-            if (!catalog.empty()) {
-                const std::lock_guard guard(state->mutex);
-                state->scans[catalog] = report;
             }
             return std::move(report);
         }
@@ -1674,10 +1803,6 @@ namespace qcodex::catalog {
         }
         // 缺失引用的判定依赖本次扫描完整性，必须先发布已提交的目录事实。
         // 名称与最终加载报告尚未结清，不能把上次扫描的状态带入本轮并发读取。
-        if (!catalog.empty()) {
-            const std::lock_guard guard(state->mutex);
-            state->scans[catalog] = report;
-        }
         if (execution.directory_committed && !report.cancelled && !stop.stop_requested()) {
             execution.directory_committed(context);
         }
@@ -1758,6 +1883,60 @@ namespace qcodex::catalog {
         RefreshRequest request, const RefreshExecution &execution, std::stop_token stop) const {
         RefreshOperation operation(*this, request, execution, stop);
         return operation.execute();
+    }
+
+    bool detail::ensure_directory(const Service &service,
+        CatalogState &state,
+        database::Database &database,
+        const source::SourceContext &source,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        QCODEX_MEASURE_SCOPE(Catalog::EnsureGeometryDirectory);
+        while (!stop.stop_requested()) {
+            database::Version version;
+            std::string id;
+            {
+                database::ReadSession view;
+                if (!database.read(view, failure, stop) || !detail::version(view, source, version, failure) ||
+                    !detail::catalog_id(version, id, failure)) {
+                    return false;
+                }
+            }
+            {
+                std::unique_lock lock(state.mutex);
+                const auto ready = [&] {
+                    const auto found = state.scans.find(id);
+                    return found != state.scans.end() && found->second->status.complete &&
+                        found->second->matches(version, source);
+                };
+                if (ready()) {
+                    return true;
+                }
+                if (state.refresh_active.load()) {
+                    state.scan_changed.wait(lock, stop, [&] {
+                        return !state.refresh_active.load() || ready();
+                    });
+                    continue;
+                }
+            }
+            RefreshRequest request;
+            request.source = source;
+            auto report = service.refresh(std::move(request), {}, stop);
+            if (report.failure && report.failure->code == "catalog_busy") {
+                continue;
+            }
+            if (report.failure) {
+                failure = std::move(*report.failure);
+                return false;
+            }
+            if (!report.status.complete) {
+                failure = {"dependency_index_incomplete", "Directory scan did not establish complete coverage"};
+                return false;
+            }
+            return true;
+        }
+        failure = diagnostics::cancellation_failure();
+        return false;
     }
 
     bool Service::compact(const source::SourceContext &,

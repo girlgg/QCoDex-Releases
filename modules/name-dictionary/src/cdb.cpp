@@ -83,7 +83,9 @@ namespace qcodex::names::detail {
                 failure = {"invalid_name_cdb", "Incomplete name in Saluki CDB"};
                 return false;
             }
-            if (!publish(std::string_view(names + offset, terminator), failure)) {
+            std::uint64_t key;
+            std::memcpy(&key, decoded.data() + name_end + i * sizeof(key), sizeof(key));
+            if (!publish(std::string_view(names + offset, terminator), key, failure)) {
                 return false;
             }
             offset = static_cast<std::size_t>(terminator - names) + 1;

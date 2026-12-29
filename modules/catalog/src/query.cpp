@@ -17,6 +17,13 @@ namespace qcodex::catalog {
             diagnostics::Failure &operation_failure) {
             io::FieldWriter value;
             value.text(query.text);
+            value.flag(query.missing_roster);
+            value.flag(query.hide_empty_assemblies);
+            value.text(query.assembly_name_language);
+            value.number(query.character_types.size());
+            for (const auto &type : query.character_types) {
+                value.text(type);
+            }
             value.text(query.source_id);
             value.flag(query.native_key.has_value());
             if (query.native_key) {
@@ -87,7 +94,6 @@ namespace qcodex::catalog {
         database::ReadSession view;
         const assets::SourceService &sources;
         source::SourceContext context;
-        const std::string encoding_key;
         database::Version version;
         database::Id dictionary = 0;
         std::shared_ptr<CatalogState> state;
@@ -103,16 +109,48 @@ namespace qcodex::catalog {
         mutable std::map<std::string, std::uint64_t> summaries;
         mutable std::optional<std::vector<std::pair<std::string, std::uint64_t>>> type_counts;
         mutable std::optional<CatalogStatus> status;
+        std::shared_ptr<const CatalogState::Scan> scan;
         void name(CatalogEntry &value) const {
-            const auto found = display_names->find(value.ref.asset_id + ":" + encoding_key);
+            const auto found = display_names->find(value.ref.asset_id);
             if (found != display_names->end() && found->second.entry.asset == value.ref &&
                 found->second.inputs.catalog_revision == version.catalog_revision &&
                 found->second.inputs.dictionary == dictionary &&
                 found->second.inputs.dictionary_generation == dictionary_generation) {
+                const source::SourceContext *member = nullptr;
+                asset::SourceAdapterDescription description;
+                diagnostics::Failure issue;
+                if (!sources.context(context, value.ref, member, issue, stop) ||
+                    !sources.descriptor(*member, description, issue) ||
+                    description.display_name_reader_revision != found->second.reader_revision) {
+                    return;
+                }
                 value.display_names = found->second.entry.names;
                 const auto &names = *value.display_names;
                 value.name = names.internal_name.empty() ? value.name : names.internal_name;
             }
+        }
+        bool directory_filter(database::AssetQuery &query,
+            const std::filesystem::path &path,
+            bool recursive,
+            diagnostics::Failure &operation_failure) const {
+            if (!path.empty()) {
+                std::string directory;
+                if (!io::encode_path(detail::relative(path, version.root), directory, operation_failure)) {
+                    return false;
+                }
+                if (directory == ".") {
+                    directory.clear();
+                }
+                if (!directory.empty()) {
+                    directory += '\\';
+                }
+                if (recursive) {
+                    query.path_prefix = std::move(directory);
+                } else {
+                    query.directory = std::move(directory);
+                }
+            }
+            return true;
         }
         bool scope(database::AssetQuery &query, diagnostics::Failure &failure) const {
             if (context.members.empty()) {
@@ -140,11 +178,15 @@ namespace qcodex::catalog {
             std::stop_token token,
             std::uint64_t generation,
             std::string catalog_identity)
-            : view(std::move(v)), sources(s), context(std::move(c)), encoding_key(detail::text_encoding_key(context)),
-              version(std::move(ver)), dictionary(d), state(std::move(st)), stop(token),
-              dictionary_generation(dictionary_generation), dictionary_ready(dictionary_ready),
-              catalog_identity(std::move(catalog_identity)), query_generation(generation) {
+            : view(std::move(v)), sources(s), context(std::move(c)), version(std::move(ver)), dictionary(d),
+              state(std::move(st)), stop(token), dictionary_generation(dictionary_generation),
+              dictionary_ready(dictionary_ready), catalog_identity(std::move(catalog_identity)),
+              query_generation(generation) {
             const std::lock_guard lock(state->mutex);
+            if (const auto found = state->scans.find(this->catalog_identity);
+                found != state->scans.end() && found->second->matches(version, context)) {
+                scan = found->second;
+            }
             display_names = state->display_names;
             display_revision = state->display_revision;
             if (state->type_counts && state->type_counts->version == version.id &&
@@ -156,8 +198,14 @@ namespace qcodex::catalog {
     ReadSession::ReadSession() = default;
     ReadSession::ReadSession(std::unique_ptr<Impl> impl) : impl(std::move(impl)) {}
     ReadSession::~ReadSession() = default;
+    const std::filesystem::path &ReadSession::installation_root() const {
+        return impl->version.root;
+    }
     ReadSession::ReadSession(ReadSession &&) noexcept = default;
     ReadSession &ReadSession::operator=(ReadSession &&) noexcept = default;
+    const database::ReferenceRepository &Service::relations() const {
+        return database.references();
+    }
     Service::Service(database::Database &database,
         std::filesystem::path staging,
         const sources::ResourceService &formats,
@@ -190,6 +238,14 @@ namespace qcodex::catalog {
         fields.text(io::path_scope(impl->context.asset_root));
         fields.flag(impl->context.members.empty());
         output.assign(fields.bytes.begin(), fields.bytes.end());
+        return true;
+    }
+    bool ReadSession::dictionary_state(names::SnapshotState &output, diagnostics::Failure &failure) const {
+        names::Snapshot snapshot;
+        if (!impl->view.lookup(impl->dictionary, {"asset", {}}, snapshot, failure)) {
+            return false;
+        }
+        output = static_cast<const names::SnapshotState &>(snapshot);
         return true;
     }
     bool ReadSession::definition_revision(
@@ -306,13 +362,12 @@ namespace qcodex::catalog {
                 session.status = std::move(status);
             }
             result.status = *session.status;
-            const std::lock_guard lock(session.state->mutex);
-            if (const auto scan = session.state->scans.find(result.status.catalog_id);
-                scan != session.state->scans.end()) {
-                result.status.full_scan = scan->second.status.full_scan;
-                result.status.complete = scan->second.status.complete;
-                result.status.source_errors = scan->second.failed;
-                result.status.freshness = scan->second.status.freshness;
+            if (session.scan) {
+                const auto &proof = session.scan->status;
+                result.status.full_scan = proof.full_scan;
+                result.status.complete = proof.complete;
+                result.status.source_errors = proof.source_errors;
+                result.status.freshness = proof.freshness;
             }
         }
         result.status.generation = session.query_generation;
@@ -458,23 +513,9 @@ namespace qcodex::catalog {
         if (!session.scope(query, operation_failure)) {
             return false;
         }
-        if (!request.source_directory.empty()) {
-            std::string directory;
-            if (!io::encode_path(
-                    detail::relative(request.source_directory, session.version.root), directory, operation_failure)) {
-                return false;
-            }
-            if (directory == ".") {
-                directory.clear();
-            }
-            if (!directory.empty()) {
-                directory += '\\';
-            }
-            if (request.include_source_subdirectories) {
-                query.path_prefix = std::move(directory);
-            } else {
-                query.directory = std::move(directory);
-            }
+        if (!session.directory_filter(
+                query, request.source_directory, request.include_source_subdirectories, operation_failure)) {
+            return false;
         }
         if (!request.source_paths.empty()) {
             query.relative_paths.emplace();
@@ -644,8 +685,23 @@ namespace qcodex::catalog {
         const auto summary = cache_count ? session.summaries.find(sig) : session.summaries.end();
         query.summarize = cache_count && !matching_count && (query.expression.empty() || request.count_only) &&
             summary == session.summaries.end();
+        if (matching_count) {
+            query.known_matches = *matching_count;
+        } else if (summary != session.summaries.end()) {
+            query.known_matches = summary->second;
+        }
         query.count_only = request.count_only;
         query.include_details = !request.references_only;
+        query.missing_roster = request.missing_roster;
+        query.hide_empty_assemblies = request.hide_empty_assemblies;
+        if (request.domain == "assembly") {
+            // 组装按名称命中分组后，原文件位置不再是全序游标。使用同代次的绝对行偏移。
+            query.character_types = request.character_types;
+            query.assembly_name_language =
+                request.assembly_name_language.empty() ? "zh-CN" : request.assembly_name_language;
+            query.position.reset();
+            query.reverse = false;
+        }
         if (request.count_only && summary != session.summaries.end()) {
             result.matched = summary->second;
             result.query_ms =
@@ -735,6 +791,7 @@ namespace qcodex::catalog {
             if (!request.references_only) {
                 session.name(value);
             }
+            value.assembly_sources = stored.assembly_sources;
             result.entries.push_back(std::move(value));
         }
         const bool next_page = page.matched_exact ? query.offset + result.entries.size() < result.matched
@@ -802,11 +859,8 @@ namespace qcodex::catalog {
             result.push_back(std::move(source));
         }
         std::vector<CatalogFailure> failures;
-        {
-            const std::lock_guard lock(impl->state->mutex);
-            if (const auto scan = impl->state->scans.find(catalog); scan != impl->state->scans.end()) {
-                failures = scan->second.failures;
-            }
+        if (impl->scan) {
+            failures = impl->scan->failures;
         }
         for (const auto &failed : failures) {
             bool represented = false;
@@ -844,15 +898,204 @@ namespace qcodex::catalog {
         ReadSession session;
         return read_session(context, session, failure, stop) && session.source_status(output, failure);
     }
+    bool ReadSession::asset_labels(std::map<std::string, std::string> &labels, diagnostics::Failure &failure) const {
+        auto next = labels.begin();
+        while (next != labels.end()) {
+            database::AssetQuery query;
+            query.version = impl->version.id;
+            query.dictionary_source = impl->dictionary;
+            query.identities.emplace();
+            query.limit = 256;
+            query.summarize = false;
+            while (next != labels.end() && query.identities->size() < query.limit) {
+                if (!detail::unhex(next->first, query.identities->emplace_back(), failure)) {
+                    return false;
+                }
+                ++next;
+            }
+            database::AssetPage page;
+            if (!impl->scope(query, failure) || !impl->view.query(query, page, failure)) {
+                return false;
+            }
+            for (const auto &stored : page.assets) {
+                CatalogEntry entry;
+                if (!detail::entry(stored, impl->sources, impl->context, entry, failure)) {
+                    return false;
+                }
+                impl->name(entry);
+                if (const auto found = labels.find(entry.ref.asset_id); found != labels.end()) {
+                    found->second = std::move(entry.name);
+                }
+            }
+        }
+        return true;
+    }
+    bool ReadSession::reference_batch(std::span<const asset::AssetRef> batch,
+        std::map<std::string, std::pair<asset::AssetRef, std::uint64_t>> &current,
+        diagnostics::Failure &failure) const {
+        database::AssetQuery query;
+        query.version = impl->version.id;
+        query.identities.emplace();
+        query.limit = 256;
+        query.include_details = false;
+        query.summarize = false;
+        for (const auto &dependency : batch) {
+            if (impl->context.members.empty() && impl->context.identity != dependency.identity) {
+                failure = {"source_changed", "Catalog dependency source identity changed during reading"};
+                return false;
+            }
+            if (!detail::unhex(dependency.asset_id, query.identities->emplace_back(), failure)) {
+                return false;
+            }
+        }
+        database::AssetPage page;
+        if (!impl->scope(query, failure) || !impl->view.query(query, page, failure)) {
+            return false;
+        }
+        for (const auto &stored : page.assets) {
+            CatalogEntry entry;
+            if (!detail::entry(stored, impl->sources, impl->context, entry, failure, true)) {
+                return false;
+            }
+            auto id = entry.ref.asset_id;
+            if (!current.try_emplace(std::move(id), std::move(entry.ref), stored.file).second) {
+                failure = {"source_changed", "Catalog dependency identity has more than one current occurrence"};
+                return false;
+            }
+        }
+        if (page.has_more) {
+            failure = {"source_changed", "Catalog dependency identity has more than one current occurrence"};
+            return false;
+        }
+        for (const auto &dependency : batch) {
+            const auto match = current.find(dependency.asset_id);
+            if (match == current.end()) {
+                failure = {"asset_not_found", "Asset does not belong to this resource collection"};
+                return false;
+            }
+            if (match->second.first != dependency) {
+                failure = {"source_changed", "Catalog dependency occurrence changed during reading"};
+                return false;
+            }
+        }
+        return true;
+    }
+    bool ReadSession::verify_references(std::span<const asset::AssetRef> batch, diagnostics::Failure &failure) const {
+        QCODEX_MEASURE_SCOPE(Catalog::BatchReferences);
+        while (!batch.empty()) {
+            const auto part = batch.first(std::min<std::size_t>(batch.size(), 256));
+            std::map<std::string, std::pair<asset::AssetRef, database::Id>> current;
+            QCODEX_MEASURE_QUEUE(Catalog::ReferenceBatchSize, part.size());
+            if (!reference_batch(part, current, failure)) {
+                return false;
+            }
+            batch = batch.subspan(part.size());
+        }
+        return true;
+    }
+    bool ReadSession::reference(std::string_view id, asset::AssetRef &output, diagnostics::Failure &failure) const {
+        QCODEX_MEASURE_SCOPE(Catalog::LocateReference);
+        CatalogEntry entry;
+        std::uint64_t file = 0;
+        if (!locate(id, entry, file, failure, true)) {
+            return false;
+        }
+        output = std::move(entry.ref);
+        return true;
+    }
     bool ReadSession::asset(
         std::string_view id, catalog::CatalogEntry &operation_output, diagnostics::Failure &operation_failure) const {
         std::uint64_t file = 0;
         return locate(id, operation_output, file, operation_failure);
     }
+    bool ReadSession::reference_window(const std::filesystem::path &directory,
+        std::string_view type,
+        std::string_view domain,
+        std::span<const ReferenceKey> keys,
+        std::uint32_t limit,
+        std::vector<std::vector<asset::AssetRef>> &rows,
+        diagnostics::Failure &failure) const {
+        QCODEX_MEASURE_SCOPE(Catalog::ReferenceWindow);
+        if (keys.empty() || keys.size() > 128 || !limit || limit > 1024 || type.empty() || domain.empty()) {
+            failure = {"invalid_query", "Invalid reference window"};
+            return false;
+        }
+        database::AssetQuery query;
+        query.version = impl->version.id;
+        query.dictionary_source = impl->dictionary;
+        query.type_ids.emplace_back(type);
+        query.key_domain = domain;
+        query.limit = limit;
+        query.summarize = false;
+        query.include_details = false;
+        std::unordered_map<std::uint64_t, std::size_t> positions;
+        for (const auto &key : keys) {
+            if (key.name > INT64_MAX || !positions.emplace(key.name, query.reference_keys.size()).second) {
+                failure = {"invalid_query", "Invalid or duplicate reference key"};
+                return false;
+            }
+            query.reference_keys.emplace_back(key.name, key.native);
+        }
+        if (!impl->scope(query, failure) || !impl->directory_filter(query, directory, false, failure)) {
+            return false;
+        }
+        database::AssetPage page;
+        if (!impl->view.query(query, page, failure)) {
+            return false;
+        }
+        std::vector<std::vector<asset::AssetRef>> result(keys.size());
+        std::size_t last = 0;
+        for (const auto &item : page.assets) {
+            const auto pos = item.name_key ? positions.find(*item.name_key) : positions.end();
+            if (pos == positions.end() || pos->second < last) {
+                failure = {"invalid_content", "Unexpected reference order"};
+                return false;
+            }
+            last = pos->second;
+            CatalogEntry entry;
+            if (!detail::entry(item, impl->sources, impl->context, entry, failure, true)) {
+                return false;
+            }
+            result[last].push_back(std::move(entry.ref));
+        }
+        if (page.has_more) {
+            result.resize(last);
+        }
+        QCODEX_MEASURE_QUEUE(Catalog::WindowFetchedRows, page.assets.size());
+        QCODEX_MEASURE_QUEUE(Catalog::WindowCompleteKeys, result.size());
+        rows = std::move(result);
+        return true;
+    }
+    bool ReadSession::match_direct_names(const std::filesystem::path &directory,
+        std::string_view type,
+        std::uint64_t (*hash_name)(std::string_view),
+        std::uint64_t key,
+        std::vector<std::string> &ids,
+        diagnostics::Failure &failure) const {
+        const auto relative = detail::relative(directory, impl->version.root);
+        database::AssetQuery scope;
+        std::string prefix;
+        if (!impl->scope(scope, failure) || !io::encode_path(relative, prefix, failure)) {
+            return false;
+        }
+        if (prefix == ".") {
+            prefix.clear();
+        }
+        if (!prefix.empty()) {
+            prefix += '\\';
+        }
+        if (scope.files || !prefix.starts_with(scope.path_prefix) ||
+            (!relative.empty() && *relative.begin() == L"..")) {
+            failure = {"source_changed", "Direct name lookup outside the selected directory"};
+            return false;
+        }
+        return impl->view.match_direct_names(impl->version.id, prefix, type, hash_name, key, ids, failure);
+    }
     bool ReadSession::locate(std::string_view id,
         CatalogEntry &operation_output,
         std::uint64_t &file,
-        diagnostics::Failure &operation_failure) const {
+        diagnostics::Failure &operation_failure,
+        bool references_only) const {
         std::vector<std::uint8_t> identity_input_value;
         if (!detail::unhex(id, identity_input_value, operation_failure)) {
             return false;
@@ -862,6 +1105,7 @@ namespace qcodex::catalog {
         query.version = impl->version.id;
         query.dictionary_source = impl->dictionary;
         query.identity = std::move(identity);
+        query.include_details = !references_only;
         query.limit = 1;
         query.summarize = false;
         if (!impl->scope(query, operation_failure)) {
@@ -877,13 +1121,14 @@ namespace qcodex::catalog {
         }
         const auto &stored = page.assets.front();
         file = stored.file;
-        catalog::CatalogEntry returned_value_input_value;
-        if (!detail::entry(stored, impl->sources, impl->context, returned_value_input_value, operation_failure)) {
+        CatalogEntry entry;
+        if (!detail::entry(stored, impl->sources, impl->context, entry, operation_failure, references_only)) {
             return false;
         }
-        auto returned_value = std::move(returned_value_input_value);
-        impl->name(returned_value);
-        operation_output = std::move(returned_value);
+        if (!references_only) {
+            impl->name(entry);
+        }
+        operation_output = std::move(entry);
         return true;
     }
     bool Service::query(const source::SourceContext &context,
@@ -920,6 +1165,10 @@ namespace qcodex::catalog {
         if (!read_session(context, session, operation_failure, stop)) {
             return false;
         }
+        // 实时翻页在同一读视图内取得代次和目标页，避免名称发布恰好插入两次查询之间。
+        if (!generation) {
+            generation = session.impl->query_generation;
+        }
         if (session.impl->query_generation != generation) {
             operation_failure = {"stale_cursor", "Catalog changed; reload the first page"};
             return false;
@@ -940,6 +1189,40 @@ namespace qcodex::catalog {
             return false;
         }
         operation_output = std::move(catalog_value);
+        return true;
+    }
+    bool Service::check_frozen_source(const source::SourceContext &context,
+        const asset::AssetRef &ref,
+        std::shared_ptr<const SourceRead> &group,
+        diagnostics::Failure &failure,
+        std::stop_token stop) const {
+        CatalogEntry entry;
+        if (group && group->sample) {
+            const auto &key = *group->sample;
+            if (key.identity == ref.identity && key.catalog_id == ref.catalog_id && key.source_id == ref.source_id &&
+                key.source_generation == ref.source_generation && key.source_path == ref.source_path &&
+                key.source_revision == ref.source_revision && key.source_observation == ref.source_observation &&
+                key.adapter_revision == ref.adapter_revision && key.reader_revision == ref.reader_revision) {
+                if (!verify_read(context, ref, entry, *group, failure, stop)) {
+                    return false;
+                }
+                asset::SourceCandidate observed;
+                if (!source_service.observe(context, ref.source_path, observed, failure, stop)) {
+                    return false;
+                }
+                if (ref.source_observation && ref.source_observation != observed.observation_key) {
+                    failure = {"source_changed", "Asset input membership or observation changed"};
+                    return false;
+                }
+                return true;
+            }
+        }
+        auto next = std::make_shared<SourceRead>();
+        if (!prepare_read(context, ref, entry, *next, failure, stop)) {
+            return false;
+        }
+        next->sample = ref;
+        group = std::move(next);
         return true;
     }
     bool Service::verify_indexed_source(const source::SourceContext &context,
@@ -1087,51 +1370,12 @@ namespace qcodex::catalog {
             for (std::size_t offset = 0; offset < receipt.dependencies.size(); offset += batch_size) {
                 const auto batch = std::span(receipt.dependencies)
                                        .subspan(offset, std::min(batch_size, receipt.dependencies.size() - offset));
-                database::AssetQuery query;
-                query.version = session.impl->version.id;
-                query.identities.emplace();
-                query.limit = batch_size;
-                query.summarize = false;
-                for (const auto &dependency : batch) {
-                    if (context.members.empty() && context.identity != dependency.identity) {
-                        failure = {"source_changed", "Catalog dependency source identity changed during reading"};
-                        return false;
-                    }
-                    if (!detail::unhex(dependency.asset_id, query.identities->emplace_back(), failure)) {
-                        return false;
-                    }
-                }
-                database::AssetPage page;
-                if (!session.impl->scope(query, failure) || !session.impl->view.query(query, page, failure)) {
-                    return false;
-                }
                 std::map<std::string, std::pair<asset::AssetRef, database::Id>> current;
-                for (const auto &stored : page.assets) {
-                    CatalogEntry entry;
-                    if (!detail::entry(stored, session.impl->sources, session.impl->context, entry, failure)) {
-                        return false;
-                    }
-                    auto id = entry.ref.asset_id;
-                    if (!current.try_emplace(std::move(id), std::move(entry.ref), stored.file).second) {
-                        failure = {
-                            "source_changed", "Catalog dependency identity has more than one current occurrence"};
-                        return false;
-                    }
-                }
-                if (page.has_more) {
-                    failure = {"source_changed", "Catalog dependency identity has more than one current occurrence"};
+                if (!session.reference_batch(batch, current, failure)) {
                     return false;
                 }
                 for (const auto &dependency : batch) {
                     const auto match = current.find(dependency.asset_id);
-                    if (match == current.end()) {
-                        failure = {"asset_not_found", "Asset does not belong to this resource collection"};
-                        return false;
-                    }
-                    if (match->second.first != dependency) {
-                        failure = {"source_changed", "Catalog dependency occurrence changed during reading"};
-                        return false;
-                    }
                     const auto key = io::path_key(dependency.source_path);
                     auto [observed, inserted] = observations.try_emplace(key);
                     if (inserted) {

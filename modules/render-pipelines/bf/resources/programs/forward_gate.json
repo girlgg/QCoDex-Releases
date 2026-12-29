@@ -1,0 +1,34 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.forward_gate",
+    "version": 1,
+    "name": "BF forward gate",
+    "description": "Frostbite premultiplied forward output",
+    "shading_model": "bf_gbuffer",
+    "blend": "translucent",
+    "two_sided": false,
+    "source": "forward_effect.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "gateVertex",
+    "fragment_entry": "gateForward",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": []
+  }
+}

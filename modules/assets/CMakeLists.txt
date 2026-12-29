@@ -5,7 +5,7 @@ target_link_libraries(qcodex_asset_contracts INTERFACE QCoDex::AudioContracts QC
 
 target_link_libraries(qcodex_asset_contracts INTERFACE QCoDex::LocalizationContracts)
 
-add_library(qcodex_assets STATIC src/source_service.cpp src/image.cpp)
+add_library(qcodex_assets STATIC src/source_service.cpp src/image.cpp src/reference_description.cpp)
 add_library(QCoDex::Assets ALIAS qcodex_assets)
 target_link_libraries(qcodex_assets PRIVATE QCoDex::Measurement)
 target_include_directories(qcodex_assets PUBLIC include)

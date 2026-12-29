@@ -1,0 +1,25 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.height_depth",
+    "version": 1,
+    "name": "BF height coverage",
+    "description": "World height coverage with a per-instance threshold",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {"bias_constant": 0, "bias_slope": 0},
+    "source": "height_depth.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "heightDepth",
+    "fragment_entry": "heightCoverage",
+    "param": [
+      {"name": "coverage_words", "type": {"vec4u_array": 1}, "required": true, "default": 0},
+      {"name": "draw_flags", "type": "u32", "required": true, "default": 0},
+      {"name": "height_threshold", "type": "f32", "required": true, "default": 0},
+      {"name": "part_height", "type": "u32", "required": true, "default": 0}
+    ],
+    "program_variants": [
+      {"key": "part_height", "when_u32": {"part_height": 1}, "vertex_entry": "partHeightDepth"}
+    ]
+  }
+}

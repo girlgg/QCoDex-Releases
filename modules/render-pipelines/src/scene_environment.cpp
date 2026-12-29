@@ -42,6 +42,18 @@ namespace qcodex::pipeline {
         const auto *region = render::select_sky_region(sky_regions, display_model, display_eye);
         return region ? region->row : 0;
     }
+    render::SceneLighting SceneGeometry::view_lighting(
+        std::optional<std::uint32_t> row, const render::SceneLighting &preview, float compensation) const {
+        render::SceneLighting result;
+        if (!owns_lighting()) {
+            result = preview;
+        } else if (row) {
+            apply_map_directional_light(*row, result);
+        }
+        result.exposure += compensation;
+        return result;
+    }
+
     bool SceneGeometry::apply_map_directional_light(std::uint32_t row, render::SceneLighting &lighting) const {
         const auto *selected = map_directional_light_rows.empty() ? nullptr : &map_directional_light_rows.at(row);
         const auto &light = selected ? selected->light : map_directional_light;

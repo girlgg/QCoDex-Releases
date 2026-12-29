@@ -7,6 +7,78 @@
 #include <cmath>
 #include <numeric>
 namespace qcodex::application {
+    localization::Text catalog_progress_text(const catalog::CatalogProgress &progress) {
+        const auto phase = progress.phase == "names_inputs"
+            ? localization::message("message.catalog-controller.names_inputs")
+            : progress.phase == "names_wait"    ? localization::message("message.catalog-controller.names_wait")
+            : progress.phase == "names_verify"  ? localization::message("message.catalog-controller.names_verify")
+            : progress.phase == "names_ready"   ? localization::message("message.catalog-controller.names_ready")
+            : progress.phase == "names_summary" ? localization::message("message.catalog-controller.names_summary")
+            : progress.phase == "names_commit"  ? localization::message("message.catalog-controller.names_commit")
+            : progress.phase == "check_removed" ? localization::message("message.catalog-controller.check_removed")
+            : progress.phase == "index_wait"    ? localization::message("message.catalog-controller.index_wait")
+            : progress.phase == "index_type"    ? localization::message("message.catalog-controller.index_type")
+            : progress.phase == "index_name"    ? localization::message("message.catalog-controller.index_name")
+            : progress.phase == "index_native"  ? localization::message("message.catalog-controller.index_native")
+            : progress.phase == "index_locator" ? localization::message("message.catalog-controller.index_locator")
+            : progress.phase == "search_texts"  ? localization::message("message.catalog-controller.search_texts")
+            : progress.phase == "index_commit"  ? localization::message("message.catalog-controller.index_commit")
+            : progress.phase == "names_publish" ? localization::message("message.catalog-controller.names_publish")
+            : progress.phase == "names_status"  ? localization::message("message.catalog-controller.names_status")
+            : progress.phase == "display_names_targets"
+            ? localization::message("message.catalog-controller.display_targets")
+            : progress.phase == "display_names_prepare"
+            ? localization::message("message.catalog-controller.preparing_name_sources")
+            : progress.phase == "display_names_read" || progress.phase == "business_names" ||
+                progress.phase == "display_names_sources" || progress.phase == "business"
+            ? localization::message("message.catalog-controller.reading_display_names")
+            : progress.phase == "display_names_verify"
+            ? localization::message("message.catalog-controller.verifying_display_names")
+            : progress.phase == "display_names_publish"
+            ? localization::message("message.catalog-controller.publishing_display_names")
+            : progress.phase == "assembly_rosters"
+            ? localization::message("message.catalog-controller.preparing_assembly_rosters")
+            : progress.phase == "definitions"
+            ? localization::message("message.catalog-controller.preparing_complete_definitions")
+            : progress.phase == "complete"
+            ? localization::message("message.catalog-controller.catalog_loading_complete")
+            : progress.phase == "names_targets"
+            ? localization::message("message.file-names-controller.preparing_name_index")
+            : progress.phase == "names_finish"
+            ? localization::message("message.catalog-controller.reading_in_file_names")
+            : progress.phase == "checkpoint"
+            ? localization::message("message.catalog-controller.finalizing_catalog_results")
+            : progress.phase == "query_indexes"
+            ? localization::message("message.catalog-controller.building_search_index")
+            : progress.phase == "names_read" || progress.phase == "names_last"
+            ? localization::message("message.catalog-controller.reading_in_file_names")
+            : progress.phase == "check"   ? localization::message("message.catalog-controller.verifying_asset_sources")
+            : progress.phase == "names"   ? localization::message("message.catalog-controller.indexing_in_file_names")
+            : progress.phase == "index"   ? localization::message("message.catalog-controller.indexing_asset_sources")
+            : progress.phase == "publish" ? localization::message("message.catalog-controller.publishing_catalog")
+            : progress.phase == "catalog_ready"
+            ? localization::message("message.catalog-controller.verifying_asset_sources")
+            : progress.phase == "cancelled" ? localization::message("message.catalog-controller.finishing_task")
+            : progress.phase == "discover"  ? localization::message("message.catalog-controller.discovering_sources")
+                                            : localization::message("message.catalog-controller.load_asset_catalog");
+        if (progress.display_counts) {
+            const auto &counts = *progress.display_counts;
+            const auto summary = !counts.map_total ? localization::message("message.catalog-controller.assembly_count",
+                                                         {counts.assembly, counts.assembly_total})
+                : !counts.assembly_total
+                ? localization::message("message.catalog-controller.map_count", {counts.maps, counts.map_total})
+                : localization::message("message.catalog-controller.display_counts",
+                      {counts.assembly, counts.assembly_total, counts.maps, counts.map_total});
+            if (progress.phase == "business_names" && counts.map_total && counts.assembly_total) {
+                return summary;
+            }
+            if (progress.phase == "business_names" || counts.maps < counts.map_total ||
+                counts.assembly < counts.assembly_total) {
+                return phase + (progress.current.empty() ? std::string{} : " · " + progress.current) + " · " + summary;
+            }
+        }
+        return phase + (progress.current.empty() ? std::string{} : " · " + progress.current);
+    }
     CatalogLoadDurations catalog_load_durations(const catalog::CatalogRefresh &report) {
         const auto discovery = report.discover_ms + report.check_ms;
         const auto sources = std::max(0.0, report.index_ms - report.query_indexes_ms);
@@ -107,6 +179,25 @@ namespace qcodex::application {
             return executor.run_batch(jobs::Lane::cpu, std::move(options), std::move(callbacks), failure, stop);
         }
     }
+    bool CatalogLoading::prepare_assembly(const source::SourceContext &context,
+        diagnostics::Failure &failure,
+        std::stop_token stop,
+        const composition::RosterProgressSink &progress,
+        const catalog::SourceSelection &selection,
+        bool force) const {
+        std::unique_lock loading(load_mutex, std::try_to_lock);
+        if (!loading.owns_lock()) {
+            failure = {"catalog_busy", "Catalog indexing in progress"};
+            return false;
+        }
+        composition::IndexExecution execution;
+        execution.progress = progress;
+        execution.prepare_sources =
+            [this](const composition::SourcePreparations &work, diagnostics::Failure &issue, std::stop_token cancel) {
+            return prepare_sources(executor, work, issue, cancel);
+        };
+        return definitions.prepare_rosters(context, selection, execution, failure, stop, force);
+    }
     catalog::CatalogRefresh CatalogLoading::refresh(catalog::RefreshRequest request,
         std::stop_token stop,
         const catalog::CatalogProgressSink &progress,
@@ -147,6 +238,7 @@ namespace qcodex::application {
             return prepare_sources(executor, preparations, failure, cancel);
         };
         composition::IndexExecution business;
+        business.prepare_browser = true;
         business.safe_point = safe_point;
         business.prepare_sources = [this](const composition::SourcePreparations &preparations,
                                        diagnostics::Failure &failure,
@@ -262,9 +354,22 @@ namespace qcodex::application {
         } else {
             result = definitions.index(context, std::move(selected), request.refresh_definitions, business, stop);
         }
-        report.name_plan = result.name_plan;
+        const auto roster_started = Clock::now();
+        if (!report.failure && !report.cancelled && !result.cancelled && !stop.stop_requested()) {
+            diagnostics::Failure roster_failure;
+            // 依赖变化会使所选文件以外的根失效，扫描后统一查询当前安装的缺项。
+            const bool requested = request.sources.scope == catalog::SourceScope::all ||
+                (request.sources.scope == catalog::SourceScope::selected && !request.sources.paths.empty());
+            if (requested && !definitions.prepare_rosters(context, {}, business, roster_failure, stop)) {
+                if (roster_failure.kind == diagnostics::FailureKind::cancelled) {
+                    result.cancelled = true;
+                } else {
+                    report.failure = roster_failure;
+                }
+            }
+        }
         report.business_ms = concurrent_names.valid()
-            ? parallel_names_ms
+            ? parallel_names_ms + std::chrono::duration<double, std::milli>(Clock::now() - roster_started).count()
             : std::chrono::duration<double, std::milli>(Clock::now() - business_started).count();
         report.names_ready = report.names_ready && result.names_ready;
         report.business = {result.requested,

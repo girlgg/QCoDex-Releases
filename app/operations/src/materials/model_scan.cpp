@@ -80,6 +80,36 @@ namespace qcodex::application {
                 catalog::ReadSession session;
                 return view(session, failure) && session.query(output, failure, request);
             }
+            bool reference_window(const std::filesystem::path &directory,
+                std::string_view type,
+                std::string_view domain,
+                std::span<const catalog::ReferenceKey> keys,
+                std::uint32_t limit,
+                std::vector<std::vector<asset::AssetRef>> &rows,
+                diagnostics::Failure &failure) const override {
+                catalog::ReadSession session;
+                return view(session, failure) &&
+                    session.reference_window(directory, type, domain, keys, limit, rows, failure);
+            }
+            bool match_direct_names(const std::filesystem::path &directory,
+                std::string_view type,
+                std::uint64_t (*hash_name)(std::string_view),
+                std::uint64_t key,
+                std::vector<std::string> &ids,
+                diagnostics::Failure &failure) const override {
+                catalog::ReadSession session;
+                return view(session, failure) &&
+                    session.match_direct_names(directory, type, hash_name, key, ids, failure);
+            }
+            bool reference(std::string_view id, asset::AssetRef &output, diagnostics::Failure &failure) const override {
+                catalog::ReadSession session;
+                return view(session, failure) && session.reference(id, output, failure);
+            }
+            bool verify_references(
+                std::span<const asset::AssetRef> batch, diagnostics::Failure &failure) const override {
+                catalog::ReadSession session;
+                return view(session, failure) && session.verify_references(batch, failure);
+            }
             bool asset(
                 std::string_view id, catalog::CatalogEntry &output, diagnostics::Failure &failure) const override {
                 catalog::ReadSession session;

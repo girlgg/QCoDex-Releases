@@ -1,0 +1,25 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.uv_split",
+    "version": 1,
+    "name": "BF two-color UV split",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "uv_split.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "staticSplit",
+    "fragment_entry": "splitGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ]
+  }
+}

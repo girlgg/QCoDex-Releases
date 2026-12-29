@@ -44,6 +44,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 const names::IDictionary &dictionary,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) {
+                source.label_domain = "native:24:asset";
                 source.label_baseline = std::move(baseline);
                 qcodex::names::Snapshot snapshot;
                 if (!dictionary.lookup(keys, snapshot, operation_failure, stop)) {

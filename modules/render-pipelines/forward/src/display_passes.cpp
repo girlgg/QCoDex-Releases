@@ -85,6 +85,7 @@ namespace qcodex::pipeline {
                 return false;
             }
             auto state = std::move(state_input_value);
+            apply_vertex_stride(state, prepared.vertex_strides.at(n));
             auto pass = base_pass(std::move(state), false);
             pass.vertex = "vs_main";
             pass.fragment = "fs_inspection";
@@ -132,6 +133,7 @@ namespace qcodex::pipeline {
                     return false;
                 }
                 auto read_1 = std::move(read_1_input_value);
+                apply_vertex_stride(read_1, prepared.vertex_strides.at(n));
                 auto pass = base_pass(std::move(read_1), false);
                 pass.vertex = "vs_main";
                 pass.fragment = "fs_facing";

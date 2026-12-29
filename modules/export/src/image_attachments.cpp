@@ -116,6 +116,40 @@ namespace qcodex::exporting::detail {
                 if (!crypto::sha256(std::as_bytes(std::span(text)), key, operation_failure)) {
                     return false;
                 }
+                if (transaction.live()) {
+                    crypto::Sha256 hash;
+                    std::string identity;
+                    if (!encode_json_record(glz::arr{key,
+                                                image.width,
+                                                image.height,
+                                                image.depth,
+                                                image.array_layers,
+                                                image.dxgi_format,
+                                                image.srgb,
+                                                image.dimension,
+                                                image.mip_count},
+                            identity,
+                            operation_failure) ||
+                        !crypto::Sha256::open(hash, operation_failure) ||
+                        !hash.append(std::as_bytes(std::span(identity)), operation_failure, stop)) {
+                        return false;
+                    }
+                    if (texture_format == TextureFormat::dds && !image.native_mips().empty()) {
+                        for (const auto &level : image.native_mips()) {
+                            const std::uint64_t length = level.bytes.size();
+                            if (!hash.append(std::as_bytes(std::span(&length, 1)), operation_failure, stop) ||
+                                !hash.append(std::as_bytes(std::span(level.bytes)), operation_failure, stop)) {
+                                return false;
+                            }
+                        }
+                    } else if (!hash.append(
+                                   std::as_bytes(std::span(image.native_payload())), operation_failure, stop)) {
+                        return false;
+                    }
+                    if (!hash.finish(key, operation_failure, stop)) {
+                        return false;
+                    }
+                }
                 if (const auto found = written.find(key); found != written.end()) {
                     paths[i] = found->second;
                     continue;
@@ -138,23 +172,26 @@ namespace qcodex::exporting::detail {
                     return false;
                 }
                 std::filesystem::path path;
-                if (!transaction.reserve(relative, path, operation_failure)) {
+                bool reused = false;
+                if (!transaction.block(relative, key, path, reused, operation_failure)) {
                     return false;
                 }
-                asset::SourceImage input;
-                static_cast<asset::SourceReceipt &>(input) = source;
-                input.asset = ref;
-                input.image = image;
-                if (format == "png") {
-                    std::uint64_t validation;
-                    if (!write_png(path, input, validation, operation_failure, stop)) {
-                        return false;
-                    }
+                if (!reused) {
+                    asset::SourceImage input;
+                    static_cast<asset::SourceReceipt &>(input) = source;
+                    input.asset = ref;
+                    input.image = image;
+                    if (format == "png") {
+                        std::uint64_t validation;
+                        if (!write_png(path, input, validation, operation_failure, stop)) {
+                            return false;
+                        }
 
-                } else {
-                    std::uint64_t validation;
-                    if (!write_dds(path, input, validation, operation_failure, stop)) {
-                        return false;
+                    } else {
+                        std::uint64_t validation;
+                        if (!write_dds(path, input, validation, operation_failure, stop)) {
+                            return false;
+                        }
                     }
                 }
                 std::filesystem::path read_6;

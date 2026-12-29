@@ -275,7 +275,16 @@ namespace qcodex::pipeline::ff {
         return draw.phase >= 0 && draw.phase <= 2 && transmits(*draft.materials[draw.material].instance->program);
     }
 
+    /// @brief 只有固定视图明确关闭太阳且没有锥形投影时，才可省去全场景投影体。
+    static bool needs_casters(const SceneDraft &draft) {
+        return !draft.frame.fixed_visibility || !draft.frame.fixed_without_sun ||
+            !draft.frame.spot_shadow_lights.empty();
+    }
+
     bool has_transmission(const SceneDraft &draft) {
+        if (!needs_casters(draft)) {
+            return false;
+        }
         return std::ranges::any_of(draft.draws, [&](const auto &draw) {
             return transmission_draw(draft, draw);
         });
@@ -331,7 +340,9 @@ namespace qcodex::pipeline::ff {
             blend.srcAlphaBlendFactor = blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
             for (auto &item : pass.draws) {
                 item.visibility_key.reset();
-                item.projection_index = projection_index;
+                if (!item.uploaded_instances) {
+                    item.projection_index = projection_index;
+                }
             }
             model.plan.passes.push_back({draw.name + "/" + target, std::move(pass)});
             ++*draft.result.updates->observations.transmission_draws;
@@ -365,7 +376,8 @@ namespace qcodex::pipeline::ff {
             VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT;
         model.plan.resources.push_back({map, PassImage{desc, {}, required}, false, ResourceLifetime::transient});
         bool clear = true;
-        for (const auto &d : model.ordered(0)) {
+        const auto casters = needs_casters(draft) ? model.ordered(0) : std::vector<ModelDraws::Draw>{};
+        for (const auto &d : casters) {
             const auto &mesh = draft.source->meshes[d.mesh];
             const auto &instance = draft.materials[d.material].instance;
             if (!mesh.sun_depth || instance != mesh.material ||
@@ -415,7 +427,9 @@ namespace qcodex::pipeline::ff {
             clear = false;
             for (auto &draw : pass.draws) {
                 draw.visibility_key.reset();
-                draw.projection_index = projection_index;
+                if (!draw.uploaded_instances) {
+                    draw.projection_index = projection_index;
+                }
             }
             model.plan.passes.push_back({d.name + "/" + params, std::move(pass)});
         }
@@ -433,7 +447,7 @@ namespace qcodex::pipeline::ff {
             pass.depth = PassDepth{map, VK_ATTACHMENT_LOAD_OP_CLEAR, 0};
             model.plan.passes.push_back({params + "/clear", std::move(pass)});
         }
-        return append_transmission(model, params, map, size, projection_index, failure);
+        return !needs_casters(draft) || append_transmission(model, params, map, size, projection_index, failure);
     }
 
     bool append_sun(

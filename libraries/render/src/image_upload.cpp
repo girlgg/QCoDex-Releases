@@ -275,6 +275,17 @@ namespace qcodex::render {
                 !multiply(target_layout.slice_bytes, slices, upload_size, operation_failure)) {
                 return false;
             }
+            if (data.pixel_owner && decoded.bytes.empty() && upload_size == m.bytes.size() &&
+                source_layout.row_bytes == target_layout.row_bytes &&
+                source_layout.slice_bytes == target_layout.slice_bytes) {
+                out.image.uploads.push_back({static_cast<std::uint32_t>(i),
+                    0,
+                    m.layers,
+                    {},
+                    {data.pixel_owner, std::as_bytes(m.bytes).data()},
+                    upload_size});
+                continue;
+            }
             std::vector<std::byte> bytes(upload_size);
             // 保留原始块字节；物理 mip 对齐带来的额外块保持零初始化。
             for (std::size_t slice = 0; slice < slices; ++slice) {

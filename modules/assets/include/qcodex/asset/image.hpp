@@ -76,6 +76,10 @@ namespace qcodex::asset {
             static const std::vector<ImageMip> empty;
             return mips ? *mips : empty;
         }
+        /// @brief 持有当前原生字节与 mip 列表。后续追加或替换不会改变已借出的数据。
+        std::shared_ptr<const void> native_owner() const {
+            return native_storage;
+        }
         /// @brief 转移仅选中 mip 的所有权，并释放此前原生存储。
         void set_native_payload(std::vector<std::uint8_t> bytes) {
             native_storage = std::make_shared<NativeStorage>(std::move(bytes));

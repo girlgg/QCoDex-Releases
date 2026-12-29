@@ -6,6 +6,7 @@
 #include <qcodex/io/read_only_file.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/crypto/sha256.hpp>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <set>
@@ -19,7 +20,18 @@ namespace qcodex::catalog {
         std::mutex names_view_mutex;
         std::uint64_t display_revision = 0;
         std::uint64_t instance_id = 0;
-        std::map<std::string, catalog::CatalogRefresh> scans;
+        /// @brief 目录提交时的不可变扫描事实。读取者固定同版本、修订及发现范围的证据。
+        struct Scan {
+            database::Id version;
+            std::uint64_t revision;
+            source::SourceContext scope;
+            CatalogStatus status;
+            std::vector<CatalogFailure> failures;
+
+            bool matches(const database::Version &current, const source::SourceContext &source) const;
+        };
+        std::map<std::string, std::shared_ptr<const Scan>> scans;
+        std::condition_variable_any scan_changed;
         std::map<std::string, std::string> named_files;
         /** @brief 最近一个数据库快照的类型小表；精确按 view_id 复用，不混入更新后的目录。 */
         struct TypeCounts {
@@ -45,13 +57,21 @@ namespace qcodex::catalog {
         using DisplayNames = std::map<std::string, CachedDisplayName>;
         std::shared_ptr<DisplayNames> display_names = std::make_shared<DisplayNames>();
     };
-    /** @brief 一次读取持有的物理输入 lease 和冻结依赖；只在本次同步操作内复用。 */
+    /** @brief 持有物理输入 lease 和冻结依赖。批量读取按同一来源分组，只共享已核验的不可变快照。 */
     struct Service::SourceRead {
+        std::optional<asset::AssetRef> sample;
         std::vector<database::File> inputs;
         std::vector<database::Version> roots;
         std::vector<io::ReadOnlyFile> leases;
     };
     namespace detail {
+        /// @brief 外部缺失未获证明时合并在途目录核验。调用者须先释放原读取会话，成功后重新冻结。
+        bool ensure_directory(const Service &,
+            CatalogState &,
+            database::Database &,
+            const source::SourceContext &,
+            diagnostics::Failure &,
+            std::stop_token);
         /** @brief 默认解释和已保存的来源配置可以持久化；命令行临时覆盖仅进入请求缓存。 */
         inline bool persist_display_names(const source::SourceContext &context) {
             if (!context.text_encoding.empty() && !context.text_encoding_from_settings) {
@@ -88,10 +108,9 @@ namespace qcodex::catalog {
             append(context.ancestor_sources);
             return explicit_encoding ? fields.token() : std::string{};
         }
-        /** @brief 持久名称成功标记绑定实际解释，切换配置后不得继续复用旧名称。 */
-        inline std::string display_reader_revision(const source::SourceContext &context, std::string_view reader) {
-            const auto encoding = text_encoding_key(context);
-            return encoding.empty() ? std::string(reader) : std::string(reader) + ":" + encoding;
+        /// @brief 成员描述已携带自己的编码。旧目录尾部的聚合配置不属于该资产的读取依赖。
+        inline bool current_display_reader(std::string_view stored, std::string_view reader) {
+            return stored.substr(0, stored.find(":qcf1:")) == reader;
         }
         bool digest(std::initializer_list<std::string_view>,
             std::string &operation_output,

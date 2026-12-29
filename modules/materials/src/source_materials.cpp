@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 namespace qcodex::materials {
     bool prepare_execution_materials(
@@ -171,6 +172,14 @@ namespace qcodex::materials {
                         return false;
                     }
 
+                    if (mesh >= out.size()) {
+                        operation_failure = invalid("Scene model mesh is out of range");
+                        return false;
+                    }
+                    if (source.dynamic_instances) {
+                        // 只准备材质的局部输入。真实变换随视图上传，不向静态放置表插入模型。
+                        out[mesh].emplace_back();
+                    }
                     meshes[model].insert(mesh);
                 }
             }
@@ -199,10 +208,52 @@ namespace qcodex::materials {
         return true;
     }
     namespace {
+        struct MeshInput {
+            const asset::ModelMaterialBinding *binding = nullptr;
+            const asset::MaterialVertexPreparation *vertex = nullptr;
+            bool duplicate = false;
+        };
+
+        bool index_mesh_inputs(asset::MeshView meshes,
+            const PreparedMaterials &result,
+            std::vector<MeshInput> &inputs,
+            diagnostics::Failure &operation_failure,
+            std::stop_token cancel) {
+            // 槽号可稀疏且同槽可对应多个网格。与逐项查找一致，重复槽仅使用首条绑定。
+            inputs.resize(meshes.size());
+            if (result.appearance) {
+                std::unordered_map<std::uint32_t, const asset::ModelMaterialBinding *> slots;
+                slots.reserve(result.appearance->model_slots.size());
+                for (const auto &binding : result.appearance->model_slots) {
+                    if (cancel.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    if (!slots.try_emplace(binding.slot, &binding).second) {
+                        continue;
+                    }
+                    for (const auto &candidate : binding.vertex_candidates) {
+                        const auto n = candidate.mesh_index;
+                        if (candidate.selected && n < meshes.size() && meshes.slot(n) == binding.slot) {
+                            auto &input = inputs[n];
+                            input.duplicate = input.vertex != nullptr;
+                            input.vertex = &candidate;
+                        }
+                    }
+                }
+                for (std::size_t n = 0; n < meshes.size(); ++n) {
+                    if (const auto it = slots.find(meshes.slot(n)); it != slots.end()) {
+                        inputs[n].binding = it->second;
+                    }
+                }
+            }
+            return true;
+        }
         bool prepare_mesh(const Compiler &compiler,
-            std::span<const asset::MeshData> meshes,
+            asset::MeshView meshes,
             std::size_t mesh_index,
             const PreparedMaterials &result,
+            const MeshInput &input,
             std::vector<GeometryPlacement> placements,
             std::shared_ptr<const Instance> fallback,
             PreparedMeshMaterial &operation_output,
@@ -216,7 +267,7 @@ namespace qcodex::materials {
             const auto &mesh = meshes[mesh_index];
             PreparedMeshMaterial prepared;
             prepared.mesh = static_cast<std::uint32_t>(mesh_index);
-            prepared.slot = mesh.material_slot;
+            prepared.slot = meshes.slot(mesh_index);
             prepared.instance = fallback;
             prepared.placements = std::move(placements);
             prepared.instance_inputs.resize(prepared.placements.size());
@@ -228,9 +279,8 @@ namespace qcodex::materials {
                     return false;
                 }
                 const auto &source = *result.appearance;
-                const auto binding =
-                    std::ranges::find(source.model_slots, mesh.material_slot, &asset::ModelMaterialBinding::slot);
-                if (binding == source.model_slots.end()) {
+                const auto *binding = input.binding;
+                if (!binding) {
                     preparation_failure = diagnostics::Failure{"required_input_missing",
                         qcodex::localization::message(
                             "message.source-materials.geometry_material_slot_was_not_published")};
@@ -260,7 +310,8 @@ namespace qcodex::materials {
                     return false;
                 }
                 prepared.deforms_vertices = selected.instance->program->execution.deforms_vertices;
-                if (!mesh.uvs && std::ranges::any_of(selected.instance->bindings, [](const Binding &b) {
+                if (!mesh.primary_uvs() && selected.instance->program->execution.textures_require_primary_uv &&
+                    std::ranges::any_of(selected.instance->bindings, [](const Binding &b) {
                     const auto *texture = std::get_if<TextureInput>(&b.value);
                     return texture && texture->texture.has_value();
                 })) {
@@ -269,19 +320,12 @@ namespace qcodex::materials {
                             "message.source-materials.material_texture_bindings_require_the_geometry_primary_uv")};
                     return false;
                 }
-                for (std::size_t i = 0; i < binding->vertex_candidates.size(); ++i) {
-                    const auto &candidate = binding->vertex_candidates[i];
-                    if (candidate.mesh_index != mesh_index || !candidate.selected) {
-                        continue;
-                    }
-                    if (prepared.vertex_candidate) {
-                        preparation_failure = invalid(qcodex::localization::message(
-                            "message.source-materials.more_than_one_selected_material_vertex_input_for_a_mesh"));
-                        return false;
-                    }
-                    prepared.vertex_candidate = static_cast<std::uint32_t>(i);
+                if (input.duplicate) {
+                    preparation_failure = invalid(qcodex::localization::message(
+                        "message.source-materials.more_than_one_selected_material_vertex_input_for_a_mesh"));
+                    return false;
                 }
-                if (!prepared.vertex_candidate) {
+                if (!input.vertex) {
                     preparation_failure = diagnostics::Failure{"required_input_missing",
                         qcodex::localization::message(
                             "message.source-materials.selected_material_vertex_inputs_were_not_published")};
@@ -299,11 +343,11 @@ namespace qcodex::materials {
                                 "message.source-materials.preview_vertex_projection_is_absent")};
                         return false;
                     }
-                    prepared.preview_vertex =
-                        std::shared_ptr<const asset::MaterialVertexPreparation>(overlay->second, &*found);
+                    prepared.vertex_input = {overlay->second, &*found};
+                } else {
+                    prepared.vertex_input = {result.appearance, input.vertex};
                 }
-                const auto &vertex = prepared.preview_vertex ? *prepared.preview_vertex
-                                                             : binding->vertex_candidates[*prepared.vertex_candidate];
+                const auto &vertex = *prepared.vertex_input;
                 if (vertex.diagnostic) {
                     preparation_failure = diagnostics::Failure{vertex.diagnostic->code, vertex.diagnostic->message};
                     return false;
@@ -444,7 +488,7 @@ namespace qcodex::materials {
             return true;
         }
         bool prepare_sources(const Compiler &compiler,
-            std::span<const asset::MeshData> meshes,
+            asset::MeshView meshes,
             std::string label,
             std::vector<std::vector<GeometryPlacement>> placements,
             std::shared_ptr<const asset::AppearanceData> appearance,
@@ -490,12 +534,17 @@ namespace qcodex::materials {
                 operation_failure = invalid("Geometry placement count differs from its meshes");
                 return false;
             }
+            std::vector<MeshInput> inputs;
+            if (!index_mesh_inputs(meshes, result, inputs, operation_failure, cancel)) {
+                return false;
+            }
             for (std::size_t mesh_index = 0; mesh_index < meshes.size(); ++mesh_index) {
                 PreparedMeshMaterial read_2;
                 if (!prepare_mesh(compiler,
                         meshes,
                         mesh_index,
                         result,
+                        inputs[mesh_index],
                         std::move(placements[mesh_index]),
                         fallback,
                         read_2,
@@ -561,12 +610,16 @@ namespace qcodex::materials {
                 cancel)) {
             return false;
         }
+        for (const auto index : scene.effect_images) {
+            read_2.scene_textures.push_back(
+                {material::SceneTextureId{index}, material::TextureView::native, material::TextureDimension::d2, {}});
+        }
         operation_output = std::move(read_2);
         return true;
     }
     bool apply_material_preview(const Compiler &compiler,
         const PreparedMaterials &base,
-        std::span<const asset::MeshData> meshes,
+        asset::MeshView meshes,
         std::shared_ptr<const asset::MaterialPreview> preview,
         PreparedMaterials &operation_output,
         diagnostics::Failure &operation_failure,
@@ -625,6 +678,10 @@ namespace qcodex::materials {
             return false;
         }
         const auto fallback = std::make_shared<const Instance>(std::move(read_2));
+        std::vector<MeshInput> inputs;
+        if (!index_mesh_inputs(meshes, result, inputs, operation_failure, cancel)) {
+            return false;
+        }
         for (std::size_t n = 0; n < result.meshes.size(); ++n) {
             if (result.meshes[n].material == index) {
                 auto placements = std::move(result.meshes[n].placements);
@@ -633,6 +690,7 @@ namespace qcodex::materials {
                         meshes,
                         n,
                         result,
+                        inputs[n],
                         std::move(placements),
                         fallback,
                         read_3,

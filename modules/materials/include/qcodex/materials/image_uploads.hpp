@@ -50,11 +50,15 @@ namespace qcodex::materials {
         diagnostics::Failure &operation_failure,
         std::stop_token cancel = {});
     /// @brief 仅为变更的原图准备上传，其他不可变图像分配沿用旧资源。
+    /// @param[in] donor 上一批已准备的只读图像，调用期间借用。
+    /// @param[in] remap 已核验且原生载荷相同的新槽到旧槽映射。仅精确匹配的视图可复用上传定义。
     bool prepare_image_changes(const PreparedMaterials &,
         const asset::AppearanceData &,
         const PreparedImageUploads &previous,
         std::span<const std::uint32_t> changed,
         PreparedImageUploads &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token cancel);
+        std::stop_token cancel,
+        const PreparedImageUploads *donor = nullptr,
+        const std::map<std::uint32_t, std::uint32_t> &remap = {});
 } // namespace qcodex::materials

@@ -1,0 +1,1 @@
+#define BF_COMPACT_TINT 1

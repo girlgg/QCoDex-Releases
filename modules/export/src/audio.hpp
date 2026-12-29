@@ -10,12 +10,11 @@ namespace qcodex::catalog {
 namespace qcodex::exporting::detail {
     struct AudioExport {
         static constexpr std::string_view contract = "qcodex.audio";
-        asset::SourceAudio source;
+        std::shared_ptr<const asset::SourceAudio> source;
         bool verify(diagnostics::Failure &operation_failure) const;
         bool inputs(std::string &operation_output, diagnostics::Failure &operation_failure) const;
     };
-    bool prepare_audio(const SourceData &,
-        const ExecuteRequest &,
+    bool prepare_audio(const PrepareRequest &,
         AudioExport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);

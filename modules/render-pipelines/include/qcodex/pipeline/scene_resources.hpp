@@ -2,11 +2,15 @@
 #include <qcodex/render/pass_renderer.hpp>
 #include <qcodex/render/environment.hpp>
 #include <span>
+namespace qcodex::asset {
+    struct SceneDistantLighting;
+}
 namespace qcodex::render {
     /** @brief 球面天空所用的渐变、混合遮罩和角度查找纹理。 */
     struct SkyPanoramaProjection {
         PassResource gradient, mask, angle_lookup;
-        std::array<std::array<float, 4>, 2> mapping;
+        std::array<std::array<float, 4>, 6> mapping;
+        std::shared_ptr<const asset::SceneDistantLighting> distant_lighting;
     };
     /** @brief 原天空第二张色图、绿色通道遮罩与静态混合值。 */
     struct SkyMaskBlend {

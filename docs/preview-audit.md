@@ -1,5 +1,7 @@
 # 批量预览
 
+BF 材质检查中，`techniques` 内的 `surface_candidate: true` 标出当前区段按视图技术和顶点程序选出的表面记录。可用 `compiled_key`、`technique` 和 `record` 回查。像素程序和绑定仍需单独核验，候选标记本身不能证明 GPU 执行。
+
 GPU 审计通过 `--capture-settings` 选择[渲染管线](preview-capture.md)。整批沿用同一选择，逐项检查实际场景的 `actual_pipeline`、`recorded_display` 和 GPU 完成情况。普通检查沿用工作台。状态 `inspected_acceptance_pending` 表示检查结束、视觉验收待定。
 
 桌面构建复用交互视口的读取与准备路径：
@@ -7,6 +9,29 @@ GPU 审计通过 `--capture-settings` 选择[渲染管线](preview-capture.md)�
 ```powershell
 QCoDex-Cmd.exe preview-audit --resource <安装ID> --asset <资产ID> --lod 0 --gpu --output-dir <输出目录>
 ```
+
+### 粒子定义检查
+
+```powershell
+QCoDex-Cmd.exe preview-audit --resource <安装ID> --particles --output-dir <目录A>
+QCoDex-Cmd.exe preview-audit --resource <安装ID> --particles --asset <资产ID> --output-dir <目录B>
+QCoDex-Cmd.exe preview-audit --resource <安装ID> --particles --gpu --output-dir <目录C>
+```
+
+按提供方登记的粒子类型冻结目录。默认只查定义，可用 `--limit` 分批、`--resume` 续扫。显式指定一个或多个 `--asset` 时，额外沿当前已支持的组件解析原生子定义、材质和图像声明。以上两种 CPU 范围分别保存，均不解码图像或提交 GPU。粒子检查均不加载地图，不接受 `--lod`。
+
+- `results.jsonl` 按发生项记录，`lod` 为 null。组件和候选数组保留原始顺序。模块的 state、phase 从零开始，tag 为原生编号。17、29 的 candidates 是声明槽的低 63 位值，不能直接用来选择同名的另一份资源。FF25 普通模型粒子的 17 号模块在读取到控制字时记录 `inputs.model_controls`。默认控制保留 20 号选模后的原子面绑定，17 的候选行不计作替换材质。模型声明检查不解码各档几何流。核验驻留请继续使用 `preview-read` 查看场景诊断，再用 [捕获统计](preview-capture.md) 核对实例写入。
+- 模块的 `inputs` 仅列出提供方已读取的诊断值。FF25 的 26 记录 `space`、`reference` 和 `state_flags`，33、34、38 记录 `axis`，7 记录 `channels`、`unknown_channels`、`capacity` 和 `component_capacity`（定义与组件容量）。掩码按无符号整数保存。容量不符与未知位可以同时出现。空对象或缺项不能当作零值，仍应结合启用状态、阶段和组件问题判断。
+- `inspected` 表示结构检查完成，仍须看组件 issues。`empty` 表示声明的组件数为零。`partial` 表示有组件未读完。`read_failed` 须看 error，FF24 目前只支持普通数据和原始记录查看。未确认的布局不按 FF25 解读。
+- `particles.dependencies` 用于定向检查和 GPU 检查，列出能准备的定义、材质、请求图像与诊断。无此字段时不能推断系统没有依赖。`summary.json` 的 overlapping_categories 按发生项计数，同一资产内相同类别只计一次。模块启用、成功准备和屏幕可见分别判断。
+
+加 `--gpu` 后，所有选中发生项先做依赖检查。有图像请求时进入独立粒子预览与同一条 GPU 捕获链。默认 FF、960 × 540、0.5 秒。用 `--capture-settings` 替换完整设置时显式指定 `"pipeline":"ff"`，可配合 [停发、组件和取景](preview-capture.md#地图特效)。不同设置使用独立输出目录。
+
+- `no_particle_bindings` 表示没有生成可用的请求图像，查看组件和依赖问题。与空定义一样跳过 GPU。即使原始候选里有贴图，也可能在更早的组件检查处停止。
+- `particle_preview_failed`、`unsupported_particle_layout`、`render_failed` 分别定位预览准备失败、绘制准备拒绝的布局、其他渲染失败。查看 error 和 attempt_complete。
+- `no_particle_submission` 表示回读完成但既没有打包四边形，也没有提交活粒子投影，先看 live、裁剪、上传和时刻。`packed_black` 与 `packed_nonblack` 按回读 RGB 是否全零区分。`packed_direct_uv` 是当帧不经图集的四边形数，与图像数量分组交叉，不累加。查看 `inspection.particles`、`inspection.particle_preview` 与 `inspection.particle_image_keys`。计数按整帧统计，只适合黑底独立粒子。保留原始 PNG 以核对尺寸和强度。算法完整度与视觉验收仍需另判。
+
+### 模型与场景检查
 
 - 默认遍历登记的模型类型；显式选定 World 类型可检查场景，二者分开运行。
 - 可重复 `--asset`、`--lod`；省略 LOD 检查实际发现的全部 LOD。`--limit` 只限制本次新资产尝试，完整目录分母不变。
@@ -25,7 +50,7 @@ manifest 固定输入和配置，results.jsonl 逐项提交，summary.json 保�
 
 ## 材质问题报告
 
-`material-scan` 与预览共用原始来源到材质实例及输入核验，编译故障与支持结论分别保留。输出 `report.md` 概览及 `issues.jsonl` 和 `issues.txt` 问题明细，只列 warning/error；按程序、technique、支持域和准确原因归并，保留影响数量与最多八个完整来源代表。`summary.json` 保存四类支持出现次数、检查阶段和范围完整性，不输出逐项成功材质。
+`material-scan` 与预览共用原始来源到材质实例及输入核验，编译故障与支持结论分别保留。扫描模型和地图文档时，已有逐表面诊断的槽沿用来源位置，其余槽按实际引用网格汇总绑定错误。即使程序编译成功，缺失的顶点流仍记入 `geometry_inputs`，未使用的槽不计为几何输入失败。输出 `report.md` 概览及 `issues.jsonl` 和 `issues.txt` 问题明细，只列 warning/error；按程序、technique、支持域和准确原因归并，保留影响数量与最多八个完整来源代表。`summary.json` 保存四类支持出现次数、检查阶段和范围完整性，不输出逐项成功材质。
 
 `scan-state.jsonl` 是续扫检查点，保留来源身份、已提交准备事实和问题，省去未选候选、完整私有检查正文及编译成功详情；它不代表 GPU 或视觉验收。新报告使用独立的清单版本，不复用旧输出目录。
 
@@ -94,6 +119,8 @@ FF25 会先识别视角图集、场景投影和辅助请求。以下诊断保留
 `material-scan --scope characters` 按真实角色与皮肤引用检查标准头身、已配置的前台组合，以及声明的第一人称手、腿模型。报告的 `context` / `character_context` 区分这些独立绘制场景；不把第一人称部件同时装进第三人称角色。缺少已声明部件、组合失败或槽未绑定均保留不完整状态，未声明的可选部件不产生虚假缺口。`skin_attempts` 仍按皮肤计数，分支覆盖另列；来源覆盖完成不表示原生算法、GPU 或视觉验收完成。
 
 文档扫描按来源声明判断空几何：已核验的模型若没有材质槽，且全部 LOD 均明确为零表面的 `no_geometry_declared`，则参考骨架部件不会产生材质枚举缺口。已声明材质或表面的空几何、其他不可用原因、未绑定槽及组装放置失败仍计入不完整范围；来源诊断也继续保留。
+
+文档扫描的 `errors` 只统计已生成的材质行。核对整件预览时还要查看 `coverage.complete` 和 `coverage.unbound_material_slots`。缺少材质行的网格如果带有提供方诊断，`coverage.unbound_slot_issues` 会保留该输入中的网格序号、表面、槽号、错误码和原始说明。未绑定项不计作已准备的材质，也不会新建材质行。
 
 文档扫描读取预览来源已发布的逐表面材质准备结果。`coverage.unavailable_material_surfaces` 统计来源或网格输入未准备的表面，已枚举范围继续由 `coverage.complete` 表示。材质程序编译通过后，如果实际表面仍缺输入，报告保留原资产、LOD、表面、材质槽和诊断，并在 `geometry_inputs` 阶段计入问题。
 

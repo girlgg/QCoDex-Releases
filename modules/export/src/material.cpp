@@ -1,3 +1,4 @@
+#include "export_inputs.hpp"
 #include <qcodex/asset/display_name.hpp>
 #include <qcodex/localization/message.hpp>
 #include "generic.hpp"
@@ -30,6 +31,8 @@ namespace qcodex::exporting::material_document {
         std::optional<std::uint32_t> base_color;
         std::vector<Diagnostic> diagnostics;
         std::optional<Payload> provider_payload;
+        std::optional<glz::raw_json> native_fields;
+        std::vector<asset::MaterialSourceBinding> bindings;
     };
     struct ImageDescription {
         std::string logical_key;
@@ -63,6 +66,7 @@ namespace qcodex::exporting::detail::material_input {
 }
 namespace qcodex::exporting::detail {
     bool MaterialExport::verify(diagnostics::Failure &operation_failure) const {
+        const auto &source = input->source;
         if (!source.lease) {
             operation_failure = diagnostics::Failure{"invalid_export",
                 qcodex::localization::message("message.material.material_export_lacks_a_source_lease")};
@@ -72,7 +76,7 @@ namespace qcodex::exporting::detail {
             return false;
         }
 
-        for (const auto &image : image_sources) {
+        for (const auto &image : input->image_sources) {
             if (!image.lease) {
                 operation_failure = diagnostics::Failure{"invalid_export",
                     qcodex::localization::message("message.material.material_image_export_lacks_a_source_lease")};
@@ -85,6 +89,7 @@ namespace qcodex::exporting::detail {
         return true;
     }
     bool MaterialExport::inputs(std::string &output, diagnostics::Failure &failure) const {
+        const auto &source = input->source;
         std::vector<material_input::Record> records;
         const auto add = [&](const asset::SourceReceipt &value) {
             material_input::Record record;
@@ -109,44 +114,52 @@ namespace qcodex::exporting::detail {
         if (!add(source)) {
             return false;
         }
-        for (const auto &image : image_sources) {
+        for (const auto &image : input->image_sources) {
             if (!add(image)) {
                 return false;
             }
         }
         return encode_json_record(records, output, failure);
     }
-    bool prepare_material(const SourceData &source_data,
-        const ExecuteRequest &request,
+    bool prepare_material(const PrepareRequest &input,
         const MaterialConfiguration &config,
         MaterialExport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
+        const auto &source_data = input.source;
         const auto &catalog = source_data.catalog;
         const auto &ref = source_data.ref;
+        std::optional<asset::ImageReadOptions> image;
+        if (config.textures) {
+            image = ExportInputs::image_options(config.image, config.texture_format == TextureFormat::dds);
+        }
+        auto &materials = input.inputs.materials;
+        const auto found = std::ranges::find_if(materials, [&](const auto &entry) {
+            return bool(entry.first) == bool(image) && (!image || ExportInputs::same_image(*entry.first, *image));
+        });
+        input.inputs.record(found != materials.end());
+        if (found != materials.end()) {
+            MaterialExport cached{found->second};
+            if (!cached.verify(operation_failure)) {
+                return false;
+            }
+            operation_output = std::move(cached);
+            return true;
+        }
         asset::MaterialReadOptions options;
         options.native_fields = true;
-        MaterialExport out;
-        asset::SourceMaterial read_1;
-        if (!catalog.material(source_data.installation, ref, read_1, operation_failure, options, stop)) {
+        auto loaded_material = std::make_shared<MaterialInput>();
+        auto &out = *loaded_material;
+        bool complete = true;
+        if (!catalog.material(source_data.installation, ref, out.source, operation_failure, options, stop)) {
             return false;
         }
-        out.source = std::move(read_1);
         if (out.source.material >= out.source.appearance.materials.size()) {
             operation_failure =
                 invalid(qcodex::localization::message("message.material.material_export_root_index_out_of_range"));
             return false;
         }
-        if (config.textures) {
-            asset::ImageReadOptions image;
-            image.rgba = false;
-            image.native_mips = config.texture_format == TextureFormat::dds;
-
-            if (config.image.quality == ImageQuality::highest) {
-                image.mip = 0;
-            } else if (config.image.quality == ImageQuality::mip) {
-                image.mip = config.image.mip;
-            }
+        if (image) {
             for (std::uint32_t index = 0; index < out.source.appearance.images.size(); ++index) {
                 if ((stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
@@ -163,7 +176,7 @@ namespace qcodex::exporting::detail {
                             index,
                             loaded,
                             read_attempt_1_failure,
-                            image,
+                            *image,
                             stop)) {
                         return false;
                     }
@@ -177,15 +190,19 @@ namespace qcodex::exporting::detail {
                         operation_failure = texture_failure;
                         return false;
                     }
+                    complete = false;
                     value.diagnostic = asset::DataDiagnostic{texture_failure.code, texture_failure.message};
                 }
             }
         }
-        if (!out.verify(operation_failure)) {
+        MaterialExport prepared{std::move(loaded_material)};
+        if (!prepared.verify(operation_failure)) {
             return false;
         }
-
-        operation_output = std::move(out);
+        if (complete) {
+            materials.emplace_back(image, prepared.input);
+        }
+        operation_output = std::move(prepared);
         return true;
     }
     bool encode_material(MaterialExport &prepared,
@@ -197,7 +214,7 @@ namespace qcodex::exporting::detail {
             return false;
         }
 
-        const auto &source = prepared.source;
+        const auto &source = prepared.input->source;
         const auto &appearance = source.appearance;
         const auto &material = appearance.materials.at(source.material);
         std::map<std::string, std::string> written;
@@ -233,6 +250,10 @@ namespace qcodex::exporting::detail {
             result.material.name = asset::display_name(*material.name);
         }
         result.material.base_color = material.base_color;
+        if (material.native_fields) {
+            result.material.native_fields = glz::raw_json{material.native_fields->fields_json};
+            result.material.bindings = material.native_fields->bindings;
+        }
         result.material.provider_payload = payload(material.payload);
         result.provider_payload = payload(source.asset.payload);
         for (const auto &slot : material.texture_slots) {

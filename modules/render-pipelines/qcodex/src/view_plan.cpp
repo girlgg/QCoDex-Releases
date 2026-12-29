@@ -1,4 +1,5 @@
 #include "workbench.hpp"
+#include <qcodex/pipeline/bf_programs.hpp>
 #include <qcodex/render/scene_source.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/localization/message.hpp>
@@ -14,10 +15,14 @@ namespace qcodex::render {
         const auto hdr = prefix + "/hdr";
         std::vector<ViewPassStep> result{ViewContribution::inputs};
         auto clear = model_background(frame, prefix, stencil, request.frame_bindings);
-        RenderPass background{prefix + "/clear", clear};
+        auto alternatives = alternative_skies(frame, prefix, clear);
+        if (frame.sky_atlas && frame.sky_atlas->panorama) {
+            pipeline::bind_bf_panorama(clear, prefix);
+        }
+        RenderPass background{prefix + "/clear", std::move(clear)};
         background.purpose = PassPurpose::view_clear;
         result.emplace_back(std::move(background));
-        for (auto &alternative : alternative_skies(frame, prefix, std::move(clear))) {
+        for (auto &alternative : alternatives) {
             result.emplace_back(std::move(alternative));
         }
 

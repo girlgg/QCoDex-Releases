@@ -74,6 +74,17 @@ namespace qcodex::database {
      */
     class AssetRepository final {
     public:
+        /// @brief 原生解析结果按用途隔离，载荷和修订验证归来源读取器。
+        enum class NativeKind {
+            requests = 1,
+            layout = 2
+        };
+        /// @brief 读取有界的可重建载荷，未命中或数据库不可用时返回空值。
+        std::vector<std::uint8_t> native_artifact(NativeKind, std::string_view, std::stop_token) const;
+        /// @brief 以同一事务提交一批已核验的来源槽和不透明二进制载荷。
+        bool store_native_artifacts(
+            NativeKind, std::span<const std::pair<std::string, std::string>>, std::stop_token) const;
+
         bool query(const AssetQuery &,
             AssetPage &operation_output,
             diagnostics::Failure &operation_failure,
@@ -210,10 +221,27 @@ namespace qcodex::database {
         friend class Database;
     };
     /**
-     * @brief 引用节点、边和图覆盖的持久化与查询入口。
+     * @brief 单根组装浏览记录。写入时附带依赖资产身份和需要跟踪的候选原生键。
      */
+    struct AssemblyPageRow {
+        std::vector<std::uint8_t> identity;
+        std::string status, payload;
+        std::vector<std::vector<std::uint8_t>> dependencies;
+        std::vector<std::string> keys;
+    };
+    /// @brief 管理已核验的引用、完整关系和独立的浏览投影。
     class ReferenceRepository final {
     public:
+        /// @brief 单次借用连接读取一页浏览投影，不恢复来源文件。
+        bool assembly_page(
+            const DefinitionInputs &, std::span<AssemblyPageRow>, diagnostics::Failure &, std::stop_token) const;
+        /// @brief 按冻结目录版本原子提交本批根、解析状态及反向依赖。
+        bool publish_assembly(
+            const DefinitionInputs &, std::span<const AssemblyPageRow>, diagnostics::Failure &, std::stop_token) const;
+        /// @brief 按版本和根资产定位可重建的组装关系快照。未命中返回空文本。
+        bool read_roster(Id, std::span<const std::uint8_t>, std::string &, diagnostics::Failure &, std::stop_token) const;
+        /// @brief 仅当冻结的目录修订仍有效时，原子替换单根快照。
+        bool save_roster(const DefinitionInputs &, std::span<const std::uint8_t>, std::string_view, diagnostics::Failure &, std::stop_token) const;
         /** @brief 在一个事务内核验并替换同一来源的定义图；失败不提交该批。 */
         bool replace_graphs(std::span<const ReferencePublication>, diagnostics::Failure &, std::stop_token = {}) const;
         /** @brief 核对当前定义输入修订，分别返回覆盖与限制；部分结果也可在输入未变时复用。 */

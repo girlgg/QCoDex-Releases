@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(QCoDex VERSION 0.5.6 LANGUAGES C CXX)
+project(QCoDex VERSION 0.6.0 LANGUAGES C CXX)
 
 include(cmake/ProjectOptions.cmake)
 include(cmake/UnpackDependency.cmake)

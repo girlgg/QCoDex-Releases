@@ -67,14 +67,14 @@ namespace qcodex::cli {
                 }
                 if (command == Command::export_list && key == "--asset" && options.scope.assets.empty()) {
                     options.scope.assets.emplace_back(value);
-                } else if (command == Command::export_describe && key == "--exporter" && options.exporter.empty()) {
-                    options.exporter = value;
+                } else if (command == Command::export_describe && key == "--exporter" && options.formats.empty()) {
+                    options.formats.push_back({std::string(value)});
                 } else {
                     return CommandLine{Command::invalid,
                         qcodex::localization::message("message.exports.unknown_or_repeated_export_metadata_option")};
                 }
             }
-            if (command == Command::export_describe && options.exporter.empty()) {
+            if (command == Command::export_describe && options.formats.empty()) {
                 return CommandLine{Command::invalid,
                     qcodex::localization::message("message.exports.export_describe_requires_exporter")};
             }
@@ -91,6 +91,10 @@ namespace qcodex::cli {
         std::set<std::string_view> model_options;
         for (std::size_t i = start; i < args.size(); ++i) {
             const auto flag = args[i];
+            if (flag == "--live" && !options.settings.live) {
+                options.settings.live = true;
+                continue;
+            }
             if (flag == "--all" && !options.all) {
                 options.all = true;
                 continue;
@@ -155,14 +159,21 @@ namespace qcodex::cli {
                 options.scope.query.type_ids.emplace_back(value);
             } else if (flag == "--source" && options.scope.query.source_id.empty()) {
                 options.scope.query.source_id = value;
-            } else if (flag == "--exporter" && options.exporter.empty() && command == Command::export_assets) {
-                options.exporter = value;
-            } else if (flag == "--options" && options.options_file.empty() && command == Command::export_assets) {
+            } else if (flag == "--exporter" && command == Command::export_assets && !value.empty()) {
+                if (options.formats.empty() || !options.formats.back().exporter.empty()) {
+                    options.formats.emplace_back();
+                }
+                options.formats.back().exporter = value;
+            } else if (flag == "--options" && command == Command::export_assets &&
+                (options.formats.empty() || options.formats.back().options_file.empty())) {
+                if (options.formats.empty()) {
+                    options.formats.emplace_back();
+                }
                 std::filesystem::path read_5;
                 if (diagnostics::Failure read_5_input_failure; !io::decode_path(value, read_5, read_5_input_failure)) {
                     return invalid_arguments(read_5_input_failure);
                 }
-                options.options_file = std::move(read_5);
+                options.formats.back().options_file = std::move(read_5);
             } else if (flag == "--profile" && options.profile.empty() && command == Command::export_assets) {
                 std::filesystem::path read_6;
                 if (diagnostics::Failure read_6_input_failure; !io::decode_path(value, read_6, read_6_input_failure)) {
@@ -185,10 +196,8 @@ namespace qcodex::cli {
                 }
                 options.format = value;
             } else if (flag == "--model-format" && model_options.insert(flag).second) {
-                if (value != "gltf" && value != "cast" && value != "fbx") {
-                    return CommandLine{Command::invalid,
-                        qcodex::localization::message(
-                            "message.exports.implemented_batch_model_formats_are_cast_fbx_and_gltf")};
+                if (value != "gltf" && value != "cast" && value != "fbx" && value != "blender" && value != "unreal") {
+                    return CommandLine{Command::invalid, "Expected model format cast, fbx, gltf, blender or unreal"};
                 }
                 options.model_format = value;
             } else if (flag == "--audio-format" && model_options.insert(flag).second) {
@@ -303,12 +312,12 @@ namespace qcodex::cli {
         }
         options.configuration_flags =
             !model_options.empty() || quality || mip || !options.format.empty() || !options.bind_model.empty();
-        if ((!options.profile.empty() && (!options.exporter.empty() || !options.options_file.empty())) ||
-            (!options.options_file.empty() && options.exporter.empty())) {
+        if ((!options.profile.empty() && !options.formats.empty()) ||
+            (!options.formats.empty() && options.formats.front().exporter.empty())) {
             return CommandLine{Command::invalid,
                 qcodex::localization::message("message.exports.use_profile_or_exporter_options_file")};
         }
-        if (options.configuration_flags && (!options.profile.empty() || !options.exporter.empty())) {
+        if (options.configuration_flags && (!options.profile.empty() || !options.formats.empty())) {
             return CommandLine{Command::invalid,
                 qcodex::localization::message(
                     "message.exports.factory_profile_configuration_cannot_be_mixed_with_convenience_format_flags")};
@@ -443,7 +452,9 @@ namespace qcodex::cli {
             glz::obj{"schema",
                 "qcodex.export-report/1",
                 "status",
-                "ok",
+                std::string_view(value.cancelled            ? "cancelled"
+                        : value.failed || value.unsupported ? "incomplete"
+                                                            : "ok"),
                 "plan",
                 glz::raw_json{std::move(plan_text)},
                 "report",
@@ -464,7 +475,7 @@ namespace qcodex::cli {
         auto &service = services.exports;
         if (input.command == cli::Command::export_describe) {
             if (diagnostics::Failure checked_failure;
-                !cli::write_exporter_description(output, service, options.exporter, checked_failure)) {
+                !cli::write_exporter_description(output, service, options.formats.front().exporter, checked_failure)) {
                 return report_failure(errors, checked_failure);
             }
             return 0;
@@ -553,13 +564,20 @@ namespace qcodex::cli {
         const auto task = service.start_export(request);
         wait_for_task(task.view(), stop, messages);
         auto executed_input = task.get();
-        if (!executed_input) {
+        // 完整结算的批次即使有单项失败，也保留汇总计数和逐项报告位置。
+        if (!executed_input &&
+            (!executed_input.has_value() ||
+                (executed_input.error().code != "export_incomplete" &&
+                    executed_input.error().code != "export_cancelled"))) {
             return report_failure(errors, executed_input.error());
         }
-        auto executed = std::move(executed_input).value();
+        const auto &executed = executed_input.value();
         if (diagnostics::Failure checked_failure;
             !cli::write_export_report(output, executed.plan, executed.report, checked_failure)) {
             return report_failure(errors, checked_failure);
+        }
+        if (!executed_input) {
+            return report_failure(errors, executed_input.error());
         }
         return task.outcome().state == jobs::State::cancelled ? 130
             : task.outcome().state == jobs::State::failed     ? 1

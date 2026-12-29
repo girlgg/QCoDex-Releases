@@ -411,7 +411,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 return false;
             }
             if (!layout->constants.at("source_name_directory")) {
-                failure = {"dependency_visibility_unavailable",
+                // 明确缺少字段布局，区别于目录枚举或来源核验失败，不推断任何外部来源。
+                failure = {"dependency_visibility_unsupported_layout",
                     std::format(
                         "Native transient request closure has no registered name layout for directory extent {}",
                         bytes.size())};

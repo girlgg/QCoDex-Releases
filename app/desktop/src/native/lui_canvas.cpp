@@ -1095,8 +1095,12 @@ float4 display_pixel(float4 position : SV_Position) : SV_Target0 {
                 result->errors,
                 context.stop_token());
             result->labels = result->drawn_labels.size();
-            if (!render::PassRenderer::open(graphics.context,
-                    std::move(plan),
+            std::shared_ptr<const render::PreparedPassPlan> prepared;
+            std::uint64_t identity_ns = 0;
+            if (!render::prepare_pass_plan(
+                    std::move(plan), prepared, identity_ns, result->failure, context.stop_token()) ||
+                !render::PassRenderer::open(graphics.context,
+                    std::move(prepared),
                     graphics.jobs,
                     graphics.staging,
                     result->renderer,

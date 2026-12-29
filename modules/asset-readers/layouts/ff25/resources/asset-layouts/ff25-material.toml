@@ -11,6 +11,7 @@ child_stream = 15
 read_order = ["technique", "table_28", "images", "table_38", "values", "record_48", "movie"]
 
 [struct.Material.fields]
+mark_flags = { at = 0x14, width = 1, encoding = "u8" }
 registered_asset_key = { at = 0x00, width = 8, encoding = "u64 LE", hexadecimal = true }
 technique_discriminator = { at = 0x18, width = 8, encoding = "u64 LE", hexadecimal = true }
 technique = { at = 0x20, width = 8, encoding = "asset token", hexadecimal = true }
@@ -37,6 +38,7 @@ child_stream = 15
 read_order = ["technique", "table_28", "images", "table_38", "values", "record_48", "movie"]
 
 [struct.MaterialCompact.fields]
+mark_flags = { at = 0x0c, width = 1, encoding = "u8" }
 registered_asset_key = { at = 0x00, width = 8, encoding = "u64 LE", hexadecimal = true }
 technique_discriminator = { at = 0x10, width = 8, encoding = "u64 LE", hexadecimal = true }
 technique = { at = 0x18, width = 8, encoding = "asset token", hexadecimal = true }

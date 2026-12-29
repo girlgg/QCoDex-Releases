@@ -6,6 +6,7 @@
 #include "raw_outputs.hpp"
 #include "capture_report.hpp"
 #include <qcodex/crypto/sha256.hpp>
+#include <qcodex/pipeline/outputs.hpp>
 #include <qcodex/io/atomic_file.hpp>
 #include <qcodex/io/path.hpp>
 #include <qcodex/io/read_only_file.hpp>
@@ -68,6 +69,20 @@ namespace qcodex::preview {
         }
         std::string format(VkFormat value) {
             switch (value) {
+            case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+                return "VK_FORMAT_A2B10G10R10_UNORM_PACK32";
+            case VK_FORMAT_R8G8B8A8_SRGB:
+                return "VK_FORMAT_R8G8B8A8_SRGB";
+            case VK_FORMAT_R16G16B16A16_UINT:
+                return "VK_FORMAT_R16G16B16A16_UINT";
+            case VK_FORMAT_R16G16_SFLOAT:
+                return "VK_FORMAT_R16G16_SFLOAT";
+            case VK_FORMAT_R16_SFLOAT:
+                return "VK_FORMAT_R16_SFLOAT";
+            case VK_FORMAT_R8_UNORM:
+                return "VK_FORMAT_R8_UNORM";
+            case VK_FORMAT_R8_UINT:
+                return "VK_FORMAT_R8_UINT";
             case VK_FORMAT_R8G8_UNORM:
                 return "VK_FORMAT_R8G8_UNORM";
             case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
@@ -78,6 +93,10 @@ namespace qcodex::preview {
                 return "VK_FORMAT_R16G16B16A16_UNORM";
             case VK_FORMAT_R32_SFLOAT:
                 return "VK_FORMAT_R32_SFLOAT";
+            case VK_FORMAT_R32_UINT:
+                return "VK_FORMAT_R32_UINT";
+            case VK_FORMAT_R32G32_UINT:
+                return "VK_FORMAT_R32G32_UINT";
             case VK_FORMAT_R32G32_SFLOAT:
                 return "VK_FORMAT_R32G32_SFLOAT";
             case VK_FORMAT_R16G16B16A16_SFLOAT:
@@ -172,13 +191,13 @@ namespace qcodex::preview {
                         }
 
                         std::string read_2;
-                        if (!crypto::sha256(upload.data, read_2, operation_failure, stop)) {
+                        if (!crypto::sha256(upload.bytes(), read_2, operation_failure, stop)) {
                             return false;
                         }
                         uploads.push_back({upload.mip,
                             upload.first_layer,
                             upload.layer_count,
-                            upload.data.size(),
+                            upload.bytes().size(),
                             std::move(read_2)});
                     }
                     result.kind = "image";
@@ -380,7 +399,8 @@ namespace qcodex::preview {
                         result.bindings.emplace_back(SamplerBinding{binding.binding,
                             "sampler",
                             {unsigned(input.address_u), unsigned(input.address_v), unsigned(input.address_w)},
-                            {unsigned(input.min_filter), unsigned(input.mag_filter), unsigned(input.mip_filter)}});
+                            {unsigned(input.min_filter), unsigned(input.mag_filter), unsigned(input.mip_filter)},
+                            input.max_anisotropy});
                     }
                     return true;
                 }, binding.value)) {
@@ -566,7 +586,7 @@ namespace qcodex::preview {
                     return false;
                 }
             }
-            if (!blob(hash, std::as_bytes(std::span(mesh.indices)), operation_failure, stop)) {
+            if (!blob(hash, mesh.indices.bytes(), operation_failure, stop)) {
                 return false;
             }
 
@@ -648,6 +668,10 @@ namespace qcodex::preview {
                     instances,
                     std::move(ranges)});
             }
+            const bool frame_attachments =
+                !plan.resources.empty() && std::ranges::all_of(plan.resources, [](const auto &resource) {
+                return !pipeline::bf_output_suffix(resource.label).empty();
+            });
             std::vector<RawOutputOwner> selected, owners, contributors;
             std::vector<glz::raw_json> programs;
             for (const auto &material : plan.scene_materials) {
@@ -656,8 +680,8 @@ namespace qcodex::preview {
                 const bool chosen = std::ranges::find(plan.owner_materials, material.id) != plan.owner_materials.end();
                 const bool owner = visible.contains(material.id) && instance.accumulation_enabled &&
                     execution.accumulation && execution.accumulation->group == plan.group;
-                const bool contributor = visible.contains(material.id) && execution.contribution &&
-                    execution.contribution->group == plan.group;
+                const bool contributor = visible.contains(material.id) &&
+                    (frame_attachments || (execution.contribution && execution.contribution->group == plan.group));
                 if (!chosen && !owner && !contributor) {
                     continue;
                 }
@@ -726,6 +750,11 @@ namespace qcodex::preview {
             manifest.prepared_input_resources = std::move(encoded_resources);
             manifest.prepared_input_scope =
                 "final material bindings plus generated static UBO inputs;frame/exposure/per-mesh writes excluded and frame values captured separately";
+            if (frame_attachments) {
+                manifest.prepared_input_scope =
+                    "BF visible material provenance and static inputs of requested frame attachments. "
+                    "Dynamic BF view and wind buffers excluded. Visibility does not prove pixel coverage.";
+            }
             std::vector<SourceImage> sources;
             for (const auto &[key, source] : plan.image_sources) {
                 sources.push_back({key.first, unsigned(key.second), image_source(source)});
@@ -898,6 +927,9 @@ namespace qcodex::preview {
                 const auto file = (index < 10 ? std::string("0") : std::string{}) + std::to_string(index) + ".bin";
                 RawCapturedOutput item;
                 item.source = output.source.scene_sample_depth ? "engine_scene_sample_depth" : "preparation_resource";
+                if (!pipeline::bf_output_suffix(output.source.label).empty()) {
+                    item.source = "bf_frame_attachment";
+                }
                 item.group = localization::render(plan.group, "en");
                 item.resource = output.source.label;
                 item.native_resource = output.source.resource;

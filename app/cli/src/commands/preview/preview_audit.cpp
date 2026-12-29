@@ -14,6 +14,10 @@ namespace qcodex::cli {
         };
         for (std::size_t i = 1; i < args.size(); ++i) {
             const auto key = args[i];
+            if (key == "--particles" && !a.particles) {
+                a.particles = true;
+                continue;
+            }
             if (key == "--resume" && !a.resume) {
                 a.resume = true;
                 continue;
@@ -94,6 +98,9 @@ namespace qcodex::cli {
         if (out.resource_id.empty() || a.output_directory.empty()) {
             return CommandLine{Command::invalid,
                 qcodex::localization::message("message.preview-audit.preview_audit_requires_resource_and_output_dir")};
+        }
+        if (a.particles && (!a.lods.empty() || (edge && !a.gpu))) {
+            return CommandLine{Command::invalid, "Particle inspection has no LOD and image options require GPU"};
         }
         if (a.retry_failed && !a.resume) {
             return CommandLine{

@@ -10,19 +10,18 @@ namespace qcodex::catalog {
 namespace qcodex::exporting::detail {
     struct NativeExport {
         static constexpr std::string_view contract = "qcodex.native";
-        asset::SourceNative source;
+        std::shared_ptr<const asset::SourceNative> source;
         bool verify(diagnostics::Failure &operation_failure) const {
-            if (!source.lease) {
+            if (!source->lease) {
                 operation_failure = diagnostics::Failure{"invalid_export",
                     qcodex::localization::message("message.native.native_extraction_lacks_a_source_lease")};
                 return false;
             }
-            return source.lease->verify(operation_failure);
+            return source->lease->verify(operation_failure);
         }
         bool inputs(std::string &operation_output, diagnostics::Failure &operation_failure) const;
     };
-    bool prepare_native(const SourceData &,
-        const ExecuteRequest &,
+    bool prepare_native(const PrepareRequest &,
         NativeExport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);

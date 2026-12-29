@@ -1,3 +1,4 @@
+#include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/render/graphics_pipeline.hpp>
 #include <qcodex/crypto/sha256.hpp>
@@ -122,6 +123,7 @@ namespace qcodex::render {
         GraphicsState state,
         std::string &operation_output,
         diagnostics::Failure &operation_failure) {
+        QCODEX_MEASURE_SCOPE(Render::GraphicsKey);
         if (!vertex_interface(program, state, operation_failure)) {
             return false;
         }
@@ -148,6 +150,7 @@ namespace qcodex::render {
     }
     bool GraphicsPipeline::initialize(
         std::shared_ptr<const Program> program, GraphicsState state, diagnostics::Failure &operation_failure) {
+        QCODEX_MEASURE_SCOPE(Render::InitializeGraphics);
         this->program = std::move(program);
         pipeline_state = std::move(state);
         auto &value = pipeline_state;

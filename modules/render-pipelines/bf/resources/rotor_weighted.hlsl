@@ -1,0 +1,2 @@
+#define BF_WEIGHTED_LAYER 1
+#define BF_ROTOR_WEIGHTED 1

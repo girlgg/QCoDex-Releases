@@ -470,10 +470,10 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         result.positions.reserve(vertices);
         result.normals.emplace();
         result.tangents.emplace();
-        result.uvs.emplace();
+        result.uv_layers.emplace_back();
         result.normals->reserve(vertices);
         result.tangents->reserve(vertices);
-        result.uvs->reserve(vertices);
+        result.uv_layers.front().reserve(vertices);
         {
             QCODEX_MEASURE_SCOPE(Model::VertexDecode);
             for (std::size_t i = 0; i < vertices; ++i) {
@@ -512,7 +512,7 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
                 if (!u16(buffer, offsets[1] + i * 4 + 2, read_11, operation_failure)) {
                     return false;
                 }
-                result.uvs->push_back({half(read_10), half(read_11)});
+                result.uv_layers.front().push_back({half(read_10), half(read_11)});
                 std::uint32_t read_12;
                 if (!u32(buffer, offsets[2] + i * 4, read_12, operation_failure)) {
                     return false;

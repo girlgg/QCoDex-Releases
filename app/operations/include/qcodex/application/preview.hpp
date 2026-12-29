@@ -11,6 +11,9 @@ namespace qcodex::application {
         diagnostics::Failure &operation_failure,
         preview::Session *previous = nullptr,
         bool previous_settled = false);
+    /// @brief 立即返回加载中的组装会话，角色和武器来源由预览线程按冻结选择读取。
+    bool start_composition_preview(const preview::Service &, const composition::ICharacters &, const composition::IWeapons &,
+        std::string, const source::SourceContext &, composition::ModelSource, preview::Session &, diagnostics::Failure &);
     bool open_composition(const preview::Service &,
         const composition::ICharacters &,
         const composition::IWeapons &,

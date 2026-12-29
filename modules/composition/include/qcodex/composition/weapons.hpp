@@ -112,11 +112,29 @@ namespace qcodex::composition {
         std::vector<WeaponSlot> attachment_slots;
         std::shared_ptr<const asset::ISourceLease> lease;
     };
+    /// @brief 按外观选择键保存可浏览的配件槽。配置预览仍核验原始来源。
+    struct AppearanceSlots {
+        std::string selection;
+        std::vector<WeaponSlot> slots;
+        std::string error_code;
+        localization::Text error;
+    };
+    /// @brief 武器根未生成外观时的原生字段证据。未声明与已读到空键分开记录。
+    struct WeaponEvidence {
+        std::string reason;
+        bool metadata = false;
+        std::optional<std::uint64_t> base, viewmodel;
+        std::uint32_t other_models = 0, fixed = 0, candidates = 0, blueprints = 0, invalid = 0;
+        /// @brief 非零模型字段及未解析引用的位置、原始值和诊断码，不推断未知用途。
+        std::vector<std::string> fields;
+    };
     /** @brief 一项原生武器定义；默认槽位缺口单独报告，不把模型预览作为读取前提。 */
     struct WeaponDefinition {
+        WeaponEvidence evidence;
         Weapons source;
         std::optional<WeaponOptions> defaults;
         std::optional<diagnostics::Failure> defaults_failure;
+        std::vector<AppearanceSlots> appearances;
     };
     /**
      * @brief 提供方拥有的武器名单、配置和组装能力合同。

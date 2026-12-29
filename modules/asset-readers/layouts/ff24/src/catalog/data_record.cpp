@@ -1,3 +1,6 @@
+#include <qcodex/asset_readers/iw_fastfile/script_file.hpp>
+#include <qcodex/asset_readers/iw_fastfile/script_tree.hpp>
+#include <qcodex/asset_readers/iw_fastfile/configuration_data.hpp>
 #include <qcodex/asset_readers/iw_fastfile/probe_field.hpp>
 #include "records.hpp"
 #include "dependencies.hpp"
@@ -17,6 +20,7 @@
 #include "../native/serialization/string_table.hpp"
 #include "../native/serialization/source_state.hpp"
 #include "../native/serialization/structured_layouts.hpp"
+#include "../native/serialization/structured_scripts.hpp"
 #include <qcodex/asset_readers/iw_fastfile/physics_asset_data.hpp>
 #include <qcodex/asset_readers/iw_fastfile/native_data.hpp>
 #include <qcodex/asset_readers/iw_fastfile/physics_debug_data.hpp>
@@ -666,135 +670,116 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 投影 FF24 字符串表字典和经原生 getter 核对的行索引。 */
+        /// @brief COD23 0x2ffa3d0 的标量转换和 ScriptLayouts 声明的子树。
+        struct BundleLayout {
+            using Wire = iw_fastfile::RecordLayout;
+            using Layout = native::serialization::ScriptLayouts;
+            const Layout &source;
+            const Wire &dictionary = source.object.wire, &value = source.value, &text = source.string;
+            std::string_view keys = "array_08", secondary = "array_10";
+            // configuration.cpp 已核验的属性名；不把普通资产词库用于属性键。
+            static std::string_view label(std::uint64_t key) {
+                switch (key) {
+                case UINT64_C(0x4c960bfa5ecaa9e0):
+                    return "headmodel";
+                case UINT64_C(0x26e4975a02dc131a):
+                    return "headmodelhighres";
+                default:
+                    return {};
+                }
+            }
+            iw_fastfile::ScriptBranch branch(std::uint8_t tag) const {
+                using K = iw_fastfile::ScriptKind;
+                using T = Layout::Target;
+                if (const auto *rule = source.branch(tag)) {
+                    return {rule->target == T::text     ? K::text
+                            : rule->target == T::object ? K::dictionary
+                            : rule->target == T::lists  ? K::list
+                                                        : K::wrapped,
+                        rule->wire,
+                        rule->reference.offset};
+                }
+                switch (tag) {
+                case 1:
+                    return {K::boolean};
+                case 2:
+                    return {K::integer};
+                case 3:
+                    return {K::real};
+                case 11:
+                case 13:
+                case 15:
+                    return {K::symbol};
+                default:
+                    return {};
+                }
+            }
+            bool list(auto &tree, std::size_t view, asset::DataValue &out, std::size_t depth) const {
+                using V = asset::DataValue;
+                auto &fields = out.value.emplace<V::Object>();
+                if (!tree.array(view,
+                        source.lists.wire,
+                        "values",
+                        value.size,
+                        fields.emplace_back("values", V{}).data,
+                        [&](auto row, V &item) {
+                    return tree.variant(row, value, item.value.emplace<V::Object>(), depth);
+                })) {
+                    return false;
+                }
+                return tree.array(view,
+                    source.lists.wire,
+                    "lists",
+                    source.list.wire.size,
+                    fields.emplace_back("lists", V{}).data,
+                    [&](auto row, V &item) {
+                    auto &record = item.value.emplace<V::Object>();
+                    return tree.word(row, 0, 8, record.emplace_back("word_00", V{}).data) &&
+                        tree.word(row, 24, 8, record.emplace_back("word_18", V{}).data) &&
+                        tree.array(row,
+                            source.list.wire,
+                            "values",
+                            source.list_value.size,
+                            record.emplace_back("values", V{}).data,
+                            [&](auto slot, V &element) {
+                        auto &entry = element.value.emplace<V::Object>();
+                        return tree.word(slot, 0, 8, entry.emplace_back("word_00", V{}).data) &&
+                            tree.variant(slot, source.list_value, entry, depth);
+                    });
+                });
+            }
+        };
+
         bool string_table_data(const DataAccess &reader,
             std::size_t header,
             asset::DataValue &output,
             bool &partial,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            using Span = std::span<const std::uint8_t>;
-            using asset::DataValue;
-            using native::serialization::string_table::Encoding;
             const auto &layout = reader.memory.string_table_layout();
-            const auto &column_layout = layout.column;
-            Span root;
-            if (!reader.bytes(header, 0, layout.root.size, root, failure)) {
-                return false;
-            }
-            const auto columns = data_word(root.subspan(layout.root.count_at("columns"), 4));
-            const auto rows = data_word(root.subspan(layout.root.at("row_count"), 4));
-            // 保留原始表格的维度与 u16 行索引边界。
-            if (columns > INT_MAX || rows > UINT16_MAX) {
-                failure = {"invalid_content", "String table dimensions exceed the native index range"};
-                return false;
-            }
-            auto result = std::make_shared<asset::DataTable>();
-            result->rows = static_cast<std::size_t>(rows);
-            std::optional<std::size_t> column_storage;
-            if (!reader.resolve(
-                    header, layout.root.at("columns"), columns * column_layout.size, column_storage, failure)) {
-                return false;
-            }
-            if (columns && !column_storage) {
-                failure = {"invalid_content", "String table has no column storage"};
-                return false;
-            }
-            for (std::size_t column = 0; column < columns; ++column) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const auto head = reader.at(*column_storage, column * column_layout.size, column_layout.size);
-                Span fields;
-                if (!reader.bytes(head, 0, column_layout.size, fields, failure)) {
-                    return false;
-                }
-                const auto tag = fields[column_layout.at("tag")];
-                const auto count = data_word(fields.subspan(column_layout.count_at("values"), 2));
-                const auto index_count = data_word(fields.subspan(column_layout.count_at(layout.display_indices), 2));
-                const auto &value_layout = layout.values[tag];
-                const auto width = value_layout.stride;
-                const bool supported = value_layout.encoding != Encoding::unknown;
-                asset::DataColumn data{std::format("[{}]", column), {}, {}};
-                std::optional<std::size_t> indices, values;
-                if (rows > index_count) {
-                    failure = {"invalid_content", "String table row count exceeds its column index count"};
-                    return false;
-                }
-                if (supported &&
-                    (!reader.resolve(head,
-                         column_layout.at(layout.display_indices),
-                         rows * layout.index_stride,
-                         indices,
-                         failure) ||
-                        !reader.resolve(head, column_layout.at("values"), count * width, values, failure))) {
-                    return false;
-                }
-                if (!supported) {
-                    partial = true;
-                    result->columns.push_back(std::move(data));
-                    continue;
-                }
-                if ((rows && !indices) || (count && !values)) {
-                    failure = {"invalid_content", "String table column is missing its index or value storage"};
-                    return false;
-                }
-                if (rows) {
-                    Span row_indices;
-                    if (!reader.bytes(*indices, 0, rows * layout.index_stride, row_indices, failure)) {
-                        return false;
-                    }
-                    data.indices.reserve(static_cast<std::size_t>(rows));
-                    for (std::size_t index = 0; index < rows; ++index) {
-                        const auto value = data_word(row_indices.subspan(index * layout.index_stride, 2));
-                        if (value >= count) {
-                            failure = {"invalid_content", "String table dictionary index is out of range"};
-                            return false;
-                        }
-                        data.indices.push_back(static_cast<std::uint16_t>(value));
-                    }
-                }
-                data.values.reserve(static_cast<std::size_t>(count));
-                for (std::size_t index = 0; index < count; ++index) {
-                    if (stop.stop_requested()) {
-                        failure = diagnostics::cancellation_failure();
-                        return false;
-                    }
-                    const auto offset = index * width;
-                    if (value_layout.encoding == Encoding::cstring) {
-                        std::string value;
-                        bool present;
-                        if (!reader.string(*values, offset, value, present, failure)) {
-                            return false;
-                        }
-                        data.values.push_back(present ? DataValue{std::move(value)} : DataValue{});
-                        continue;
-                    }
-                    Span bytes;
-                    if (!reader.bytes(*values, offset, width, bytes, failure)) {
-                        return false;
-                    }
-                    const auto word = data_word(bytes);
-                    switch (value_layout.encoding) {
-                    case Encoding::i64:
-                        data.values.push_back(DataValue{std::bit_cast<std::int64_t>(word)});
-                        break;
-                    case Encoding::f32:
-                        data.values.push_back(
-                            DataValue{double(std::bit_cast<float>(static_cast<std::uint32_t>(word)))});
-                        break;
-                    case Encoding::boolean:
-                        data.values.push_back(word <= 1 ? DataValue{word != 0} : DataValue{word});
-                        break;
-                    default:
-                        data.values.push_back(DataValue{asset::DataSymbol{word, {}}});
-                        break;
-                    }
-                }
-                result->columns.push_back(std::move(data));
-            }
-            output.value = std::shared_ptr<const asset::DataTable>(std::move(result));
-            return true;
+            using E = native::serialization::string_table::Encoding;
+            return iw_fastfile::read_table(reader,
+                header,
+                layout.root,
+                layout.column,
+                "columns",
+                layout.display_indices,
+                layout.index_stride,
+                layout.auxiliary_stride,
+                [&](std::uint8_t tag) {
+                const auto &v = layout.values[tag];
+                return iw_fastfile::CellLayout{v.stride,
+                    v.encoding == E::cstring       ? "string"
+                        : v.encoding == E::boolean ? "bool"
+                        : v.encoding == E::i64     ? "i64"
+                        : v.encoding == E::f32     ? "f32"
+                        : v.encoding == E::symbol  ? "symbol"
+                                                   : "unknown"};
+            },
+                output,
+                partial,
+                failure,
+                stop);
         }
 
         namespace physics = native::physics_library;
@@ -1904,6 +1889,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             iw_fastfile::locate_fields(fields, root_position);
             data->value = std::move(fields);
         } else if (kind == 71) {
+            result.configuration_field = fields.size();
             fields.push_back({"Rows", std::move(*data)});
             data->value = std::move(fields);
         } else {
@@ -3961,7 +3947,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         if (word & 0x80000000u) {
                             const auto offset = word & 0x3fffffffu;
                             if (offset > byte_count || byte_count - offset < root_offset) {
-                                failure = {"invalid_content", "FF24 compressed sun shadow tree points outside its original buffer"};
+                                failure = {"invalid_content",
+                                    "FF24 compressed sun shadow tree points outside its original buffer"};
                                 return false;
                             }
                             ++trees;
@@ -3985,8 +3972,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     constants,
                     trees)});
             // 原 cs_update_msm_prepassed %28、%741 分别取归一化采样间距和 World 深度范围。
-            record.fields.push_back(
-                {8, 4, "world_compressed_sun_shadow_moment_texel_size", std::format("inverse_extent={}", inverse_extent)});
+            record.fields.push_back({8,
+                4,
+                "world_compressed_sun_shadow_moment_texel_size",
+                std::format("inverse_extent={}", inverse_extent)});
             record.fields.push_back({20,
                 8,
                 "world_compressed_sun_shadow_moment_depth_range",
@@ -3995,16 +3984,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 展示 036fcfe0 发布的分区静态日光阴影来源。 */
-        bool world_zone_compressed_sun_shadow(const DataAccess &access,
-            std::size_t zone,
-            asset::RecordData &record,
-            diagnostics::Failure &failure) {
+        bool world_zone_compressed_sun_shadow(
+            const DataAccess &access, std::size_t zone, asset::RecordData &record, diagnostics::Failure &failure) {
             std::optional<native::SunShadowZone> shadow;
             if (!native::read_sun_shadow_zone(access.memory, zone, shadow, failure)) {
                 return false;
             }
-            const auto state = !shadow ? "absent" : !shadow->declared_bytes ? "declared_empty" :
-                std::format("present, declared_bytes={}", shadow->declared_bytes);
+            const auto state = !shadow    ? "absent"
+                : !shadow->declared_bytes ? "declared_empty"
+                                          : std::format("present, declared_bytes={}", shadow->declared_bytes);
             const auto &slot = *access.memory.configuration_record("GraphicsZone").child("compressed_sun_shadow");
             const auto &indices = *slot.element->child("root_indices");
             record.fields.push_back({static_cast<std::uint32_t>(slot.offset), 8, "zone_compressed_sun_shadow", state});
@@ -4193,6 +4181,36 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             result.record.type_name = type.name;
             result.record.pool_enum = selected.kind;
             result.record.record_size = static_cast<std::uint32_t>(type.size);
+            if (selected.kind == 69 || selected.kind == 70 || selected.kind == 76) {
+                using Kind = iw_fastfile::FileStorage::Kind;
+                const auto &layout = *type.payload;
+                const auto count = data_word(native::ByteSpan(wire).subspan(layout.count_offset, layout.count_width));
+                const auto size = native::CountedPayload::element_count(count, layout.extra_count) * layout.stride;
+                std::optional<std::size_t> target;
+                native::ByteSpan stored;
+                if (size && !source.records.resolve(header + layout.slot, size, target, failure)) {
+                    return false;
+                }
+                if (size && !target) {
+                    failure = {"input_missing", "Missing FF24 file binding"};
+                    return false;
+                }
+                if (size && !source.records.bytes(*target, size, stored, failure)) {
+                    return false;
+                }
+                result.record.bytes = wire;
+                const iw_fastfile::FileStorage storage{selected.kind == 69 ? Kind::gsc
+                        : selected.kind == 70                              ? Kind::debug
+                                                                           : Kind::lua,
+                    0,
+                    0,
+                    selected.kind == 76 && wire[0x0d] == 1};
+                if (!iw_fastfile::project_file(result, storage, stored, failure, stop)) {
+                    return false;
+                }
+                output = std::move(result);
+                return true;
+            }
             std::optional<ReferenceCandidates> candidates;
             if (references) {
                 candidates.emplace(source, ref, *references, stop);
@@ -4419,13 +4437,27 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                            configured)) {
                 return false;
             }
+            if (selected.kind == 115) {
+                const BundleLayout layout{source.records.script_layouts()};
+                iw_fastfile::ScriptTree<DataAccess, std::size_t, BundleLayout> tree{access, layout, failure, stop};
+                asset::DataValue body;
+                if (!tree.dictionary(header + layout.source.root.at("data_descriptor"), body, 0)) {
+                    return false;
+                }
+                auto &fields = std::get<asset::DataValue::Object>(data->value);
+                result.data_partial = tree.partial;
+                result.configuration_field = fields.size();
+                fields.push_back({"Properties", std::move(body)});
+            }
             result.record.bytes = std::move(wire);
-            result.data_partial = selected.kind != 59 ||
-                std::ranges::any_of(std::get<asset::DataValue::Object>(data->value), [](const auto &field) {
-                return field.native_role() == asset::DataFieldRole::byte_range ||
-                    (field.data.state != asset::DataFieldState::decoded &&
-                        field.data.state != asset::DataFieldState::empty_reference);
-            });
+            if (selected.kind != 115) {
+                result.data_partial = selected.kind != 59 ||
+                    std::ranges::any_of(std::get<asset::DataValue::Object>(data->value), [](const auto &field) {
+                    return field.native_role() == asset::DataFieldRole::byte_range ||
+                        (field.data.state != asset::DataFieldState::decoded &&
+                            field.data.state != asset::DataFieldState::empty_reference);
+                });
+            }
             result.data = std::move(data);
             output = std::move(result);
             return true;
@@ -4473,30 +4505,23 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!reader.target(slot, size, target, failure)) {
                 return false;
             }
-            if (target) {
-                asset::DataEncoding encoding{0, compressed ? "zlib" : "plain bytes with terminator", {}};
-                encoding.position = access.position(*target);
-                asset::DataValue payload{asset::DataRawRange{size}};
-                if (size) {
-                    native::serialization::Memory::OriginalRead read;
-                    diagnostics::Failure issue;
-                    if (source.records.open_original_payload(*target, size, read, issue)) {
-                        encoding.deferred_size = size;
-                        encoding.read_page = [lease = source.receipt.lease, read = std::move(read)](
-                                                 std::size_t offset, std::span<std::uint8_t> bytes, auto &issue) {
-                            return lease->verify(issue) && read(offset, bytes, issue);
-                        };
-                    } else {
-                        payload.state = asset::DataFieldState::read_failed;
-                        payload.diagnostic = asset::DataDiagnostic{issue.code, issue.message};
-                    }
-                }
-                payload.encoding = std::make_shared<asset::DataEncoding>(std::move(encoding));
-                slot.summary = asset::DataSymbol{data_word(slot.encoding->bytes), {}};
-                slot.value = asset::DataValue::Object{{"Stored payload", std::move(payload)}};
+            if (size && !target) {
+                failure = {"input_missing", "Missing FF24 RawFile binding"};
+                return false;
             }
-            result.data = std::make_shared<asset::DataValue>(asset::DataValue{std::move(fields)});
-            result.data_partial = true;
+            native::ByteSpan stored;
+            std::uint32_t key;
+            if (!native::u32(wire, layout.record.at("storage_type_hash"), key, failure) ||
+                (size && !source.records.bytes(*target, size, stored, failure))) {
+                return false;
+            }
+            if (!iw_fastfile::project_file(result,
+                    {iw_fastfile::FileStorage::Kind::raw, key, plain, compressed != 0},
+                    stored,
+                    failure,
+                    stop)) {
+                return false;
+            }
             output = std::move(result);
             return true;
         }

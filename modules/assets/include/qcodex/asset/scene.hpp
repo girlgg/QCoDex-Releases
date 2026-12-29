@@ -4,6 +4,7 @@
 #include <qcodex/asset/model.hpp>
 #include <qcodex/asset/asset_ref.hpp>
 #include <qcodex/asset/diagnostic.hpp>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <span>
@@ -38,6 +39,8 @@ namespace qcodex::asset {
     struct SceneModel {
         float reference_vertical_fov_radians = 0;
         std::vector<SceneModelLod> lods;
+        /// @brief 由场景效果逐帧提供放置，静态放置表不为它生成实例。
+        bool dynamic_instances = false;
     };
     /**
      * @brief 场景模型放置及其私有来源载荷。
@@ -46,6 +49,8 @@ namespace qcodex::asset {
         std::uint32_t model_index = 0, partition = 0;
         SceneTransform transform{};
         ProviderPayload payload;
+        /// @brief 放置自身禁止接收表面印记，不改变共享子面材质。
+        bool blocks_marks = false;
     };
     /**
      * @brief 已核验的相邻天空帧与运动图。
@@ -135,6 +140,29 @@ namespace qcodex::asset {
             });
         }
     };
+    /** @brief 静态远景光照的线性调色。方向在原始世界空间，独立于视图曝光。 */
+    struct SceneDistantLighting {
+        /// @brief 0 插值、1 相加、2 相乘，其他值保留采样颜色。
+        std::uint32_t operation = 3;
+        float opacity = 0;
+        std::array<float, 3> upper{}, lower{};
+        /// @brief 两个方向的颜色和角度衰减倒数，先计算第一方向再叠加第二方向。
+        std::array<std::array<float, 3>, 2> direction{}, color{};
+        std::array<float, 2> inverse_falloff{};
+        /// @brief 调色后仅替换世界方向 Y 小于零的样本。
+        std::optional<std::array<float, 3>> lower_hemisphere;
+        /// @brief 检查归档数据能否作为有限的 GPU 参数使用。
+        bool valid() const {
+            const auto rgb = [](const auto &values) {
+                return std::ranges::all_of(values, [](float v) {
+                    return std::isfinite(v);
+                });
+            };
+            return std::isfinite(opacity) && rgb(upper) && rgb(lower) && rgb(inverse_falloff) &&
+                std::ranges::all_of(direction, rgb) && std::ranges::all_of(color, rgb) &&
+                (!lower_hemisphere || rgb(*lower_hemisphere));
+        }
+    };
     /** @brief 原始天空图层的静态球面投影，保留线性图像与已核验的来源。 */
     struct ScenePanoramaSky {
         AssetRef profile;
@@ -143,6 +171,16 @@ namespace qcodex::asset {
         std::array<ImageData, 3> textures;
         /// @brief 全景 UV 的缩放和偏移，按 xy、zw 排列，角度来自来源空间。
         std::array<float, 4> panorama_uv{};
+        /// @brief 渐变图的独立 UV 缩放与偏移，旋转前饱和。
+        std::array<float, 4> gradient_uv{};
+        /// @brief 静态太阳散射的线性 RGB 和原始相位参数。
+        std::array<float, 4> solar_scattering{};
+        /// @brief 与当前全景同一来源配置的远景调色和下半球替换。
+        std::optional<SceneDistantLighting> distant_lighting;
+        /// @brief 原生天空的入射方向和全景亮度倍率，独立于主灯照度。
+        std::array<float, 4> direction_luminance{};
+        /// @brief 从原始亮度换算到工作台场景照明单位的比例。
+        float preview_radiance_scale = 0;
         /// @brief 横向先偏移再缩放。后两项为遮罩权重的缩放和偏移。
         std::array<float, 4> rotation_blend{};
     };
@@ -352,15 +390,20 @@ namespace qcodex::asset {
         SceneWaterLocalFoamImage direction;
 
         bool valid() const {
-            const std::array scalars{coordinate_offset_scale, direction_strength, tile_flow_mix, phase_speed,
-                phase_period, phase_frequency, phase_variation_frequency};
+            const std::array scalars{coordinate_offset_scale,
+                direction_strength,
+                tile_flow_mix,
+                phase_speed,
+                phase_period,
+                phase_frequency,
+                phase_variation_frequency};
             const auto finite = [](float value) {
                 return std::isfinite(value);
             };
             return std::ranges::all_of(scalars, finite) && std::ranges::all_of(mask_direction_frequency, finite) &&
                 std::ranges::all_of(mask_scale_bias, finite) && std::ranges::all_of(drive_scale_bias, finite) &&
-                (!configuration || !configuration->asset_id.empty()) && animated_mask.valid(configuration.has_value()) &&
-                direction.valid(configuration.has_value());
+                (!configuration || !configuration->asset_id.empty()) &&
+                animated_mask.valid(configuration.has_value()) && direction.valid(configuration.has_value());
         }
     };
     /** @brief 原水面片段 bit 6 启用的细节覆盖输入，使用主遮罩动画的采样坐标。 */
@@ -382,7 +425,8 @@ namespace qcodex::asset {
             };
             return std::ranges::all_of(uv_scale, finite) && std::ranges::all_of(edge_width_power, finite) &&
                 finite(coverage_scale) && (!configuration || !configuration->asset_id.empty()) &&
-                image.valid(configuration.has_value()) && image.texture.has_value() == red_scale_bias_slope.has_value() &&
+                image.valid(configuration.has_value()) &&
+                image.texture.has_value() == red_scale_bias_slope.has_value() &&
                 (!red_scale_bias_slope || std::ranges::all_of(*red_scale_bias_slope, finite));
         }
     };
@@ -429,8 +473,8 @@ namespace qcodex::asset {
             return std::isfinite(constant_reflectance) && (!texture_row || std::isfinite(*texture_row)) &&
                 (!projected || projected->valid()) && (!vertex || vertex->valid()) && (!local || local->valid()) &&
                 std::ranges::all_of(constant_color, [](float channel) {
-                    return std::isfinite(channel);
-                });
+                return std::isfinite(channel);
+            });
         }
     };
     /** @brief 原水面材质剖面中参与分配漫反射与镜面反射的作者输入。 */
@@ -582,13 +626,17 @@ namespace qcodex::asset {
                 std::ranges::all_of(absorption, channel) && (!surface_response || surface_response->valid()) &&
                 (!waves || (waves->size() <= 5 && std::ranges::all_of(*waves, &SceneWaterWave::valid))) &&
                 (!wave_response || (waves && !waves->empty() && wave_response->valid())) &&
-                (!base_surface_layers || std::ranges::all_of(*base_surface_layers, [](float layer) {
-                    return std::isfinite(layer);
-                })) &&
+                (!base_surface_layers ||
+                    std::ranges::all_of(*base_surface_layers,
+                        [](float layer) {
+                return std::isfinite(layer);
+            })) &&
                 (!base_surface_alpha_scale_bias ||
-                    (base_surface_layers && std::ranges::all_of(*base_surface_alpha_scale_bias, [](const Vec2 &band) {
-                         return std::isfinite(band[0]) && std::isfinite(band[1]);
-                     }))) &&
+                    (base_surface_layers &&
+                        std::ranges::all_of(*base_surface_alpha_scale_bias,
+                            [](const Vec2 &band) {
+                return std::isfinite(band[0]) && std::isfinite(band[1]);
+            }))) &&
                 (!moving_normal || moving_normal->valid()) && (!thin_film || thin_film->valid());
         }
     };
@@ -768,16 +816,17 @@ namespace qcodex::asset {
                 if (!std::isfinite(distance[0]) || !std::isfinite(distance[1]) || distance[0] < 0 ||
                     distance[1] <= distance[0] || segments.empty() || segments.size() > UINT32_MAX ||
                     !std::ranges::all_of(segments, [](const auto &segment) {
-                        return std::ranges::all_of(segment, [](float coordinate) {
-                            return std::isfinite(coordinate);
-                        });
-                    })) {
+                    return std::ranges::all_of(segment, [](float coordinate) {
+                        return std::isfinite(coordinate);
+                    });
+                })) {
                     return false;
                 }
             }
             return std::ranges::all_of(tiles, [&](const SceneWaterTile &tile) {
-                return !tile.wave_shore || (wave_shore && tile.wave_shore->count != 0 &&
-                    std::uint64_t(tile.wave_shore->first) + tile.wave_shore->count <= wave_shore->segments.size());
+                return !tile.wave_shore ||
+                    (wave_shore && tile.wave_shore->count != 0 &&
+                        std::uint64_t(tile.wave_shore->first) + tile.wave_shore->count <= wave_shore->segments.size());
             });
         }
 
@@ -841,8 +890,8 @@ namespace qcodex::asset {
         static bool valid_projected_foam_mask(const SceneWaterImage &texture) {
             const auto &image = texture.image;
             return !texture.source.asset_id.empty() && image.dimension == ImageDimension::d2 &&
-                image.selected_mip == 0 && image.mip_count != 0 &&
-                image.native_mips().size() == image.mip_count && !image.native_payload().empty();
+                image.selected_mip == 0 && image.mip_count != 0 && image.native_mips().size() == image.mip_count &&
+                !image.native_payload().empty();
         }
 
         /** @brief 检查供局部泡沫和薄膜隐式 LOD 采样的二维图像及连续原 mip。 */
@@ -888,10 +937,11 @@ namespace qcodex::asset {
                            *surface->color_texture < optics->surface_colors.size()) &&
                     (!surface || !surface->foam || !surface->foam->projected || !surface->foam->projected->texture ||
                         *surface->foam->projected->texture < optics->projected_foam_masks.size()) &&
-                    (!motion || ((!motion->animated_mask.texture ||
-                                    *motion->animated_mask.texture < optics->projected_foam_masks.size()) &&
-                                    (!motion->direction.texture ||
-                                        *motion->direction.texture < optics->local_foam_images.size()))) &&
+                    (!motion ||
+                        ((!motion->animated_mask.texture ||
+                             *motion->animated_mask.texture < optics->projected_foam_masks.size()) &&
+                            (!motion->direction.texture ||
+                                *motion->direction.texture < optics->local_foam_images.size()))) &&
                     (!detail || !detail->image.texture || *detail->image.texture < optics->local_foam_images.size()) &&
                     (!normal || !normal->texture || *normal->texture < optics->moving_normals.size()) &&
                     (!profile.thin_film || !profile.thin_film->texture ||
@@ -905,7 +955,8 @@ namespace qcodex::asset {
                         std::ranges::all_of(optics->projected_foam_masks, valid_projected_foam_mask) &&
                         std::ranges::all_of(optics->local_foam_images, valid_local_foam_image) &&
                         std::ranges::all_of(optics->thin_film_masks, valid_local_foam_image) &&
-                        (!optics->local_foam_phase || SceneWaterOptics::valid_local_foam_phase(*optics->local_foam_phase)) &&
+                        (!optics->local_foam_phase ||
+                            SceneWaterOptics::valid_local_foam_phase(*optics->local_foam_phase)) &&
                         (!optics->base_surface || optics->base_surface->valid()) &&
                         (!optics->center_half_smoothness_scale ||
                             (std::isfinite(*optics->center_half_smoothness_scale) &&
@@ -1074,8 +1125,7 @@ namespace qcodex::asset {
                     soft_distance->shadow_filter >= 0 && std::isfinite(soft_distance->shadow_bias) &&
                     finite(soft_distance->center) && finite(soft_distance->half_extent) &&
                     std::ranges::min(soft_distance->half_extent) >= 0 && fade_fraction > 0 && fade_fraction <= 1 &&
-                    std::isfinite(1.0f / fade_fraction) &&
-                    std::isfinite(soft_distance->camera_fade_start) &&
+                    std::isfinite(1.0f / fade_fraction) && std::isfinite(soft_distance->camera_fade_start) &&
                     std::isfinite(soft_distance->camera_fade_length) &&
                     std::isfinite(soft_distance->camera_fade_start + soft_distance->camera_fade_length)
                 : std::isfinite(fade_fraction) && fade_fraction > 0 && fade_fraction <= 1;
@@ -1419,14 +1469,14 @@ namespace qcodex::asset {
             case Interpolation::cubic: {
                 // MP bcd8159 / SP bb5a129 按整条曲线的相位计算旧布局。
                 const float squared = sample_phase * sample_phase;
-                return squared * polynomial[0] * sample_phase + squared * polynomial[1] +
-                    sample_phase * polynomial[2] + polynomial[3];
+                return squared * polynomial[0] * sample_phase + squared * polynomial[1] + sample_phase * polynomial[2] +
+                    polynomial[3];
             }
             case Interpolation::cubic_segment: {
                 // MP 0b500529–0b500552 先以该区间归一化，再加回左节点值。
                 const float local_phase = (sample_phase - phase) * polynomial[3];
-                return ((polynomial[0] * local_phase + polynomial[1]) * local_phase + polynomial[2]) *
-                    local_phase + value;
+                return ((polynomial[0] * local_phase + polynomial[1]) * local_phase + polynomial[2]) * local_phase +
+                    value;
             }
             }
             return value;
@@ -1477,17 +1527,24 @@ namespace qcodex::asset {
 
         [[nodiscard]] bool valid() const {
             return !rain_source.asset_id.empty() && !accumulation_source.asset_id.empty() &&
-                (!nearest_page || (nearest_page->layer_flags <= 7u && std::isfinite(nearest_page->base_wetness) &&
-                    std::isfinite(nearest_page->puddle_amount) && (!nearest_page->precipitation_projection ||
-                        nearest_page->precipitation_projection->valid()))) &&
-                std::ranges::all_of(accumulation, [](float value) { return std::isfinite(value); }) &&
+                (!nearest_page ||
+                    (nearest_page->layer_flags <= 7u && std::isfinite(nearest_page->base_wetness) &&
+                        std::isfinite(nearest_page->puddle_amount) &&
+                        (!nearest_page->precipitation_projection ||
+                            nearest_page->precipitation_projection->valid()))) &&
+                std::ranges::all_of(accumulation,
+                    [](float value) {
+                return std::isfinite(value);
+            }) &&
                 std::ranges::adjacent_find(rain_knots, std::ranges::greater_equal{}, &SceneWeatherRainKnot::phase) ==
-                    rain_knots.end() &&
+                rain_knots.end() &&
                 std::ranges::all_of(rain_knots, [](const SceneWeatherRainKnot &knot) {
-                    return std::isfinite(knot.phase) && std::isfinite(knot.value) &&
-                        knot.interpolation <= SceneWeatherRainInterpolation::cubic_segment &&
-                        std::ranges::all_of(knot.polynomial, [](float value) { return std::isfinite(value); });
+                return std::isfinite(knot.phase) && std::isfinite(knot.value) &&
+                    knot.interpolation <= SceneWeatherRainInterpolation::cubic_segment &&
+                    std::ranges::all_of(knot.polynomial, [](float value) {
+                    return std::isfinite(value);
                 });
+            });
         }
 
         /** @brief 返回区域发布用降雨强度和积累，未施加像素空间权重。 */
@@ -1644,8 +1701,13 @@ namespace qcodex::asset {
                 return std::isfinite(value);
             };
             return std::ranges::all_of(center, finite) &&
-                std::ranges::all_of(axes, [&](const Vec3 &axis) { return std::ranges::all_of(axis, finite); }) &&
-                std::ranges::all_of(extents, [&](float value) { return finite(value) && value >= 0.f; });
+                std::ranges::all_of(axes,
+                    [&](const Vec3 &axis) {
+                return std::ranges::all_of(axis, finite);
+            }) &&
+                std::ranges::all_of(extents, [&](float value) {
+                return finite(value) && value >= 0.f;
+            });
         }
     };
     /** @brief 区域天气第二组投影的原 UV 参数和图像槽。空槽与尚未解出身份的原图分别记录。 */
@@ -1657,7 +1719,9 @@ namespace qcodex::asset {
 
         [[nodiscard]] bool valid() const {
             const auto finite = [](const auto &values) {
-                return std::ranges::all_of(values, [](float value) { return std::isfinite(value); });
+                return std::ranges::all_of(values, [](float value) {
+                    return std::isfinite(value);
+                });
             };
             return finite(extent) && finite(scale) && finite(offset) && finite(border) &&
                 (!image || (!slot_empty && !image->asset_id.empty()));
@@ -1684,14 +1748,17 @@ namespace qcodex::asset {
 
         [[nodiscard]] bool valid() const {
             const auto finite = [](const auto &values) {
-                return std::ranges::all_of(values, [](float value) { return std::isfinite(value); });
+                return std::ranges::all_of(values, [](float value) {
+                    return std::isfinite(value);
+                });
             };
             return std::isfinite(edge_reciprocal_width) && finite(projection_extent) && finite(projection_scale) &&
                 finite(projection_offset) && finite(projection_border) &&
                 (!projection_slot_empty || (projection_image_index != 0xffff && !projection_image)) &&
                 (!projection_image || (projection_image_index != 0xffff && !projection_image->asset_id.empty())) &&
-                (!secondary_projection || (secondary_projection_image_index &&
-                    *secondary_projection_image_index != 0xffff && secondary_projection->valid()));
+                (!secondary_projection ||
+                    (secondary_projection_image_index && *secondary_projection_image_index != 0xffff &&
+                        secondary_projection->valid()));
         }
     };
     /** @brief 可由原天气页累加的区域积水输入。 */
@@ -1725,16 +1792,19 @@ namespace qcodex::asset {
         [[nodiscard]] bool valid() const {
             return bounds.valid() && std::isfinite(classified_layer_amount) && std::isfinite(lower_layer_amount) &&
                 (!classified_input || classified_input->valid()) &&
-                (!nearest_wetness || (classified_input && puddle_input && !puddle_input->spatial &&
-                    std::isfinite(nearest_wetness->amounts[0]) && std::isfinite(nearest_wetness->amounts[1]) &&
-                    (!nearest_wetness->projection_channel || (*nearest_wetness->projection_channel <= 1 &&
-                        classified_input->projection_image_index != 0xffff)))) &&
-                (!puddle_input || (classified_input &&
-                    (!puddle_input->amount || std::isfinite(*puddle_input->amount)) &&
-                    (puddle_input->claims_base || (!puddle_input->spatial && puddle_input->amount == 0.f)) &&
-                    (!puddle_input->projection_channel || (puddle_input->amount && puddle_input->claims_base &&
-                        *puddle_input->projection_channel <= (puddle_input->spatial ? 1u : 2u) &&
-                        classified_input->projection_image_index != 0xffff))));
+                (!nearest_wetness ||
+                    (classified_input && puddle_input && !puddle_input->spatial &&
+                        std::isfinite(nearest_wetness->amounts[0]) && std::isfinite(nearest_wetness->amounts[1]) &&
+                        (!nearest_wetness->projection_channel ||
+                            (*nearest_wetness->projection_channel <= 1 &&
+                                classified_input->projection_image_index != 0xffff)))) &&
+                (!puddle_input ||
+                    (classified_input && (!puddle_input->amount || std::isfinite(*puddle_input->amount)) &&
+                        (puddle_input->claims_base || (!puddle_input->spatial && puddle_input->amount == 0.f)) &&
+                        (!puddle_input->projection_channel ||
+                            (puddle_input->amount && puddle_input->claims_base &&
+                                *puddle_input->projection_channel <= (puddle_input->spatial ? 1u : 2u) &&
+                                classified_input->projection_image_index != 0xffff))));
         }
     };
     /** @brief World 内一个原始天气行及可用于预览的表面天气输入。 */
@@ -1771,23 +1841,24 @@ namespace qcodex::asset {
         /** @brief 是否有可重放积水覆盖额度的完整原区域序列。 */
         [[nodiscard]] bool has_puddle_volume_inputs() const {
             return surface_enabled == true && spatial_volume_count == spatial_volumes.size() &&
-                !spatial_volumes.empty() &&
-                spatial_volumes.front().puddle_input &&
+                !spatial_volumes.empty() && spatial_volumes.front().puddle_input &&
                 std::ranges::all_of(spatial_volumes, [&](const SceneWeatherVolume &volume) {
-                    return volume.puddle_input && volume.puddle_input->amount &&
-                        volume.puddle_input->spatial == spatial_volumes.front().puddle_input->spatial;
-                });
+                return volume.puddle_input && volume.puddle_input->amount &&
+                    volume.puddle_input->spatial == spatial_volumes.front().puddle_input->spatial;
+            });
         }
 
         /** @brief 二维页 R 的完整直接输入，保留同一覆盖序列内的零强度体。 */
         [[nodiscard]] bool has_nearest_wetness() const {
             return surface_enabled == true && spatial_volume_count == spatial_volumes.size() &&
-                !spatial_volumes.empty() && std::ranges::all_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
-                    return volume.nearest_wetness.has_value();
-                }) && std::ranges::any_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
-                    return volume.nearest_wetness->amounts[0] != 0.f ||
-                        volume.puddle_input->claims_base;
-                });
+                !spatial_volumes.empty() &&
+                std::ranges::all_of(spatial_volumes,
+                    [](const SceneWeatherVolume &volume) {
+                return volume.nearest_wetness.has_value();
+            }) &&
+                std::ranges::any_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
+                return volume.nearest_wetness->amounts[0] != 0.f || volume.puddle_input->claims_base;
+            });
         }
 
         /** @brief 完整区域序列是否使用原三维天气页。 */
@@ -1799,8 +1870,8 @@ namespace qcodex::asset {
         [[nodiscard]] bool uses_projected_nearest_puddles() const {
             return has_puddle_volume_inputs() && !spatial_volumes.front().puddle_input->spatial &&
                 std::ranges::any_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
-                    return volume.puddle_input->projection_channel.has_value();
-                });
+                return volume.puddle_input->projection_channel.has_value();
+            });
         }
 
         /** @brief 是否需要发布区域积水值或处理对全局积水的覆盖。 */
@@ -1808,9 +1879,9 @@ namespace qcodex::asset {
             return has_puddle_volume_inputs() &&
                 (base_puddles.value_or(0.f) > 0.f ||
                     std::ranges::any_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
-                        const auto &puddle = *volume.puddle_input;
-                        return *puddle.amount != 0.f;
-                    }));
+                const auto &puddle = *volume.puddle_input;
+                return *puddle.amount != 0.f;
+            }));
         }
 
         /** @brief 可直接以全局值或已核对的区域混合发布的积水基底。 */
@@ -1861,15 +1932,20 @@ namespace qcodex::asset {
         /// @brief 普通静态预览所选瓦片的共享深度树，按原位置从小到大排列。
         std::vector<SceneWeatherDepthTile> tiles;
         [[nodiscard]] bool valid() const {
-            return std::ranges::all_of(authored_height_range, [](float z) {
+            return std::ranges::all_of(authored_height_range,
+                       [](float z) {
                 return std::isfinite(z);
-            }) && authored_height_range[0] <= authored_height_range[1] && edge_texels > 0 &&
-                !cascade_steps.empty() && std::ranges::all_of(cascade_steps, [](std::uint32_t step) {
-                    return step > 0;
-                }) && (tiles.empty() || (authored_tiles && tiles.size() <= *authored_tiles &&
-                    std::ranges::is_sorted(tiles, {}, &SceneWeatherDepthTile::index) &&
-                    std::ranges::adjacent_find(tiles, {}, &SceneWeatherDepthTile::index) == tiles.end() &&
-                    std::ranges::all_of(tiles, &SceneWeatherDepthTile::valid)));
+            }) &&
+                authored_height_range[0] <= authored_height_range[1] && edge_texels > 0 && !cascade_steps.empty() &&
+                std::ranges::all_of(cascade_steps,
+                    [](std::uint32_t step) {
+                return step > 0;
+            }) &&
+                (tiles.empty() ||
+                    (authored_tiles && tiles.size() <= *authored_tiles &&
+                        std::ranges::is_sorted(tiles, {}, &SceneWeatherDepthTile::index) &&
+                        std::ranges::adjacent_find(tiles, {}, &SceneWeatherDepthTile::index) == tiles.end() &&
+                        std::ranges::all_of(tiles, &SceneWeatherDepthTile::valid)));
         }
     };
     /** @brief 流式虚拟纹理页中的二维 mip。偏移和长度以解压后的页为基准，单位为字节。 */
@@ -1907,18 +1983,20 @@ namespace qcodex::asset {
                 if (!decoded_layers.empty()) {
                     const auto &image = decoded_layers[i];
                     if (range.has_value() != image.has_value() ||
-                        (range && (range->width != image->width || range->height != image->height ||
-                            range->dxgi_format != image->dxgi_format || range->native_format != image->internal_format ||
-                            range->encoded_bytes != image->native_payload().size()))) {
+                        (range &&
+                            (range->width != image->width || range->height != image->height ||
+                                range->dxgi_format != image->dxgi_format ||
+                                range->native_format != image->internal_format ||
+                                range->encoded_bytes != image->native_payload().size()))) {
                         return false;
                     }
                 }
             }
             return std::ranges::all_of(decoded_layers, [](const auto &layer) {
-                return !layer || (layer->width && layer->height && layer->depth == 1 &&
-                    layer->dimension == ImageDimension::d2 && layer->array_layers == 1 && layer->mip_count == 1 &&
-                    layer->selected_mip == 0u && layer->dxgi_format && !layer->native_payload().empty() &&
-                    !layer->diagnostic);
+                return !layer ||
+                    (layer->width && layer->height && layer->depth == 1 && layer->dimension == ImageDimension::d2 &&
+                        layer->array_layers == 1 && layer->mip_count == 1 && layer->selected_mip == 0u &&
+                        layer->dxgi_format && !layer->native_payload().empty() && !layer->diagnostic);
             });
         }
     };
@@ -1933,14 +2011,15 @@ namespace qcodex::asset {
         Vec2 minimum{}, extent{};
         std::vector<SceneVirtualTextureSet> sets;
         [[nodiscard]] bool valid() const {
-            return !source.asset_id.empty() && (sets.empty() ||
-                (std::isfinite(minimum[0]) && std::isfinite(minimum[1]) && std::isfinite(extent[0]) &&
-                    std::isfinite(extent[1]) && extent[0] > 0.f && extent[1] > 0.f &&
-                    std::ranges::all_of(sets, [](const SceneVirtualTextureSet &set) {
-                        return std::ranges::all_of(set.pages, [](const auto &row) {
-                            return std::ranges::all_of(row, &SceneVirtualTexturePage::valid);
-                        });
-                    })));
+            return !source.asset_id.empty() &&
+                (sets.empty() ||
+                    (std::isfinite(minimum[0]) && std::isfinite(minimum[1]) && std::isfinite(extent[0]) &&
+                        std::isfinite(extent[1]) && extent[0] > 0.f && extent[1] > 0.f &&
+                        std::ranges::all_of(sets, [](const SceneVirtualTextureSet &set) {
+                return std::ranges::all_of(set.pages, [](const auto &row) {
+                    return std::ranges::all_of(row, &SceneVirtualTexturePage::valid);
+                });
+            })));
         }
     };
     /// @brief 地形贴花对作者虚拟纹理页的引用。两项按原页命令的低位索引和高位子索引保存。
@@ -1992,8 +2071,8 @@ namespace qcodex::asset {
                 const auto vertices_end = vertices_begin + vertices_per_patch;
                 const auto patch_indices = all_indices.subspan(patch * indices_per_patch, indices_per_patch);
                 if (!std::ranges::all_of(patch_indices, [vertices_begin, vertices_end](std::uint16_t index) {
-                        return index >= vertices_begin && index < vertices_end;
-                    })) {
+                    return index >= vertices_begin && index < vertices_end;
+                })) {
                     return false;
                 }
             }
@@ -2047,8 +2126,8 @@ namespace qcodex::asset {
                     bank.nodes.size() == ((1u << (bank.levels * 2)) - 1) / 3 &&
                     std::ranges::all_of(bank.extent, finite) &&
                     std::ranges::all_of(bank.nodes, [this](const auto &node) {
-                        return !node || *node < pages.size();
-                    });
+                    return !node || *node < pages.size();
+                });
             });
         }
     };
@@ -2098,13 +2177,13 @@ namespace qcodex::asset {
                             return false;
                         }
                         if (!std::ranges::all_of(group.placements, [&](const SceneTerrainDecalPlacement &placement) {
-                                return placement.definition < projected_decals.size() && placement.blend_selector < 4 &&
-                                    placement.page.has_value() == (i == 1) && finite_vector(placement.center) &&
-                                    finite_vector(placement.half_axis_u) && finite_vector(placement.half_axis_v) &&
-                                    finite_vector(placement.tint) && std::isfinite(placement.saturation) &&
-                                    (!placement.page ||
-                                        (placement.page->index < 0x80000u && placement.page->subindex < 0x2000u));
-                            })) {
+                            return placement.definition < projected_decals.size() && placement.blend_selector < 4 &&
+                                placement.page.has_value() == (i == 1) && finite_vector(placement.center) &&
+                                finite_vector(placement.half_axis_u) && finite_vector(placement.half_axis_v) &&
+                                finite_vector(placement.tint) && std::isfinite(placement.saturation) &&
+                                (!placement.page ||
+                                    (placement.page->index < 0x80000u && placement.page->subindex < 0x2000u));
+                        })) {
                             return false;
                         }
                     }
@@ -2116,7 +2195,8 @@ namespace qcodex::asset {
                 }
                 for (std::size_t i = 0; i < surface_textures.size(); ++i) {
                     const auto &texture = surface_textures[i];
-                    if (texture && (!images[i] ||
+                    if (texture &&
+                        (!images[i] ||
                             (!texture->diagnostic &&
                                 (!texture->selected_mip || texture->native_payload().empty() ||
                                     texture->dimension != ImageDimension::d2 || texture->array_layers != 1)))) {
@@ -2239,18 +2319,18 @@ namespace qcodex::asset {
                 const auto &row = rows[i];
                 if (row.row != i || row.state.asset_id.empty() || row.configuration.asset_id.empty() ||
                     !std::isfinite(row.base_wetness) || row.base_wetness < 0 || row.base_wetness > 1 ||
-                    (row.base_puddles && (!std::isfinite(*row.base_puddles) ||
-                        *row.base_puddles < 0.f || *row.base_puddles > 1.f ||
-                        (*row.base_puddles != 0.f && row.surface_enabled != true))) ||
+                    (row.base_puddles &&
+                        (!std::isfinite(*row.base_puddles) || *row.base_puddles < 0.f || *row.base_puddles > 1.f ||
+                            (*row.base_puddles != 0.f && row.surface_enabled != true))) ||
                     (row.surface_parameters_verified && !row.surface_enabled.has_value()) ||
                     (!row.surface_parameters_verified && row.spatial_defaults) ||
                     ((!row.surface_parameters_verified || !row.surface_enabled.value_or(false)) &&
                         (row.base_wetness != 0 || row.constant_rain || row.rain_curve))) {
                     return false;
                 }
-                if (!row.spatial_volumes.empty() && (!row.spatial_volume_count ||
-                    row.spatial_volumes.size() != *row.spatial_volume_count ||
-                    !std::ranges::all_of(row.spatial_volumes, &SceneWeatherVolume::valid))) {
+                if (!row.spatial_volumes.empty() &&
+                    (!row.spatial_volume_count || row.spatial_volumes.size() != *row.spatial_volume_count ||
+                        !std::ranges::all_of(row.spatial_volumes, &SceneWeatherVolume::valid))) {
                     return false;
                 }
                 for (const auto &volume : row.spatial_volumes) {
@@ -2263,9 +2343,12 @@ namespace qcodex::asset {
                         }
                     }
                 }
-                if (row.spatial_defaults && (!row.spatial_defaults->valid() ||
-                    (!row.surface_enabled.value_or(false) && (row.spatial_defaults->lower_layer_amount != 0 ||
-                        row.spatial_defaults->classified_layer_amount != 0 || row.spatial_defaults->height_mask_amount != 0)))) {
+                if (row.spatial_defaults &&
+                    (!row.spatial_defaults->valid() ||
+                        (!row.surface_enabled.value_or(false) &&
+                            (row.spatial_defaults->lower_layer_amount != 0 ||
+                                row.spatial_defaults->classified_layer_amount != 0 ||
+                                row.spatial_defaults->height_mask_amount != 0)))) {
                     return false;
                 }
                 std::optional<std::uint32_t> previous_layer;
@@ -2290,7 +2373,10 @@ namespace qcodex::asset {
                     }
                     if (!(std::isfinite(layer.world_uv_scale) && layer.world_uv_scale > 0) ||
                         !std::isfinite(layer.coverage_transition_width) ||
-                        !std::ranges::all_of(layer.coverage_ramp, [](float x) { return std::isfinite(x); }) ||
+                        !std::ranges::all_of(layer.coverage_ramp,
+                            [](float x) {
+                        return std::isfinite(x);
+                    }) ||
                         (layer.surface_weights.size() != 1 && layer.surface_weights.size() != 10) ||
                         (layer.sampling && !layer.sampling->valid()) ||
                         !std::ranges::all_of(layer.surface_weights, &SceneWeatherSpatialSurface::valid)) {
@@ -2323,10 +2409,12 @@ namespace qcodex::asset {
             }
             for (auto texture = surface_layer_textures.begin(); texture != surface_layer_textures.end(); ++texture) {
                 if (!valid_surface_layer_texture(*texture) ||
-                    std::ranges::none_of(layer_sources, [&](const AssetRef *ref) {
-                        return *ref == texture->source;
-                    }) ||
-                    std::ranges::find(surface_layer_textures.begin(), texture, texture->source, &SceneImageSource::source) !=
+                    std::ranges::none_of(layer_sources,
+                        [&](const AssetRef *ref) {
+                    return *ref == texture->source;
+                }) ||
+                    std::ranges::find(
+                        surface_layer_textures.begin(), texture, texture->source, &SceneImageSource::source) !=
                         texture) {
                     return false;
                 }
@@ -2355,7 +2443,10 @@ namespace qcodex::asset {
     /** @brief 天空间接光的 SVD 重建输入，空间范围使用原地图坐标。 */
     struct SceneSkySvd {
         /// @brief 选择随原来源布局冻结的列高、球谐回退与块图求值规则。
-        enum class SourceLayout : std::uint8_t { environment_frame, direct_world };
+        enum class SourceLayout : std::uint8_t {
+            environment_frame,
+            direct_world
+        };
         SceneImageSource detail_mask, height_map, coefficients, basis;
         Vec2 minimum_xy{}, maximum_xy{};
         /// @brief 评估高度与系数图之前沿原空间材质法线偏移的距离。
@@ -2390,8 +2481,11 @@ namespace qcodex::asset {
                     return std::isfinite(value);
                 });
             };
-            const auto image_matches = [](const SceneImageSource &source, ImageDimension dim, std::uint32_t format,
-                                           std::uint32_t layers, std::uint32_t depth) {
+            const auto image_matches = [](const SceneImageSource &source,
+                                           ImageDimension dim,
+                                           std::uint32_t format,
+                                           std::uint32_t layers,
+                                           std::uint32_t depth) {
                 const auto &image = source.image;
                 return !source.source.asset_id.empty() && !image.diagnostic && !image.srgb && image.dimension == dim &&
                     image.dxgi_format == format && image.width && image.height && image.depth == depth &&
@@ -2413,12 +2507,12 @@ namespace qcodex::asset {
                 ? image_matches(coefficients, ImageDimension::d3, 96, 1, 8) &&
                     image_matches(basis, ImageDimension::d2_array, 10, 6, 1)
                 : std::ranges::all_of(variants, [&](const SceneSkySvdVariant &variant) {
-                    return variant.stream_key && finite(variant.coefficient_bias) && finite(variant.coefficient_scale) &&
-                        std::ranges::all_of(variant.basis_bias, finite) &&
-                        (!variant.boundary_coefficients || std::ranges::all_of(*variant.boundary_coefficients, finite)) &&
-                        image_matches(variant.coefficients, ImageDimension::d3, 96, 1, 8) &&
-                        image_matches(variant.basis, ImageDimension::d2_array, 10, 6, 1);
-                });
+                return variant.stream_key && finite(variant.coefficient_bias) && finite(variant.coefficient_scale) &&
+                    std::ranges::all_of(variant.basis_bias, finite) &&
+                    (!variant.boundary_coefficients || std::ranges::all_of(*variant.boundary_coefficients, finite)) &&
+                    image_matches(variant.coefficients, ImageDimension::d3, 96, 1, 8) &&
+                    image_matches(variant.basis, ImageDimension::d2_array, 10, 6, 1);
+            });
             return (source_layout == SourceLayout::environment_frame || source_layout == SourceLayout::direct_world) &&
                 finite(minimum_xy) && finite(maximum_xy) && minimum_xy[0] < maximum_xy[0] &&
                 minimum_xy[1] < maximum_xy[1] && std::isfinite(normal_offset) && normal_offset >= 0.f &&
@@ -2428,8 +2522,7 @@ namespace qcodex::asset {
                 (!boundary_coefficients || std::ranges::all_of(*boundary_coefficients, finite)) &&
                 (!boundary_projection || std::ranges::all_of(*boundary_projection, finite)) &&
                 image_matches(detail_mask, ImageDimension::d2, 80, 1, 1) &&
-                image_matches(height_map, ImageDimension::d2, 83, 1, 1) &&
-                valid_textures;
+                image_matches(height_map, ImageDimension::d2, 83, 1, 1) && valid_textures;
         }
     };
     /** @brief 普通八面体探针的原光量、方向旋转与空间取样条件。 */
@@ -3034,7 +3127,7 @@ namespace qcodex::asset {
         ImageData weight, lighting, direction;
         std::vector<Receiver> receivers;
         /** @brief 检查等尺寸线性光照图及其格式。 */
-        bool valid(std::span<const MeshData> meshes) const {
+        bool valid(MeshView meshes) const {
             const auto valid_image = [&](const ImageData &image, std::uint32_t format) {
                 return image.dimension == ImageDimension::d2 && image.width == lighting.width &&
                     image.height == lighting.height && image.width > 0 && image.height > 0 && image.depth == 1 &&
@@ -3112,6 +3205,33 @@ namespace qcodex::asset {
         /// @brief 原始法线合成方式。面内相加在地图 XY 轴执行，归一化后再按遮罩权重插值。
         SceneDecalNormalMode normal_mode = SceneDecalNormalMode::interpolate;
     };
+
+    /// @brief 来源空间的静态贴花保守包围盒。
+    struct SceneProjectionBounds {
+        Vec3 min, max;
+    };
+
+    /// @brief 根据投影行反求来源空间保守范围，供纹理调度与绘制共同使用。
+    inline SceneProjectionBounds projection_bounds(const SceneDecalProjection &source) {
+        // 前两行将平面全宽映射到 [0, 1]，第三行将有符号半深映射到 [-1, 1]。
+        Vec3 radius{};
+        for (std::size_t s = 0; s < source.projection_rows.size(); ++s) {
+            const auto &axis = source.projection_rows[s];
+            const float squared = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+            const float half = (s == 2 ? 1.0f : 0.5f) / squared;
+            for (std::size_t n = 0; n < radius.size(); ++n) {
+                radius[n] += std::abs(axis[n]) * half;
+            }
+        }
+        SceneProjectionBounds bounds;
+        for (std::size_t n = 0; n < radius.size(); ++n) {
+            const float padding = 0.001f + std::abs(source.center[n]) * 0.000001f;
+            bounds.min[n] = source.center[n] - radius[n] - padding;
+            bounds.max[n] = source.center[n] + radius[n] + padding;
+        }
+        return bounds;
+    }
+
     /** @brief 一个地图静态分区中已准备颜色或表面投影的贴花。 */
     struct SceneDecals {
         AssetRef zone;
@@ -3189,7 +3309,7 @@ namespace qcodex::asset {
         /// @brief 提供方核验的每米来源单位数；0 表示未知，不改变原始坐标。
         float source_units_per_meter = 0;
         std::string logical_key;
-        std::vector<MeshData> meshes;
+        SceneMeshes meshes;
         std::vector<std::optional<std::string>> material_keys;
         std::vector<SceneInstance> instances;
         std::vector<SceneModel> models;
@@ -3211,6 +3331,10 @@ namespace qcodex::asset {
         std::vector<SceneBakedLighting> baked_lighting;
         /// @brief 供动态对象取样的空间光照来源，布局由对应格式和管线解释。
         std::vector<ProviderPayload> illumination_fields;
+        /// @brief 不可变的场景特效来源。运行实例和视图资源由对应管线单独持有。
+        std::vector<ProviderPayload> effect_sources;
+        /// @brief 非网格特效请求的原生二维图像，按当前场景外观表去重。
+        std::vector<std::uint32_t> effect_images;
         std::vector<SceneSurfaceLightmap> surface_lightmaps;
         std::optional<SceneWeather> weather;
         std::optional<SceneGlobalWind> global_wind;
@@ -3332,8 +3456,7 @@ namespace qcodex::asset {
                     !std::ranges::all_of(directional_lighting->rows, [](const SceneDirectionalLightSelection &row) {
                 return (!row.light || (row.selector && row.light->valid())) &&
                     (!row.sun_angular_diameter_degrees || std::isfinite(*row.sun_angular_diameter_degrees)) &&
-                    (!row.water_sun_smoothness_scale || (row.light &&
-                        std::isfinite(*row.water_sun_smoothness_scale)));
+                    (!row.water_sun_smoothness_scale || (row.light && std::isfinite(*row.water_sun_smoothness_scale)));
             }) || !std::ranges::all_of(sky_regions, [&](const SceneSkyRegion &region) {
                 return region.row < directional_lighting->rows.size();
             }))) {
@@ -3529,6 +3652,11 @@ namespace qcodex::asset {
                 };
                 if (sky || sky_issue || panorama.profile.asset_id.empty() ||
                     !std::ranges::all_of(panorama.panorama_uv, finite) ||
+                    !std::ranges::all_of(panorama.gradient_uv, finite) ||
+                    !std::ranges::all_of(panorama.solar_scattering, finite) ||
+                    (panorama.distant_lighting && !panorama.distant_lighting->valid()) ||
+                    !std::ranges::all_of(panorama.direction_luminance, finite) ||
+                    !finite(panorama.preview_radiance_scale) || panorama.preview_radiance_scale <= 0 ||
                     !std::ranges::all_of(panorama.rotation_blend, finite) ||
                     std::ranges::any_of(panorama.images,
                         [](const auto &ref) {
@@ -3568,17 +3696,20 @@ namespace qcodex::asset {
                 }
                 return true;
             };
-            if (logical_key.empty() || (instances.empty() && model_instances.empty())) {
+            const bool independent_effect = !effect_sources.empty() &&
+                (std::ranges::any_of(models, &SceneModel::dynamic_instances) ||
+                    (meshes.empty() && !effect_images.empty()));
+            if (logical_key.empty() || (instances.empty() && model_instances.empty() && !independent_effect)) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.scene.scene_has_no_placed_geometry"));
                 return false;
             }
-            for (const auto &mesh : meshes) {
-                if (!mesh.validate(operation_failure)) {
+            for (std::size_t i = 0; i < meshes.size(); ++i) {
+                if (!meshes[i].validate(operation_failure)) {
                     return false;
                 }
 
-                if (mesh.material_slot >= material_keys.size()) {
+                if (meshes.slot(i) >= material_keys.size()) {
                     operation_failure =
                         invalid(qcodex::localization::message("message.scene.scene_material_slot_is_out_of_range"));
                     return false;
@@ -3670,6 +3801,25 @@ namespace qcodex::asset {
         std::optional<VehicleRoadWheelState> road_wheel_state;
     };
 
+    /// @brief 来源空间模型边界。对于已经变形到世界空间的实例，配套变换为单位矩阵。
+    struct SceneModelBounds {
+        Vec3 minimum{}, maximum{};
+    };
+
+    /**
+     * @brief 按模型声明选择本批次需要的档。返回值第 n 位请求原始第 n 档，零表示跳过此放置。
+     * @note 仅同步借用，最多 32 档。边界缺失时保留候选，不能据此判定不可见。
+     */
+    using SceneLodSelection = std::function<std::uint32_t(const SceneModelBounds *,
+        const SceneTransform &,
+        std::span<const float>,
+        float reference_vertical_fov_radians)>;
+
+    /// @brief 仅对相机可见性有要求的投影体。未指定时全部保留。
+    using SceneProjectionSelection = std::function<bool(const SceneProjectionBounds &)>;
+
+    struct SourceGeometryPreview;
+
     /** @brief 场景外观、图像、引用和已声明的原生选择值。 */
     struct SceneReadOptions {
         bool materials = false, shaders = false, images = false;
@@ -3680,6 +3830,15 @@ namespace qcodex::asset {
         bool inspect_materials = false;
         /// @brief FF25 地图基础预览只准备普通静模最粗可读档，保留原生 LOD 档号和阈值。
         bool coarse_static_lods = false;
+        /// @brief 视图驱动的地图读取请求，空时读取独立文档所需内容。
+        SceneLodSelection select_model_lods;
+        SceneProjectionSelection select_projection;
+        /// @brief 仅为首帧取景读取世界表面与灯光。需要绑定原始来源才能加载其余地图资源。
+        bool map_overview = false;
+        /// @brief 当前场景消费者需要静态投射体及其纹理。独立读取默认保留完整输入。
+        bool static_decals = true;
+        /// @brief 同步读取期间借用原地图取景来源。提供方核验后才可复用，不参与来源选择。
+        const SourceGeometryPreview *map_base = nullptr;
         /// @brief FF25 地图普通二维材质纹理的首开长边上限；从选中 mip 保留至最粗级。
         std::optional<std::uint32_t> base_material_texture_edge;
         /// @brief 可选的本次预览读取进度；不参与来源选择或缓存身份。
@@ -3688,6 +3847,10 @@ namespace qcodex::asset {
         std::optional<std::uint32_t> mode_ordinal;
         /// @brief 显式选择世界原始成员表中的环境预设序号。空值沿提供方的原始环境选择准备。
         std::optional<std::uint32_t> environment_member;
+        /// @brief BF 单帧 PCSS 的比较与搜索次数、尺度、上限、角度（度）、近层倍率及起始噪声层。
+        std::optional<std::array<float, 7>> shadow_sampling;
+        /// @brief 独立场景显式绑定的同目录视觉环境预设或世界环境来源。由来源提供方复核身份和适用范围。
+        std::optional<AssetRef> visual_environment;
         /// @brief 原生槽中的显式选择。每个槽至多一项，未列出的槽继续按来源准备。
         std::vector<SceneVariantSelection> variant_selections;
         /// @brief 同安装中显式选取的原始载具配置。提供方核对它指向当前载具后为未指定槽准备部件。
@@ -3698,5 +3861,15 @@ namespace qcodex::asset {
         std::vector<VehicleTrackMotionStep> vehicle_track_motion;
         /// @brief 角色来源声明的徽章部件包 URI；由提供方核对类别、素材与当前场景类型。
         std::vector<std::string> character_patch_bundles;
+        /// @brief 预览显式提供的左右眼双轴控制值，每项在 [-1,1] 内。未提供时保留原始参考姿态。
+        std::optional<std::array<float, 4>> character_eye_channels;
+        /** @brief BF 面部图的 C[66..69,100..102,107]、A[11,14,15..17,20] 单帧输入，与直接眼部通道互斥。 */
+        std::optional<std::array<float, 14>> character_eye_target;
+        /// @brief 角色预览显式给出的原生表面标量。字段身份与适用范围由来源提供方核对。
+        std::vector<std::pair<std::string, float>> character_surface_scalars;
+        /** @brief 预览读取时请求细化地表的世界坐标 X、Z，使用来源单位。 */
+        std::optional<std::array<float, 2>> terrain_focus_xz;
+        /// @brief 独立地图导出读取原始材质与静态地表，禁止视图裁剪和程序准备。
+        bool native_fields = false;
     };
 } // namespace qcodex::asset

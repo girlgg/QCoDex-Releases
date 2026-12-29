@@ -9,6 +9,23 @@
 #define XXH_INLINE_ALL
 #include <xxhash.h>
 
+namespace qcodex::catalog {
+    bool CatalogState::Scan::matches(const database::Version &current, const source::SourceContext &source) const {
+        if (current.id != version || current.catalog_revision != revision ||
+            scope.members.size() != source.members.size()) {
+            return false;
+        }
+        const auto same_binding = [](const source::SourceContext &left, const source::SourceContext &right) {
+            return left.identity == right.identity && left.adapter_revision == right.adapter_revision &&
+                left.asset_root == right.asset_root && left.dependency_root == right.dependency_root &&
+                (left.format_layout == right.format_layout ||
+                    (left.format_layout && right.format_layout &&
+                        left.format_layout->revision == right.format_layout->revision));
+        };
+        return scope.members.empty() ? same_binding(scope, source)
+                                     : std::ranges::equal(scope.members, source.members, same_binding);
+    }
+}
 namespace qcodex::catalog::detail {
     std::filesystem::path relative(const std::filesystem::path &path, const std::filesystem::path &root) {
         return io::path_key(path).lexically_relative(io::path_key(root));
@@ -328,9 +345,9 @@ namespace qcodex::catalog::detail {
             return false;
         }
         const bool persistent_names = member && detail::persist_display_names(context) &&
-            stored.display_reader_revision ==
-                detail::display_reader_revision(context, description.display_name_reader_revision);
+            detail::current_display_reader(stored.display_reader_revision, description.display_name_reader_revision);
         std::set<std::string> distinct;
+        result.display_names_current = persistent_names && !stored.display_reader_revision.empty();
         std::string prepared_internal;
         asset::DisplayNames localized;
         localized.internal_name = result.name;

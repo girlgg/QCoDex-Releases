@@ -51,6 +51,8 @@ namespace qcodex::material {
     struct SamplerState {
         Address address_u, address_v, address_w;
         Filter min_filter, mag_filter, mip_filter;
+        /// @brief 各向异性过滤上限。1 表示关闭。
+        std::uint32_t max_anisotropy = 1;
         bool operator==(const SamplerState &) const = default;
     };
     /**

@@ -3,6 +3,7 @@
 
 namespace qcodex::asset_readers::ff25::native {
     struct FeatureRecord;
+    struct WorldTerrainInputs;
     /** @brief 从原始密度位图和高度资源生成的静态候选；point为文件点表索引，不是GPU分配槽。 */
     struct ClutterPlacement {
         fastfile::zone::View model;
@@ -13,7 +14,7 @@ namespace qcodex::asset_readers::ff25::native {
 
     /**
      * @brief 单次World读取中绑定clutter来源并复用实际读取的高度资源。
-     * @note 借用 graph、原绘制声明和 extract 至析构；同步调用，不跨请求或线程共享可变状态。
+     * @note 借用 graph、原绘制声明、inputs 和 extract 至析构；同步调用，不跨请求或线程共享可变状态。
      */
     class WorldClutter final {
     public:
@@ -22,6 +23,7 @@ namespace qcodex::asset_readers::ff25::native {
             const FeatureRecord &layout,
             std::uint64_t world_key,
             const ModelStreamReader &extract,
+            const WorldTerrainInputs &inputs,
             std::stop_token stop);
         ~WorldClutter();
         WorldClutter(const WorldClutter &) = delete;

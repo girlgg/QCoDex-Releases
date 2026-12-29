@@ -68,6 +68,7 @@ namespace qcodex::asset_readers::ff24::roster_names {
             }
             asset::DisplayNameLookup lookup{
                 directory, {"native:24:0000003b"}, "native:24:asset", std::format("{:016x}", key), 63, {}};
+            lookup.owner_asset_id = root.asset_id;
             for (const auto &entry : found->second) {
                 lookup.matches.push_back(entry.ref);
                 if (entry.ref.source_path.parent_path() != directory) {

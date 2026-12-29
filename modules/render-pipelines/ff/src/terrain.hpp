@@ -2,6 +2,14 @@
 #include "frame.hpp"
 
 namespace qcodex::pipeline::ff {
+    /// @brief 将等高页垂直排列以适配 Vulkan 数组层数。地址低 16 位为层，高 16 位为页顶行。
+    inline unsigned terrain_page_rows(unsigned count) {
+        return count ? 1 + (count - 1) / 2048 : 1;
+    }
+    inline unsigned terrain_page_address(unsigned page, unsigned rows) {
+        return page / rows | ((page % rows) * 260u << 16);
+    }
+
     /// @brief 单视图持有固定地形来源和各投影视图的上传名。选块在相机空间完成，裁剪按实际矩阵独立执行。
     class Terrain {
     public:

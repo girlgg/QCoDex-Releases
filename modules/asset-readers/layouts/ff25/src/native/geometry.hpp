@@ -76,6 +76,13 @@ namespace qcodex::asset_readers::ff25::native::geometry {
     /// @brief 有限float按最近偶数舍入为原生binary16存储位；超出范围产生binary16无穷。
     std::uint16_t half_bits(float);
     std::pair<asset::Vec3, asset::Vec4> qtangent(std::uint32_t);
+    /// @brief 表面头声明的来源空间范围，解码校验和视图筛选共用同一误差上限。
+    struct SurfaceBounds {
+        std::array<double, 3> center{}, extent{};
+        double max_extent = 0;
+        double tolerance(std::size_t axis) const;
+    };
+    bool surface_bounds(ByteSpan, const RecordLayout &, SurfaceBounds &, diagnostics::Failure &);
     bool decode_surface(ByteSpan header,
         const RecordLayout &layout,
         const MeshletEvidenceLayout &meshlet,

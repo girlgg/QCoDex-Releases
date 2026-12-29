@@ -1,0 +1,68 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.character_mask_depth",
+    "version": 1,
+    "name": "BF character mask depth",
+    "description": "Frostbite independent skinned camera and shadow coverage",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "character_mask_depth.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "characterMaskDepth",
+    "fragment_entry": "characterMaskCoverage",
+    "param": [
+      {
+        "name": "mask_words",
+        "type": {
+          "vec4u_array": 1
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "dimension": "d2_array",
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ],
+    "two_sided": true
+  }
+}

@@ -558,6 +558,7 @@ namespace qcodex::asset_readers::ff25::native {
         fastfile::zone::View model,
         std::vector<float> &operation_output,
         diagnostics::Failure &operation_failure) {
+        QCODEX_MEASURE_SCOPE(Ff25::StaticModelLodDistances);
         const auto *profile = graph.model_layouts(model, operation_failure);
         if (!profile) {
             return false;
@@ -598,6 +599,118 @@ namespace qcodex::asset_readers::ff25::native {
         operation_output = std::move(out);
         return true;
     }
+    bool static_surface_fields(const fastfile::PackageGraph &graph,
+        fastfile::zone::View model,
+        fastfile::PackageGraph::ReferenceBatch &batch,
+        StaticSurfaceFields &fields,
+        diagnostics::Failure &failure) {
+        using namespace geometry;
+        const auto *profile = graph.model_layouts(model, failure);
+        ByteSpan h;
+        if (!profile || !exact(graph, model, profile->model.size, h, failure)) {
+            return false;
+        }
+        const auto count = std::size_t(h[profile->model.count_at("lods")]);
+        View rows;
+        if (!required(graph, model, profile->model.at("lods"), count * profile->lod.size, rows, failure)) {
+            return false;
+        }
+        if (!count || count > fields.levels.size()) {
+            failure = {"invalid_content", "Invalid static model LOD count"};
+            return false;
+        }
+        fields.offset = profile->lod.at("surface_set");
+        fields.kind = profile->lod_surface.kind;
+        for (std::size_t level = 0; level < count; ++level) {
+            View row;
+            ByteSpan header;
+            std::uint16_t size;
+            if (!graph.subview(rows, level * profile->lod.size, profile->lod.size, row, failure) ||
+                !graph.bytes(row, header, failure) || !u16(header, profile->lod.at("surface_count"), size, failure)) {
+                return false;
+            }
+            if (!size) {
+                continue;
+            }
+            fields.levels[level] = {row, size};
+            std::optional<View> ignored;
+            diagnostics::Failure hint;
+            graph.asset_field(row,
+                fields.offset,
+                fields.kind,
+                ignored,
+                hint,
+                false,
+                fastfile::PackageGraph::NameReference::regular,
+                &batch);
+        }
+        return true;
+    }
+    bool static_model_bounds(const fastfile::PackageGraph &graph,
+        const StaticSurfaceFields &fields,
+        fastfile::PackageGraph::ReferenceBatch &batch,
+        std::optional<asset::SceneModelBounds> &output,
+        StaticLodBytes &sizes,
+        diagnostics::Failure &failure) {
+        QCODEX_MEASURE_SCOPE(Ff25::StaticModelBounds);
+        using namespace geometry;
+        std::optional<asset::SceneModelBounds> result;
+        for (std::size_t level = 0; level < fields.levels.size(); ++level) {
+            const auto &[row, size] = fields.levels[level];
+            if (!size) {
+                continue;
+            }
+            std::optional<View> set;
+            if (!graph.asset_field(row,
+                    fields.offset,
+                    fields.kind,
+                    set,
+                    failure,
+                    false,
+                    fastfile::PackageGraph::NameReference::regular,
+                    &batch)) {
+                return false;
+            }
+            if (!set) {
+                output.reset();
+                return true;
+            }
+            const auto *layout = graph.model_layouts(*set, failure);
+            View surfaces;
+            ByteSpan data;
+            if (!layout ||
+                !required(
+                    graph, *set, layout->surface_set.at("surfaces"), size * layout->surface.size, surfaces, failure) ||
+                !graph.bytes(surfaces, data, failure)) {
+                return false;
+            }
+            for (std::size_t n = 0; n < size; ++n) {
+                SurfaceBounds bounds;
+                const auto surface = data.subspan(n * layout->surface.size, layout->surface.size);
+                std::uint16_t vertices, triangles;
+                if (!u16(surface, layout->surface.at("vertex_count"), vertices, failure) ||
+                    !u16(surface, layout->surface.at("triangle_count"), triangles, failure) ||
+                    !surface_bounds(surface, layout->surface, bounds, failure)) {
+                    return false;
+                }
+                sizes[level] +=
+                    std::uint64_t(vertices) * (sizeof(asset::Vec3) * 2 + sizeof(asset::Vec4) + sizeof(asset::Vec2)) +
+                    std::uint64_t(triangles) * sizeof(std::array<std::uint32_t, 3>);
+                asset::SceneModelBounds box;
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const auto half = bounds.extent[axis] + bounds.tolerance(axis);
+                    const auto low = std::nextafter(float(bounds.center[axis] - half), -INFINITY);
+                    const auto high = std::nextafter(float(bounds.center[axis] + half), INFINITY);
+                    box.minimum[axis] = result ? (std::min)(low, result->minimum[axis]) : low;
+                    box.maximum[axis] = result ? (std::max)(high, result->maximum[axis]) : high;
+                }
+                result = box;
+            }
+        }
+        output = result;
+        return true;
+    }
+
     float static_model_reference_fov() {
         return 2.0f * std::atan(1.0f / 2.118673f);
     }
@@ -1480,6 +1593,24 @@ namespace qcodex::asset_readers::ff25::native {
         operation_output = std::move(read_1);
         return true;
     }
+    void append_model_coverage(asset::GeometryCoverage &destination,
+        asset::GeometryCoverage &&candidate,
+        std::string_view label,
+        std::uint32_t slot_base,
+        std::uint32_t mesh_base) {
+        for (auto &unit : candidate.units) {
+            unit.object = std::format("{}/{}", label, unit.object);
+            if (unit.material_slot) {
+                unit.object += std::format("/source_slot:{}", *unit.material_slot);
+                *unit.material_slot += slot_base;
+            }
+            if (unit.mesh) {
+                *unit.mesh += mesh_base;
+            }
+            destination.units.push_back(std::move(unit));
+        }
+    }
+
     bool read_model_units(const fastfile::PackageGraph &graph,
         fastfile::zone::View model,
         std::uint32_t selected,

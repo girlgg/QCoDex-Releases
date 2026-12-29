@@ -106,25 +106,82 @@ namespace qcodex::render {
         std::uint64_t workspace_bytes,
         Environment &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token cancel) {
+        std::stop_token cancel,
+        int studio) {
         if ((cancel).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
         }
 
         Environment result;
-        result.source_bytes = bytes.size();
-        std::string read_1;
-        if (!crypto::sha256(bytes, read_1, operation_failure, cancel)) {
-            return false;
+        image::RadianceImage source;
+        if (studio) {
+            if (studio < 1 || studio > 5) {
+                operation_failure = {"invalid_environment", "Unknown studio environment"};
+                return false;
+            }
+            // 直接按球面方向生成线性 HDR。按立体角归一化平均亮度，使不同灯箱保留高光形状。
+            source.width = 512;
+            source.height = 256;
+            double sum = 0, weight = 0;
+            for (unsigned y = 0; y < source.height; ++y) {
+                if (cancel.stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const float ring = std::sin(pi * (y + .5f) / source.height);
+                for (unsigned x = 0; x < source.width; ++x) {
+                    const auto n = direction((x + .5f) / source.width, (y + .5f) / source.height);
+                    auto panel = [&](float az, float el, float width, float height) {
+                        const auto center = direction(.5f + az / 360.f, .5f - el / 180.f);
+                        const auto side = normalized(cross({0, 0, 1}, center));
+                        const auto up = cross(center, side);
+                        const float depth = dot(n, center);
+                        if (depth <= 0) {
+                            return 0.f;
+                        }
+                        const float edge =
+                            std::max(std::abs(dot(side, n)) / width, std::abs(dot(up, n)) / height) / depth;
+                        return std::clamp((1 - edge) * 16, 0.f, 1.f);
+                    };
+                    const float sky = std::max(n.z, 0.f);
+                    const bool strips = studio == 2;
+                    float ambient = studio == 3 ? .45f + .38f * n.z : studio == 4 ? .3f + 1.8f * sky : .025f;
+                    float a = panel(-50, 24, strips ? .105f : .52f, .74f);
+                    float b = panel(82, 15, strips ? .08f : .24f, .92f);
+                    float c = panel(172, 52, .85f, .14f);
+                    if (studio == 4) {
+                        a = .3f * sky * sky;
+                        b = 0;
+                        c = 0;
+                    }
+                    const V3 warm = studio == 5 ? V3{1, .54f, .24f} : V3{1, 1, 1};
+                    const V3 cool = studio == 5 ? V3{.22f, .54f, 1} : V3{1, 1, 1};
+                    const V3 rgb = V3{ambient, ambient, ambient} + warm * (a * 3) + cool * (b * 2.5f) + V3{c, c, c};
+                    source.pixels.push_back({rgb.x, rgb.y, rgb.z});
+                    sum += ring * (rgb.x * .2126 + rgb.y * .7152 + rgb.z * .0722);
+                    weight += ring;
+                }
+            }
+            for (auto &pixel : source.pixels) {
+                for (auto &channel : pixel) {
+                    channel *= static_cast<float>(.32 * weight / sum);
+                }
+            }
+            bytes = std::as_bytes(std::span(source.pixels));
+        } else {
+            if (!image::decode_radiance(bytes,
+                    source,
+                    operation_failure,
+                    cancel,
+                    {8192,
+                        4096,
+                        static_cast<std::size_t>(std::min<std::uint64_t>(8192u * 4096u, workspace_bytes / 64))})) {
+                return false;
+            }
         }
-        result.source_sha256 = std::move(read_1);
-        qcodex::image::RadianceImage source;
-        if (!image::decode_radiance(bytes,
-                source,
-                operation_failure,
-                cancel,
-                {8192, 4096, static_cast<std::size_t>(std::min<std::uint64_t>(8192u * 4096u, workspace_bytes / 64))})) {
+        result.source_bytes = bytes.size();
+        if (!crypto::sha256(bytes, result.source_sha256, operation_failure, cancel)) {
             return false;
         }
         for (const auto &pixel : source.pixels) {

@@ -86,6 +86,8 @@ namespace qcodex::asset_readers::ff25::native {
             const ReadSession *);
         void trim_idle();
         std::shared_ptr<std::timed_mutex> gate(const std::string &);
+        std::mutex migration_mutex;
+        bool migrated = false;
         std::filesystem::path cache;
         std::mutex mutex;
         std::map<std::filesystem::path, std::shared_ptr<const Index>> indices;

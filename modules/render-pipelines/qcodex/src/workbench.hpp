@@ -52,14 +52,6 @@ namespace qcodex::pipeline {
             std::stop_token cancel,
             std::shared_ptr<const SceneGeometryRecipe> geometry) const override;
     };
-    /// @brief 核对程序输入是否能由内置基本体生成；缺少原生通道时返回具体原因。
-    bool material_primitive_compatible(const materials::MaterialProgram &, diagnostics::Failure &);
-    /** @brief 准备原有单位球 / 平面；shape 为 1 / 2，不伪造原生来源或材质附加通道。 */
-    bool prepare_material_primitive(std::shared_ptr<const materials::Instance>,
-        int shape,
-        SceneGeometry &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::stop_token cancel = {});
 }
 
 namespace qcodex::render {

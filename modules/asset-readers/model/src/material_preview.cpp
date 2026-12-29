@@ -135,6 +135,7 @@ namespace qcodex::asset_readers::model {
             return preview;
         }
         instance.algorithm = basic_material_algorithm;
+        instance.params["instance_response"] = std::vector<std::uint32_t>{input.instance_response};
         const bool emissive = input.emission && available(*input.emission);
         instance.params["use_emission"] = std::vector<std::uint32_t>{emissive};
         if (emissive) {
@@ -362,6 +363,32 @@ namespace qcodex::asset_readers::model {
                 "tint_mask", material::TextureRef{*input.tint_mask, material::TextureView::linear, {}});
         }
         const bool missing_tint_mask = input.tint_mask_expected && !use_tint_mask;
+        const auto &variation = input.instance_color;
+        const bool palette = variation && !missing_tint_mask && available(variation->palette) &&
+            (!variation->distribution.image || available(*variation->distribution.image));
+        const bool grid = palette && variation->distribution.image.has_value();
+        instance.params["use_instance_palette"] = std::vector<std::uint32_t>{palette};
+        instance.params["use_instance_grid"] = std::vector<std::uint32_t>{grid};
+        if (palette) {
+            const auto bind_table = [&](const char *name, std::uint32_t index, material::TextureView view) {
+                instance.textures.emplace(name,
+                    material::TextureRef{index,
+                        view,
+                        {material::Address::clamp, material::Address::clamp, {}, material::Filter::linear}});
+            };
+            const auto &source_grid = variation->distribution;
+            bind_table("instance_palette", variation->palette, material::TextureView::native);
+            instance.params["instance_controls"] =
+                std::vector<float>(variation->controls.begin(), variation->controls.end());
+            instance.params["instance_center"] = std::vector<float>(variation->center.begin(), variation->center.end());
+            instance.params["instance_gain"] = std::vector<float>(variation->gain.begin(), variation->gain.end());
+            instance.params["instance_default"] = std::vector<float>{source_grid.value};
+            if (grid) {
+                bind_table("instance_grid", *source_grid.image, material::TextureView::linear);
+                instance.params["instance_mapping"] =
+                    std::vector<float>(source_grid.mapping.begin(), source_grid.mapping.end());
+            }
+        }
         const auto tint = missing_tint_mask ? asset::Vec3{1, 1, 1} : input.tint;
         instance.params["uv_scale"] = std::vector<float>(input.scale.begin(), input.scale.end());
         instance.params["uv_offset"] = std::vector<float>(input.offset.begin(), input.offset.end());
@@ -410,6 +437,13 @@ namespace qcodex::asset_readers::model {
                 "normal",
                 "The preview uses the mesh normal while the native NOG image is unavailable"});
         }
+        if (variation && !palette) {
+            preview.support.issues.push_back({material::IssueSeverity::warning,
+                "source",
+                "instance_color_unavailable",
+                "instance_color",
+                "Missing palette, distribution or mask"});
+        }
         if (input.tint_mask_expected && !use_tint_mask) {
             preview.support.issues.push_back({material::IssueSeverity::warning,
                 "source",
@@ -426,7 +460,7 @@ namespace qcodex::asset_readers::model {
         bool paired_depth,
         VertexInputsReader read_vertex_inputs,
         std::optional<asset::SunDepth> sun_depth) {
-        if ((!mesh.uvs && instance.algorithm != "builtin.position_stencil" &&
+        if ((!mesh.primary_uvs() && instance.algorithm != "builtin.position_stencil" &&
                 instance.algorithm != "builtin.sky_hemisphere") ||
             (uses_basic_normal(instance) && (!mesh.normals || !mesh.tangents))) {
             return {};
@@ -476,7 +510,7 @@ namespace qcodex::asset_readers::model {
         const asset::AppearanceData &appearance,
         std::uint32_t index,
         const material::InstanceDesc &authored,
-        std::span<const asset::MeshData> meshes,
+        asset::MeshView meshes,
         const material::IProgramInputsResolver &programs,
         asset::MaterialPreview &output,
         diagnostics::Failure &failure,
@@ -525,7 +559,7 @@ namespace qcodex::asset_readers::model {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                if (meshes[i].material_slot != slot.slot) {
+                if (meshes.slot(i) != slot.slot) {
                     continue;
                 }
                 auto vertex = basic_material_vertices(

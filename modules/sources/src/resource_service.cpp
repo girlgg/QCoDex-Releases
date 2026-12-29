@@ -254,7 +254,8 @@ namespace qcodex::sources {
         source::FolderDiscovery &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        const source::LibraryProgressSink &progress) const {
+        const source::LibraryProgressSink &progress,
+        DiscoveryInputs *prior) const {
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
@@ -300,6 +301,7 @@ namespace qcodex::sources {
             }
             return true;
         };
+        std::map<std::filesystem::path, source::ObservedFile> observations;
         std::uint64_t visited = 0;
         while (!pending.empty()) {
             if ((stop).stop_requested()) {
@@ -345,6 +347,22 @@ namespace qcodex::sources {
                         return adapter->candidate(entry.path());
                     })) {
                         candidates.push_back(entry.path());
+                        if (prior && !prior->empty()) {
+                            // MSVC 的目录项保留 Win32 枚举时的 FILETIME，和 ReadOnlyFile 使用同一 100ns 时间基准。
+                            std::error_code metadata_error;
+                            const auto size = entry.file_size(metadata_error);
+                            if (!metadata_error) {
+                                const auto modified = entry.last_write_time(metadata_error);
+                                if (!metadata_error) {
+                                    const auto key = io::path_key(entry.path());
+                                    observations.emplace(
+                                        key, source::ObservedFile{key, size, modified.time_since_epoch().count()});
+                                }
+                            }
+                            if (metadata_error) {
+                                prior = nullptr;
+                            }
+                        }
                     }
                 }
                 if (progress && ++visited % 128 == 0) {
@@ -403,6 +421,63 @@ namespace qcodex::sources {
             return true;
         };
         std::set<SourceKey> discovered;
+        std::set<std::filesystem::path> verified;
+        if (prior && result.diagnostics.empty()) {
+            for (auto &[key, previous] : *prior) {
+                if (stop.stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                previous.verified = false;
+                const auto found = observations.find(key);
+                if (found == observations.end() || found->second != previous.primary) {
+                    continue;
+                }
+                const auto format =
+                    std::ranges::find(format_service, previous.identity, &source::FormatDescriptor::identity);
+                if (format == format_service.end() || format->adapter_revision != previous.adapter_revision) {
+                    continue;
+                }
+                const auto &adapter = adapters[format - format_service.begin()];
+                std::filesystem::path companion;
+                if (!adapter->discovery_inputs(key, companion)) {
+                    continue;
+                }
+                const auto other = companion.empty() ? observations.end() : observations.find(io::path_key(companion));
+                if ((other != observations.end()) != previous.companion.has_value() ||
+                    (previous.companion && other->second != *previous.companion)) {
+                    continue;
+                }
+                const auto &id = previous.identity;
+                const auto scope = adapter->indexed_asset_root(
+                    key, previous.companion ? previous.companion->path : std::filesystem::path{});
+                const SourceKey binding{id.provider_id, id.family_id, id.format_version, scope};
+                if (!discovered.contains(binding)) {
+                    std::optional<source::SourceContext> member;
+                    if (!indexed_member(id,
+                            previous.adapter_revision,
+                            result.root,
+                            key,
+                            previous.companion ? previous.companion->path : std::filesystem::path{},
+                            member,
+                            operation_failure)) {
+                        return false;
+                    }
+                    if (!member) {
+                        continue;
+                    }
+                    member->discovered_files = manifest;
+                    member->probe_path = key;
+                    result.sources.push_back(std::move(*member));
+                    discovered.insert(binding);
+                }
+                previous.verified = true;
+                verified.insert(key);
+                if (previous.companion) {
+                    verified.insert(previous.companion->path);
+                }
+            }
+        }
         std::uint64_t completed = 0;
         for (const auto &path : candidates) {
             if ((stop).stop_requested()) {
@@ -412,6 +487,10 @@ namespace qcodex::sources {
 
             std::optional<source::SourceContext> context;
             diagnostics::Failure failure;
+            if (!verified.empty() && verified.contains(io::path_key(path))) {
+                ++completed;
+                continue;
+            }
             if (!inspect(path, context, failure, stop)) {
                 if (failure.kind == diagnostics::FailureKind::cancelled) {
                     operation_failure = std::move(failure);

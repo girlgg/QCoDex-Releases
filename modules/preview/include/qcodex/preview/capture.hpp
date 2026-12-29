@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/asset/animation.hpp>
 #include <qcodex/preview/capture_settings.hpp>
 #include <qcodex/pipeline/pipeline.hpp>
 #include <memory>
@@ -81,7 +82,14 @@ namespace qcodex::preview {
         CaptureResult &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token = {});
-    bool capture_preview(const preview::Snapshot &,
+    /// @brief 单帧动画捕获用同一相机提交前一采样和目标采样。时间以秒计，前一采样在片头截断。
+    struct CaptureAnimationSample {
+        double time_seconds = 0;
+        double frames_per_second = 30;
+        asset::AnimPlaybackMode mode = asset::AnimPlaybackMode::lerp_to_target;
+    };
+    /// @brief 捕获冻结快照。传入唯一所有权时，流式地图可在取景后退出归档概览的几何驻留。
+    bool capture_preview(std::shared_ptr<const preview::Snapshot>,
         const std::filesystem::path &output,
         FramePublisher,
         CaptureSettings options,
@@ -96,5 +104,6 @@ namespace qcodex::preview {
         std::shared_ptr<vulkan::Context> context = {},
         std::string_view performance = {},
         std::shared_ptr<const asset::SourceAnimation> animation = {},
-        std::shared_ptr<render::DeviceCache> device_programs = {});
+        std::shared_ptr<render::DeviceCache> device_programs = {},
+        CaptureAnimationSample sample = {});
 } // namespace qcodex::preview

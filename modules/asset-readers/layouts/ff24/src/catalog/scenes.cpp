@@ -3,6 +3,7 @@
 // World field layouts and packed geometry. All addresses resolve FF24 serialization,
 // never a process, capture, executable, map name or external dump.
 #include "scenes.hpp"
+#include "../native/model_export.hpp"
 #include <qcodex/serialization/cbor.hpp>
 #include "../name_rules.hpp"
 #include "../composition/roster_names.hpp"
@@ -6353,7 +6354,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     mesh.normals.emplace();
                     mesh.tangents.emplace();
                     if (layers) {
-                        mesh.uvs.emplace();
+                        mesh.uv_layers.emplace_back();
                     }
                     mesh.positions.reserve(vertices);
                     asset::Vec3 position_bias;
@@ -6401,7 +6402,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             if (!f32(vertex_bytes, uv + v * layers * 8 + 4, read_15, operation_failure)) {
                                 return false;
                             }
-                            mesh.uvs->push_back({read_14, read_15});
+                            mesh.uv_layers.front().push_back({read_14, read_15});
                         }
                     }
                     std::uint32_t first_table;
@@ -6569,10 +6570,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         const auto &model = result.models[found->second];
                         for (std::uint32_t level = 0; level < model.lods.size(); ++level) {
                             for (const auto mesh_index : model.lods[level].meshes) {
-                                if (!retain_surface_source(
-                                        result.meshes[mesh_index], record, table_index, level, operation_failure)) {
+                                auto mesh = result.meshes[mesh_index];
+                                if (!retain_surface_source(mesh, record, table_index, level, operation_failure)) {
                                     return false;
                                 }
+                                result.meshes.replace(mesh_index, std::move(mesh));
                             }
                         }
                     }
@@ -7129,7 +7131,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             stop);
         Dependencies dependencies(cpu_cache, installation, references, decoder, stop);
         asset::MaterialReadOptions read;
-        read.shaders = true;
+        read.shaders = !options.native_fields;
+        read.native_fields = options.native_fields;
         read.images = options.images;
 
         read.stream_progress = options.stream_progress;
@@ -7145,7 +7148,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             programs,
             stop,
             options.image_options,
-            MaterialReadPurpose::preview,
+            options.native_fields ? MaterialReadPurpose::map_fields : MaterialReadPurpose::preview,
             world_reference);
         SceneReader reader{installation, stop, decoder, dependencies, streams, root};
         reader.world_reference = world_reference;
@@ -7202,6 +7205,34 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!materials.take(read_2, operation_failure, options.inspect_materials)) {
                 return false;
             }
+            if (options.native_fields && !native::material_export_fields(read_2, operation_failure, stop)) {
+                return false;
+            }
+            if (options.native_fields) {
+                for (unsigned i = 0; i < read_2.materials.size(); ++i) {
+                    auto &m = read_2.materials[i];
+                    const auto unique_image = [&](unsigned resource) {
+                        std::optional<unsigned> image;
+                        for (const auto &slot : m.texture_slots) {
+                            if (std::ranges::find(slot.resources, resource) != slot.resources.end()) {
+                                if (!slot.image || (image && image != slot.image)) {
+                                    return std::optional<unsigned>{};
+                                }
+                                image = slot.image;
+                            }
+                        }
+                        return image;
+                    };
+                    m.base_color = unique_image(0);
+                    // R12 仅在 C0.x 启用覆盖时作为静态剪裁近似。
+                    if (m.constants.size() == 1 && !m.constants.front().bytes.empty() &&
+                        (m.constants.front().bytes[0] & 128)) {
+                        if (auto mask = unique_image(12)) {
+                            result.coverage_images.emplace(i, *mask);
+                        }
+                    }
+                }
+            }
             result.appearance = std::move(read_2);
         }
         result.scene = std::move(reader.result);
@@ -7229,7 +7260,34 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             result.scene.diagnostics.push_back(
                 {fallback_failure.code, localization::Text("FF24 World fallback probe: ") + fallback_failure.message});
         }
-        if (references) {
+        const auto resolve_zone = [&](std::size_t slot, ResolvedRecord &zone, diagnostics::Failure &failure) {
+            return reader.resolve(root, slot, 51, root->records.root_layout(51).size, zone, failure);
+        };
+        if (references && options.static_decals) {
+            diagnostics::Failure decal_failure;
+            if (!read_world_decals(installation,
+                    decoder,
+                    *root,
+                    header,
+                    ref,
+                    resolve_zone,
+                    *references,
+                    cdn,
+                    result,
+                    *lease,
+                    decal_failure,
+                    stop) &&
+                !asset::isolatable_content_error(decal_failure.code) &&
+                !decal_failure.code.starts_with("dependency_index_")) {
+                operation_failure = std::move(decal_failure);
+                return false;
+            }
+            if (!decal_failure.code.empty()) {
+                result.scene.diagnostics.push_back(
+                    {decal_failure.code, localization::Text("FF24 static decal inputs: ") + decal_failure.message});
+            }
+        }
+        if (references && !options.native_fields) {
             diagnostics::Failure light_failure;
             if (!read_world_lighting(*root,
                     installation,
@@ -7519,9 +7577,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 result.scene.diagnostics.push_back(
                     {water_failure.code, localization::Text("FF24 water coverage: ") + water_failure.message});
             }
-            const auto resolve_zone = [&](std::size_t slot, ResolvedRecord &zone, diagnostics::Failure &failure) {
-                return reader.resolve(root, slot, 51, root->records.root_layout(51).size, zone, failure);
-            };
             diagnostics::Failure reflection_failure;
             if (!read_world_reflection_probes(cpu_cache,
                     installation,
@@ -7544,22 +7599,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!read_world_water_sun_depth(*root, header, ref, *references, resolve_zone, result,
                     water_shadow_failure, stop) &&
                 !save_environment_failure(std::move(water_shadow_failure), "FF24 water sun shadow: ")) {
-                return false;
-            }
-            diagnostics::Failure decal_failure;
-            if (!read_world_decals(installation,
-                    decoder,
-                    *root,
-                    header,
-                    ref,
-                    resolve_zone,
-                    *references,
-                    cdn,
-                    result,
-                    *lease,
-                    decal_failure,
-                    stop) &&
-                !save_environment_failure(std::move(decal_failure), "FF24 static decal inputs: ")) {
                 return false;
             }
             diagnostics::Failure baked_failure;

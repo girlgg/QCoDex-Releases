@@ -42,6 +42,24 @@ namespace qcodex::memory {
         std::uint64_t process_working_set = 0, process_private = 0, process_peak_working_set = 0;
     };
     struct State;
+    /** @brief 共享预算内尚未分配的增量承诺，单位字节。与已分配的 Lease 分开统计。
+     * @note 阶段转实后由持有者缩减，最终发布或最后持有者退出时结清。
+     */
+    class Commitment final {
+    public:
+        Commitment(const Commitment &) = delete;
+        Commitment &operator=(const Commitment &) = delete;
+        ~Commitment();
+        /// @brief 在同一预算锁内核对系统余量和其他请求，失败保留原金额。零金额始终可结清。
+        bool adjust(std::uint64_t bytes, std::uint64_t margin = 0);
+
+    private:
+        friend class Budget;
+        explicit Commitment(std::shared_ptr<State> owner);
+        std::shared_ptr<State> state;
+        std::uint64_t pending = 0;
+    };
+
     /** @brief 独占的一份资源成本记录；析构结清，移动转交不重复计费。 */
     class Lease final {
     public:
@@ -88,6 +106,8 @@ namespace qcodex::memory {
         explicit Budget(Configuration);
         const Policy &policy() const;
         Statistics statistics() const;
+        /// @brief 创建空的增量承诺，不影响普通资源成本登记。
+        std::shared_ptr<Commitment> commitment() const;
         /** @brief 非阻塞登记资源成本；不因累计 CPU 占用拒绝正常读取。
          * @param[in] bytes 请求字节，可为零；不分配对应容量。
          * @param[out] lease 成功时替换，须随真实资源 / 工作缓冲存活；失败保留原租约。

@@ -1,8 +1,8 @@
 struct Surface {
     float3 world_position;
     float3 model_position;
-    /** @brief 实例原点在来源坐标系中的 Y，位于视口归一化之前。 */
-    float source_instance_y;
+    /** @brief 实例原点在来源坐标系中的 XY，位于视口归一化之前。 */
+    float2 source_instance_xy;
     uint baked_sample;
     float2 lightmap_uv;
 #ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE

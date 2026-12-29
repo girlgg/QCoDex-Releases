@@ -1,0 +1,189 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.coating_array",
+    "version": 1,
+    "name": "BF coating array",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "coating_array.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rigidCoatingArray",
+    "fragment_entry": "coatingArrayGBuffer",
+    "deforms_vertices": false,
+    "program_variants": [
+      {
+        "key": "matrix_coating_array",
+        "when_u32": {"layer_program": 16},
+        "vertex_entry": "matrixCoatingArray"
+      },
+      {
+        "key": "skin_coating_array",
+        "when_u32": {"layer_program": 8},
+        "vertex_entry": "skinCoatingArray"
+      },
+      {
+        "key": "static_coating_array",
+        "when_u32": {
+          "layer_program": 1
+        },
+        "vertex_entry": "staticCoatingArray"
+      }
+    ],
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 11
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "instance_words",
+        "type": {
+          "vec4u_array": 6
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "layer_program",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "normal_uv_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "mask_uv_scale",
+        "type": "f32",
+        "editable": true,
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "detail_uv_scale",
+        "type": "vec2f",
+        "required": true,
+        "editable": true,
+        "default": [1, 1]
+      },
+      {
+        "name": "detail_normal_scale",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "detail_scalar_scale",
+        "type": "f32",
+        "required": true,
+        "editable": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "dimension": "d2_array"
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t34",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t35",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t36",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      },
+      {
+        "name": "t37",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ]
+  }
+}

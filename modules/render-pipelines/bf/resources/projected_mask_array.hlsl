@@ -1,0 +1,1 @@
+#define BF_PROJECTED_MASK_ARRAY 1

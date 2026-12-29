@@ -1,0 +1,141 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.leaf",
+    "version": 1,
+    "name": "BF leaf",
+    "description": "Frostbite software vertex streams and native G-Buffer outputs",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "leaf.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "leafVertex",
+    "fragment_entry": "leafGBuffer",
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "surface_words",
+        "type": {
+          "vec4u_array": 4
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "collection_words",
+        "type": {
+          "vec4u_array": 33
+        },
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "lighting_words",
+        "type": {
+          "vec4u_array": 5
+        },
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "leaf_tint_a",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "leaf_tint_b",
+        "type": "vec3f",
+        "required": true,
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      },
+      {
+        "name": "plant_layout",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "t32",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "t33",
+        "required": true,
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler_share_with": "t32"
+      }
+    ],
+    "program_variants": [
+      {"key": "plant_matrix_wind", "when_u32": {"plant_layout": 10}, "vertex_entry": "matrixWindLeaf"},
+      {"key": "plant_matrix", "when_u32": {"plant_layout": 9}, "vertex_entry": "matrixLeaf"},
+      {"key": "plant_fixed", "when_u32": {"plant_layout": 6}, "vertex_entry": "leafVertex"},
+      {
+        "key": "plant_static",
+        "when_u32": {
+          "plant_layout": 4
+        },
+        "vertex_entry": "staticLeaf"
+      },
+      {
+        "key": "plant_rigid",
+        "when_u32": {
+          "plant_layout": 2
+        },
+        "vertex_entry": "rigidLeaf"
+      },
+      {
+        "key": "plant_static_color6",
+        "when_u32": {
+          "plant_layout": 5
+        },
+        "vertex_entry": "staticLeaf"
+      },
+      {
+        "key": "plant_parts",
+        "when_u32": {
+          "plant_layout": 1
+        },
+        "vertex_entry": "partLeaf"
+      }
+    ]
+  }
+}

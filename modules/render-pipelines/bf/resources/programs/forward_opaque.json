@@ -1,0 +1,25 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "bf.forward_opaque",
+    "version": 1,
+    "name": "BF forward opaque",
+    "description": "Rigid position and part visibility with ordinary view HDR exposure",
+    "shading_model": "bf_gbuffer",
+    "blend": "opaque",
+    "source": "forward_opaque.hlsl",
+    "mesh_source_buffer": true,
+    "vertex_entry": "rigidForwardOpaque",
+    "param": [
+      {
+        "name": "draw_flags",
+        "type": "u32",
+        "required": true,
+        "default": 0
+      }
+    ],
+    "two_sided": false,
+    "fragment_entry": "halfExposure",
+    "deforms_vertices": false
+  }
+}

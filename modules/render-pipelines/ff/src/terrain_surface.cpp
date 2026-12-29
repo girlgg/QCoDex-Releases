@@ -29,17 +29,21 @@ namespace qcodex::pipeline::ff {
                 return it->second;
             }
 
-            bool publish(
-                ModelDraws &model, const std::string &name, diagnostics::Failure &failure, std::stop_token stop) const {
+            bool publish(ModelDraws &model,
+                const std::string &name,
+                diagnostics::Failure &failure,
+                std::stop_token stop,
+                unsigned rows = 1) const {
                 image::SurfaceLayout layout;
                 if (!image::surface_layout(width, height, format, layout, failure)) {
                     return false;
                 }
                 const auto count = std::max(1u, static_cast<unsigned>(images.size()));
                 PassImage result;
-                result.description = {
-                    {width, height}, vulkan_format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
-                result.description.array_layers = count;
+                result.description = {{width, height * rows},
+                    vulkan_format,
+                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+                result.description.array_layers = (count + rows - 1) / rows;
                 result.description.array_view = true;
                 result.required_features = VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT;
                 for (unsigned layer = 0; layer < count; ++layer) {
@@ -47,9 +51,11 @@ namespace qcodex::pipeline::ff {
                         failure = diagnostics::cancellation_failure();
                         return false;
                     }
-                    auto &upload = result.uploads.emplace_back();
-                    upload.first_layer = layer;
-                    upload.data.resize(layout.slice_bytes);
+                    if (layer % rows == 0) {
+                        auto &upload = result.uploads.emplace_back();
+                        upload.first_layer = layer / rows;
+                        upload.data.resize(layout.slice_bytes * rows);
+                    }
                     if (images.empty()) {
                         continue;
                     }
@@ -67,7 +73,8 @@ namespace qcodex::pipeline::ff {
                     }
                     for (std::size_t y = 0; y < layout.rows; ++y) {
                         for (std::size_t x = 0; x < layout.row_bytes; x += src.row_bytes) {
-                            std::memcpy(upload.data.data() + y * layout.row_bytes + x,
+                            std::memcpy(result.uploads.back().data.data() + (layer % rows) * layout.slice_bytes +
+                                    y * layout.row_bytes + x,
                                 raw.data() + (y % src.rows) * src.row_bytes,
                                 src.row_bytes);
                         }
@@ -222,6 +229,7 @@ namespace qcodex::pipeline::ff {
             0,
             0};
         // 缺页保留原行号，片元沿父级逐层回退。编号和颜色始终来自同一页。
+        const auto rows = terrain_page_rows(static_cast<unsigned>(std::min<size_t>(set.pages.size(), 16384)));
         for (const auto &row : set.pages) {
             if (row.empty()) {
                 table.push_back(UINT32_MAX);
@@ -231,11 +239,11 @@ namespace qcodex::pipeline::ff {
             if (pair.size() == 2 && pair[0] && pair[1] && pair[0]->dxgi_format == 71 && pair[1]->dxgi_format == 61 &&
                 pair[0]->width == 260 && pair[0]->height == 260 && pair[1]->width == 260 && pair[1]->height == 260 &&
                 pair[0]->selected_mip == 0 && pair[1]->selected_mip == 0) {
-                if (colors.images.size() >= 2048) {
+                if (colors.images.size() >= rows * 2048) {
                     table.push_back(UINT32_MAX);
                     continue;
                 }
-                table.push_back(static_cast<unsigned>(colors.images.size()));
+                table.push_back(terrain_page_address(static_cast<unsigned>(colors.images.size()), rows));
                 colors.images.push_back(&*pair[0]);
                 ids.images.push_back(&*pair[1]);
                 colors.width = colors.height = ids.width = ids.height = 260;
@@ -283,8 +291,8 @@ namespace qcodex::pipeline::ff {
             return false;
         }
         if (!masks.publish(model, prefix + "/decal-mask", failure, stop) ||
-            !colors.publish(model, prefix + "/page-colors", failure, stop) ||
-            !ids.publish(model, prefix + "/page-ids", failure, stop) ||
+            !colors.publish(model, prefix + "/page-colors", failure, stop, rows) ||
+            !ids.publish(model, prefix + "/page-ids", failure, stop, rows) ||
             !color.publish(model, prefix + "/color", failure, stop) ||
             !color7.publish(model, prefix + "/color7", failure, stop) ||
             !nog.publish(model, prefix + "/nog", failure, stop)) {

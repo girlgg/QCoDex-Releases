@@ -64,6 +64,9 @@ namespace qcodex::desktop {
 
     void Workspace::hide(std::string_view instance_id) {
         if (const auto found = std::ranges::find(panes, instance_id, &Pane::id); found != panes.end()) {
+            if (found->document && found->visible) {
+                closed_documents.push_back(found->id);
+            }
             found->visible = false;
         }
     }

@@ -910,7 +910,8 @@ namespace qcodex::assets {
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         const catalog::IReferences *references,
-        bool include_body) const {
+        asset::RecordProjection projection,
+        asset::RecordBatch *batch) const {
         ReadBinding binding;
         if (!prepare_read(installation, ref, binding, operation_failure, stop)) {
             return false;
@@ -918,7 +919,7 @@ namespace qcodex::assets {
         const auto &value = *binding.provider;
 
         std::shared_ptr<const qcodex::asset::SourceRecord> out;
-        if (!value.record_shared(*binding.context, ref, out, operation_failure, stop, references, include_body)) {
+        if (!value.record_shared(*binding.context, ref, out, operation_failure, stop, references, projection, batch)) {
             return false;
         }
         if ((stop).stop_requested()) {
@@ -2094,7 +2095,7 @@ namespace qcodex::assets {
 namespace qcodex::assets {
     bool SourceService::preview(const asset::SourceReceipt &source,
         const asset::AppearanceData *appearance,
-        std::span<const asset::MeshData> meshes,
+        asset::MeshView meshes,
         const asset::SceneGeometry *scene,
         std::uint32_t index,
         const material::InstanceDesc &authored,
@@ -2178,8 +2179,8 @@ namespace qcodex::assets {
         const asset::AppearanceData *images) const {
         return preview(source,
             images ? images : (source.appearance ? &*source.appearance : nullptr),
-            purpose == asset::MaterialPreviewPurpose::geometry ? std::span<const asset::MeshData>(source.model.meshes)
-                                                               : std::span<const asset::MeshData>{},
+            purpose == asset::MaterialPreviewPurpose::geometry ? asset::MeshView(source.model.meshes)
+                                                               : asset::MeshView{},
             nullptr,
             index,
             authored,
@@ -2198,8 +2199,8 @@ namespace qcodex::assets {
         const asset::AppearanceData *images) const {
         return preview(source,
             images ? images : (source.appearance ? &*source.appearance : nullptr),
-            purpose == asset::MaterialPreviewPurpose::geometry ? std::span<const asset::MeshData>(source.scene.meshes)
-                                                               : std::span<const asset::MeshData>{},
+            purpose == asset::MaterialPreviewPurpose::geometry ? asset::MeshView(source.scene.meshes)
+                                                               : asset::MeshView{},
             purpose == asset::MaterialPreviewPurpose::geometry ? &source.scene : nullptr,
             index,
             authored,
@@ -2218,8 +2219,8 @@ namespace qcodex::assets {
         const asset::AppearanceData *images) const {
         return preview(source,
             images ? images : (source.appearance ? &*source.appearance : nullptr),
-            purpose == asset::MaterialPreviewPurpose::geometry ? std::span<const asset::MeshData>(source.scene.meshes)
-                                                               : std::span<const asset::MeshData>{},
+            purpose == asset::MaterialPreviewPurpose::geometry ? asset::MeshView(source.scene.meshes)
+                                                               : asset::MeshView{},
             purpose == asset::MaterialPreviewPurpose::geometry ? &source.scene : nullptr,
             index,
             authored,

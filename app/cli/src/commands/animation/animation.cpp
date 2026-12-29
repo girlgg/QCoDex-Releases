@@ -228,6 +228,10 @@ template<> struct glz::to<glz::JSON, qcodex::cli::animation_reports::Rotation> {
                 write(glz::obj{"static2d", numbers(rotation)});
             } else if constexpr (std::is_same_v<T, a::AnimI4>) {
                 write(glz::obj{"static3d", rotation});
+            } else if constexpr (std::is_same_v<T, a::Vec4>) {
+                write(glz::obj{"static_quaternion", numbers(rotation)});
+            } else if constexpr (std::is_same_v<T, a::AnimTrack<a::Vec4>>) {
+                write(glz::obj{"keyframed_quaternion", Track<a::Vec4>{&rotation}});
             } else if constexpr (std::is_same_v<T, a::AnimTrack<a::AnimI2>>) {
                 write(glz::obj{"keyframed2d", Track<a::AnimI2>{&rotation}});
             } else {
@@ -249,6 +253,8 @@ template<> struct glz::to<glz::JSON, qcodex::cli::animation_reports::Translation
                 write(std::string_view("zero"));
             } else if constexpr (std::is_same_v<T, a::Vec3>) {
                 write(glz::obj{"static", numbers(translation)});
+            } else if constexpr (std::is_same_v<T, a::AnimTrack<a::Vec4>>) {
+                write(glz::obj{"keyframed_float", Track<a::Vec4>{&translation}});
             } else if constexpr (std::is_same_v<T, a::AnimTrack<a::AnimI3>>) {
                 write(glz::obj{"keyframed_byte", Track<a::AnimI3>{&translation}});
             } else {
@@ -386,7 +392,8 @@ namespace qcodex::cli {
                 "trans_byte",
                 "trans_u16",
                 "trans_static",
-                "zero_trans"};
+                "zero_trans",
+                "trans_float"};
             for (const auto &stream : anim.streams) {
                 report::Stream row{stream.identifier, stream.size, stream.loaded, {}, stream.required};
                 if (stream.diagnostic) {

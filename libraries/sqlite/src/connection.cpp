@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <exception>
 #include <thread>
+#include <format>
+#include <process.h>
 
 namespace qcodex::sqlite {
     namespace {
@@ -205,6 +207,22 @@ namespace qcodex::sqlite {
             sqlite3_prepare_v2(connection.handle(), input, static_cast<int>(sql.size()), &prepared, &tail);
         if (status != SQLITE_OK) {
             failure = connection.failure(status, "prepare");
+            if (failure.kind != diagnostics::FailureKind::cancelled) {
+                auto *db = connection.handle();
+                const auto *file = sqlite3_db_filename(db, "main");
+                const std::hash<std::string_view> fingerprint;
+                failure.message += std::format(
+                    " [pid={} thread={} connection={:x} db={:x} statement={:x} code={} extended={} autocommit={} txn={}]",
+                    _getpid(),
+                    std::hash<std::thread::id>{}(std::this_thread::get_id()),
+                    reinterpret_cast<std::uintptr_t>(db),
+                    fingerprint(file ? file : ""),
+                    fingerprint(sql),
+                    status & 0xff,
+                    failure.system_error.value(),
+                    sqlite3_get_autocommit(db),
+                    sqlite3_txn_state(db, "main"));
+            }
             sqlite3_finalize(prepared);
             return false;
         }

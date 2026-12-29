@@ -1,5 +1,7 @@
 #include <qcodex/application/preview.hpp>
 #include <qcodex/asset/data.hpp>
+#include <qcodex/asset/script_graph.hpp>
+#include <format>
 #include <qcodex/io/error.hpp>
 #include "output.hpp"
 #include <qcodex/localization/message.hpp>
@@ -130,6 +132,16 @@ namespace qcodex::cli {
                         names.emplace_back(field.name);
                     }
                     result["fields"] = std::move(names);
+                } else if constexpr (std::is_same_v<T, std::shared_ptr<const asset::DataTable>>) {
+                    if (item) {
+                        result["kind"] = "table";
+                        result["rows"] = item->rows;
+                        auto names = Json::array_t{};
+                        for (const auto &column : item->columns) {
+                            names.emplace_back(column.name);
+                        }
+                        result["columns"] = std::move(names);
+                    }
                 } else if constexpr (std::is_same_v<T, asset::DataSymbol>) {
                     result["value"] = item.number;
                     result["label"] = item.name;
@@ -151,6 +163,68 @@ namespace qcodex::cli {
                 result["elements"] = value.deferred_array->count;
             }
             return result;
+        }
+
+        /// @brief 每个路径段至多解一次对象引用，不递归构造共享子树。返回当前节点摘要。
+        bool script_inspection(const asset::ScriptGraph &graph, std::string_view path, Json &out) {
+            using S = asset::ScriptValue;
+            const auto *value = &graph.nodes.front();
+            while (!path.empty()) {
+                path.remove_prefix(1);
+                const auto slash = path.find('/');
+                const auto part = path.substr(0, slash);
+                path = slash == std::string_view::npos ? std::string_view{} : path.substr(slash);
+                if (const auto *array = std::get_if<S::Array>(&value->value)) {
+                    std::size_t index;
+                    const auto end = part.data() + part.size();
+                    const auto parsed = std::from_chars(part.data(), end, index);
+                    if (parsed.ec != std::errc{} || parsed.ptr != end || index >= array->size()) {
+                        return false;
+                    }
+                    value = &(*array)[index];
+                } else if (const auto *fields = std::get_if<S::Object>(&value->value)) {
+                    const auto field = std::ranges::find(*fields, part, &asset::ScriptField::name);
+                    if (field == fields->end()) {
+                        return false;
+                    }
+                    value = &field->data;
+                } else {
+                    return false;
+                }
+                if (const auto *ref = std::get_if<asset::ScriptReference>(&value->value)) {
+                    if (ref->index >= graph.nodes.size()) {
+                        return false;
+                    }
+                    value = &graph.nodes[ref->index];
+                    if (path.empty()) {
+                        out["node"] = ref->index;
+                    }
+                }
+            }
+            if (const auto *array = std::get_if<S::Array>(&value->value)) {
+                out["elements"] = array->size();
+            } else if (const auto *fields = std::get_if<S::Object>(&value->value)) {
+                Json::array_t names;
+                for (const auto &field : *fields) {
+                    names.emplace_back(std::string(field.name));
+                }
+                out["fields"] = std::move(names);
+            } else if (const auto *text = std::get_if<std::string>(&value->value); text && !io::valid_utf8(*text)) {
+                std::string bytes;
+                for (unsigned char byte : *text) {
+                    bytes += std::format("{:02x}", byte);
+                }
+                out["rawBytesHex"] = std::move(bytes);
+            } else {
+                asset::DataValue scalar;
+                std::visit([&](const auto &item) {
+                    if constexpr (requires { scalar.value = item; }) {
+                        scalar.value = item;
+                    }
+                }, value->value);
+                out = data_value_info(scalar);
+            }
+            return true;
         }
 
         /// @brief 沿原始资产的字段名和零基元素序号定位节点。
@@ -185,6 +259,23 @@ namespace qcodex::cli {
                         }
                         current = resolved.get();
                         loaded.push_back(std::move(resolved));
+                    }
+                    if (const auto *table = std::get_if<std::shared_ptr<const asset::DataTable>>(&current->value)) {
+                        if (!*table || path.empty()) {
+                            return nullptr;
+                        }
+                        // 表格使用零基行号和提供方原始列名。由 cell 区分缺失单元和显式空值。
+                        path.remove_prefix(1);
+                        const auto end = path.find('/');
+                        const auto name = path.substr(0, end);
+                        path = end == std::string_view::npos ? std::string_view{} : path.substr(end);
+                        const auto &columns = (*table)->columns;
+                        const auto column = std::ranges::find(columns, name, &asset::DataColumn::name);
+                        if (column == columns.end()) {
+                            return nullptr;
+                        }
+                        current = (*table)->cell(index, static_cast<std::size_t>(column - columns.begin()));
+                        continue;
                     }
                     const auto *array = std::get_if<asset::DataValue::Array>(&current->value);
                     current = array && index < array->size() ? &(*array)[index] : nullptr;
@@ -313,7 +404,23 @@ namespace qcodex::cli {
                 } else {
                     result["data"] = {{"kind", "value"}};
                 }
-                if (!data_path.empty()) {
+                constexpr std::string_view properties = "/Properties";
+                if (const auto &graph = record.script_graph) {
+                    result["data"]["script_graph"] = {{"nodes", graph->nodes.size()},
+                        {"edges", graph->edges},
+                        {"shared", graph->shared},
+                        {"cycles", graph->cycles},
+                        {"depth", graph->depth}};
+                }
+                if (record.script_graph && (data_path == properties || data_path.starts_with("/Properties/"))) {
+                    Json inspected = Json::object_t{};
+                    if (!script_inspection(*record.script_graph, data_path.substr(properties.size()), inspected)) {
+                        operation_failure = {"missing_data_path", "The requested script property is not available"};
+                        return false;
+                    }
+                    inspected["path"] = data_path;
+                    result["data"]["inspection"] = std::move(inspected);
+                } else if (!data_path.empty()) {
                     std::vector<std::unique_ptr<asset::DataValue>> loaded;
                     diagnostics::Failure field_failure;
                     const auto *node = data_node(*record.data, data_path, loaded, field_failure, stop);
@@ -347,8 +454,9 @@ namespace qcodex::cli {
                 if constexpr (std::is_same_v<Source, const asset::SourceScene> ||
                     std::is_same_v<Source, const asset::SourceGeometryPreview>) {
                     return &source->scene;
+                } else {
+                    return nullptr;
                 }
-                return nullptr;
             }, snapshot.source);
             if (snapshot.request.inspect_materials) {
                 const auto *scene_source = std::get_if<std::shared_ptr<const asset::SourceScene>>(&snapshot.source);
@@ -424,9 +532,17 @@ namespace qcodex::cli {
                 }
             } else if (scene && scene->panorama_sky) {
                 const auto &sky = *scene->panorama_sky;
+                const auto vector4 = [](const std::array<float, 4> &v) {
+                    return Json::array_t{v[0], v[1], v[2], v[3]};
+                };
                 result["sky"] = {{"state", "static_panorama_reference"},
                     {"profile_asset", sky.profile.asset_id},
                     {"gradient_asset", sky.images[0].asset_id},
+                    {"gradient_uv", vector4(sky.gradient_uv)},
+                    {"panorama_uv", vector4(sky.panorama_uv)},
+                    {"solar_scattering", vector4(sky.solar_scattering)},
+                    {"direction_luminance", vector4(sky.direction_luminance)},
+                    {"preview_radiance_scale", sky.preview_radiance_scale},
                     {"panorama_asset", sky.images[1].asset_id},
                     {"mask_asset", sky.images[2].asset_id},
                     {"panorama_sha256", sky.textures[1].source_sha256},
@@ -565,8 +681,8 @@ namespace qcodex::cli {
                         depth_images.push_back(std::move(row));
                     }
                 }
-                const auto write_tile_depth = [&](std::optional<asset::SceneWaterTileDepth> asset::SceneWaterTile::*member,
-                                                  const char *name) {
+                const auto write_tile_depth =
+                    [&](std::optional<asset::SceneWaterTileDepth> asset::SceneWaterTile::*member, const char *name) {
                     auto depth_tiles = Json::array_t{};
                     std::size_t bound_depth_tiles = 0, code_depth_tiles = 0;
                     for (const auto &tile : water.tiles) {
@@ -615,7 +731,8 @@ namespace qcodex::cli {
                     }
                     const auto &distance = water.wave_shore->fade_distance;
                     result["water"]["wave_shoreline"] = {{"segments", water.wave_shore->segments.size()},
-                        {"fade_distance", Json::array_t{distance[0], distance[1]}}, {"wave_tiles", wave_tiles},
+                        {"fade_distance", Json::array_t{distance[0], distance[1]}},
+                        {"wave_tiles", wave_tiles},
                         {"tile_ranges", std::move(ranges)}};
                 }
                 if (water.optics) {
@@ -641,10 +758,11 @@ namespace qcodex::cli {
                         if (profile.thin_film) {
                             const auto &film = *profile.thin_film;
                             const char *state = !film.enabled() ? "author_disabled"
-                                : film.tile_depth_affine ? "tile_depth_affine"
-                                : !film.configuration ? "configuration_unavailable"
-                                : !film.texture ? "image_unavailable"
-                                : film.code_image_selected ? "code_image_bound" : "bound";
+                                : film.tile_depth_affine        ? "tile_depth_affine"
+                                : !film.configuration           ? "configuration_unavailable"
+                                : !film.texture                 ? "image_unavailable"
+                                : film.code_image_selected      ? "code_image_bound"
+                                                                : "bound";
                             auto &entry = row["thin_film"];
                             entry = {{"state", state},
                                 {"scale_bias", Json::array_t{film.scale_bias[0], film.scale_bias[1]}},
@@ -681,38 +799,39 @@ namespace qcodex::cli {
                                     {"texture_row", foam.texture_row ? Json(*foam.texture_row) : Json(nullptr)}};
                                 if (foam.vertex) {
                                     const auto &vertex = *foam.vertex;
-                                    auto &report = row["surface_response"]["foam"]["vertex"];
-                                    report = {
-                                        {"wave_response_scale_bias", Json::array_t{
-                                            vertex.wave_response_scale_bias[0], vertex.wave_response_scale_bias[1]}},
+                                    auto &vertex_foam_report = row["surface_response"]["foam"]["vertex"];
+                                    vertex_foam_report = {{"wave_response_scale_bias",
+                                                              Json::array_t{vertex.wave_response_scale_bias[0],
+                                                                  vertex.wave_response_scale_bias[1]}},
                                         {"multiply_inverse_mask", vertex.multiply_inverse_mask},
                                         {"clamp_profile_response", vertex.clamp_profile_response}};
                                     if (vertex.crest_phase_widths) {
-                                        report["crest_phase_widths"] = Json::array_t{
+                                        vertex_foam_report["crest_phase_widths"] = Json::array_t{
                                             (*vertex.crest_phase_widths)[0], (*vertex.crest_phase_widths)[1]};
                                     }
                                     if (vertex.surface_smoothness) {
-                                        report["surface_smoothness"] = *vertex.surface_smoothness;
+                                        vertex_foam_report["surface_smoothness"] = *vertex.surface_smoothness;
                                     }
                                 }
                                 if (foam.projected) {
                                     const auto &projected = *foam.projected;
-                                    auto &report = row["surface_response"]["foam"]["projected"];
-                                    report["state"] = !projected.world_frequency ? "author_disabled"
-                                        : !projected.configuration             ? "configuration_unavailable"
-                                        : projected.texture                    ? "bound"
-                                        : projected.image_declared             ? "image_unavailable"
-                                                                               : "no_image_declared";
+                                    auto &projected_foam_report = row["surface_response"]["foam"]["projected"];
+                                    projected_foam_report["state"] = !projected.world_frequency ? "author_disabled"
+                                        : !projected.configuration ? "configuration_unavailable"
+                                        : projected.texture        ? "bound"
+                                        : projected.image_declared ? "image_unavailable"
+                                                                   : "no_image_declared";
                                     if (projected.world_frequency) {
-                                        report["world_frequency"] = *projected.world_frequency;
+                                        projected_foam_report["world_frequency"] = *projected.world_frequency;
                                     }
                                     if (projected.configuration) {
-                                        report["water_vis"] = projected.configuration->asset_id;
+                                        projected_foam_report["water_vis"] = projected.configuration->asset_id;
                                     }
                                     if (projected.texture) {
                                         const auto &image = optics.projected_foam_masks[*projected.texture];
-                                        report["image"] = {{"asset", image.source.asset_id},
-                                            {"native_key", image.source.native_key ? Json(*image.source.native_key) : Json{}},
+                                        projected_foam_report["image"] = {{"asset", image.source.asset_id},
+                                            {"native_key",
+                                                image.source.native_key ? Json(*image.source.native_key) : Json{}},
                                             {"image_sha256", image.image.source_sha256},
                                             {"extent", Json::array_t{image.image.width, image.image.height}},
                                             {"dxgi_format", image.image.dxgi_format},
@@ -737,17 +856,19 @@ namespace qcodex::cli {
                                     const auto image_report = [](const asset::SceneWaterLocalFoamImage &binding,
                                                                   const std::vector<asset::SceneWaterImage> &images,
                                                                   bool configured) {
-                                        Json image = {{"state", !configured ? "configuration_unavailable"
-                                                    : binding.code_image_selected
-                                                        ? (binding.texture ? "code_image_bound" : "code_image_unavailable")
-                                                    : binding.texture ? "bound"
-                                                    : binding.declared ? "image_unavailable"
-                                                                       : "selection_unknown"}};
+                                        Json image = {{"state",
+                                            !configured ? "configuration_unavailable"
+                                                : binding.code_image_selected
+                                                ? (binding.texture ? "code_image_bound" : "code_image_unavailable")
+                                                : binding.texture  ? "bound"
+                                                : binding.declared ? "image_unavailable"
+                                                                   : "selection_unknown"}};
                                         if (binding.texture) {
                                             const auto &texture = images[*binding.texture];
                                             const auto &data = texture.image;
                                             image["asset"] = texture.source.asset_id;
-                                            image["native_key"] = texture.source.native_key ? Json(*texture.source.native_key) : Json{};
+                                            image["native_key"] =
+                                                texture.source.native_key ? Json(*texture.source.native_key) : Json{};
                                             image["image_sha256"] = data.source_sha256;
                                             image["extent"] = Json::array_t{data.width, data.height};
                                             image["dxgi_format"] = data.dxgi_format;
@@ -763,7 +884,10 @@ namespace qcodex::cli {
                                         detail_report = {{"uv_scale", pair(detail.uv_scale)},
                                             {"edge_width_power", pair(detail.edge_width_power)},
                                             {"coverage_scale", detail.coverage_scale},
-                                            {"image", image_report(detail.image, optics.local_foam_images, detail.configuration.has_value())}};
+                                            {"image",
+                                                image_report(detail.image,
+                                                    optics.local_foam_images,
+                                                    detail.configuration.has_value())}};
                                         if (detail.configuration) {
                                             detail_report["water_vis"] = detail.configuration->asset_id;
                                         }
@@ -774,7 +898,8 @@ namespace qcodex::cli {
                                     if (local.motion) {
                                         const auto &motion = *local.motion;
                                         const bool configured = motion.configuration.has_value();
-                                        local_report["motion"] = {{"mask_direction_frequency", pair(motion.mask_direction_frequency)},
+                                        local_report["motion"] = {
+                                            {"mask_direction_frequency", pair(motion.mask_direction_frequency)},
                                             {"coordinate_offset_scale", motion.coordinate_offset_scale},
                                             {"direction_strength", motion.direction_strength},
                                             {"tile_flow_mix", motion.tile_flow_mix},
@@ -784,8 +909,11 @@ namespace qcodex::cli {
                                             {"phase_variation_frequency", motion.phase_variation_frequency},
                                             {"mask_scale_bias", pair(motion.mask_scale_bias)},
                                             {"drive_scale_bias", pair(motion.drive_scale_bias)},
-                                            {"animated_mask", image_report(motion.animated_mask, optics.projected_foam_masks, configured)},
-                                            {"direction", image_report(motion.direction, optics.local_foam_images, configured)}};
+                                            {"animated_mask",
+                                                image_report(
+                                                    motion.animated_mask, optics.projected_foam_masks, configured)},
+                                            {"direction",
+                                                image_report(motion.direction, optics.local_foam_images, configured)}};
                                         if (motion.configuration) {
                                             local_report["motion"]["water_vis"] = motion.configuration->asset_id;
                                         }
@@ -822,7 +950,8 @@ namespace qcodex::cli {
                         }
                         if (profile.wave_response) {
                             const auto &response = *profile.wave_response;
-                            row["wave_response"] = {{"distance", Json::array_t{response.distance[0], response.distance[1]}},
+                            row["wave_response"] = {
+                                {"distance", Json::array_t{response.distance[0], response.distance[1]}},
                                 {"vertical_depth_scale", response.vertical_depth_scale},
                                 {"multiply_inverse_mask", response.multiply_inverse_mask}};
                         }
@@ -898,7 +1027,8 @@ namespace qcodex::cli {
                         Json::array_t streaming_sources;
                         for (const auto &source : shadow->streaming_sources) {
                             streaming_sources.emplace_back(Json{{"asset", source.asset_id},
-                                {"generation", source.source_generation}, {"revision", source.source_revision}});
+                                {"generation", source.source_generation},
+                                {"revision", source.source_revision}});
                         }
                         report["static_sun_depth"] = {{"asset", shadow->source.asset_id},
                             {"extent", shadow->extent},
@@ -949,8 +1079,10 @@ namespace qcodex::cli {
                     if (optics.base_surface) {
                         const auto &base = *optics.base_surface;
                         auto &base_report = report["base_surface"];
-                        base_report = {{"state", base.declared ? "unavailable"
-                                                 : base.code_image_selected ? "code_image_unavailable" : "no_world_image"}};
+                        base_report = {{"state",
+                            base.declared                  ? "unavailable"
+                                : base.code_image_selected ? "code_image_unavailable"
+                                                           : "no_world_image"}};
                         if (base.texture) {
                             const auto &texture = *base.texture;
                             const auto &image = texture.image;
@@ -1403,8 +1535,7 @@ namespace qcodex::cli {
                     {"projected_decal_image_slots", describe_rows(terrain.projected_decals)}};
                 if (terrain.high_lod_topology) {
                     const auto &topology = *terrain.high_lod_topology;
-                    result["terrain_texture_bindings"]["high_lod_topology"] = {
-                        {"patch_count", topology.patch_count},
+                    result["terrain_texture_bindings"]["high_lod_topology"] = {{"patch_count", topology.patch_count},
                         {"vertices_per_patch", topology.vertices_per_patch},
                         {"index_count", topology.indices.size()},
                         {"index_count_per_patch", topology.indices.size() / topology.patch_count}};
@@ -1417,12 +1548,14 @@ namespace qcodex::cli {
                         for (const auto &node : bank.nodes) {
                             nodes.push_back(node ? Json(*node) : Json{});
                         }
-                        banks.push_back({{"selector", bank.selector}, {"levels", bank.levels},
-                            {"extent", Json::array_t{bank.extent[0], bank.extent[1]}}, {"nodes", std::move(nodes)}});
+                        banks.push_back({{"selector", bank.selector},
+                            {"levels", bank.levels},
+                            {"extent", Json::array_t{bank.extent[0], bank.extent[1]}},
+                            {"nodes", std::move(nodes)}});
                     }
                     for (const auto &page : height.pages) {
-                        Json description = {{"width", page.width}, {"height", page.height},
-                            {"texel_bytes", page.texels.size()}};
+                        Json description = {
+                            {"width", page.width}, {"height", page.height}, {"texel_bytes", page.texels.size()}};
                         if (page.stream_key) {
                             description["stream_key"] = std::format("0x{:016x}", *page.stream_key);
                         }
@@ -1434,9 +1567,11 @@ namespace qcodex::cli {
                     }
                     result["terrain_texture_bindings"]["height_source"] = {{"asset_id", height.source.asset_id},
                         {"bounds_midpoint",
-                            Json::array_t{height.bounds_midpoint[0], height.bounds_midpoint[1], height.bounds_midpoint[2]}},
+                            Json::array_t{
+                                height.bounds_midpoint[0], height.bounds_midpoint[1], height.bounds_midpoint[2]}},
                         {"bounds_half_size",
-                            Json::array_t{height.bounds_half_size[0], height.bounds_half_size[1], height.bounds_half_size[2]}},
+                            Json::array_t{
+                                height.bounds_half_size[0], height.bounds_half_size[1], height.bounds_half_size[2]}},
                         {"height_bias", height.height_bias},
                         {"height_scale", height.height_scale},
                         {"banks", std::move(banks)},
@@ -1462,7 +1597,8 @@ namespace qcodex::cli {
                                     {"tint", Json::array_t{first.tint[0], first.tint[1], first.tint[2], first.tint[3]}},
                                     {"saturation", first.saturation}};
                                 if (first.page) {
-                                    placement["page"] = {{"index", first.page->index}, {"subindex", first.page->subindex}};
+                                    placement["page"] = {
+                                        {"index", first.page->index}, {"subindex", first.page->subindex}};
                                 }
                                 item["first_placement"] = std::move(placement);
                             }
@@ -1625,11 +1761,13 @@ namespace qcodex::cli {
                                 {"nearest_page_prepared", region.nearest_page.has_value()}};
                             if (region.nearest_page && region.nearest_page->precipitation_projection) {
                                 const auto &projection = *region.nearest_page->precipitation_projection;
-                                fields["precipitation_projection"] = {{"extent", Json::array_t{projection.extent[0], projection.extent[1]}},
+                                fields["precipitation_projection"] = {
+                                    {"extent", Json::array_t{projection.extent[0], projection.extent[1]}},
                                     {"scale", Json::array_t{projection.scale[0], projection.scale[1]}},
                                     {"offset", Json::array_t{projection.offset[0], projection.offset[1]}},
                                     {"border", projection.border},
-                                    {"image_asset", projection.image ? Json(projection.image->asset_id) : Json(nullptr)}};
+                                    {"image_asset",
+                                        projection.image ? Json(projection.image->asset_id) : Json(nullptr)}};
                             }
                             regions.push_back(std::move(fields));
                         }
@@ -1716,15 +1854,17 @@ namespace qcodex::cli {
                                 {"lower_layer_amount", volume.lower_layer_amount}};
                             if (volume.nearest_wetness) {
                                 const auto &nearest_wetness = *volume.nearest_wetness;
-                                Json fields{{"amounts", Json::array_t{nearest_wetness.amounts[0], nearest_wetness.amounts[1]}}};
+                                Json fields{
+                                    {"amounts", Json::array_t{nearest_wetness.amounts[0], nearest_wetness.amounts[1]}}};
                                 if (nearest_wetness.projection_channel) {
                                     fields["projection_channel"] = *nearest_wetness.projection_channel;
                                 }
                                 volume_fields["nearest_wetness"] = std::move(fields);
                             }
                             if (volume.puddle_input) {
-                                Json puddles = {{"amount", volume.puddle_input->amount ?
-                                                Json(*volume.puddle_input->amount) : Json(nullptr)},
+                                Json puddles = {{"amount",
+                                                    volume.puddle_input->amount ? Json(*volume.puddle_input->amount)
+                                                                                : Json(nullptr)},
                                     {"claims_base", volume.puddle_input->claims_base},
                                     {"spatial", volume.puddle_input->spatial}};
                                 if (volume.puddle_input->projection_channel) {
@@ -1757,7 +1897,8 @@ namespace qcodex::cli {
                                 }
                                 if (input.secondary_projection) {
                                     const auto &second = *input.secondary_projection;
-                                    Json projection = {{"extent", Json::array_t(second.extent.begin(), second.extent.end())},
+                                    Json projection = {
+                                        {"extent", Json::array_t(second.extent.begin(), second.extent.end())},
                                         {"scale", Json::array_t(second.scale.begin(), second.scale.end())},
                                         {"offset", Json::array_t(second.offset.begin(), second.offset.end())},
                                         {"border", Json::array_t(second.border.begin(), second.border.end())},
@@ -1781,12 +1922,14 @@ namespace qcodex::cli {
                     }
                     rows.push_back(std::move(entry));
                 }
-                const bool enabled = std::ranges::any_of(
-                    weather.rows, [](const auto &row) { return row.surface_enabled.value_or(false); });
-                const bool unverified =
-                    std::ranges::any_of(weather.rows, [](const auto &row) { return !row.surface_parameters_verified; });
+                const bool enabled = std::ranges::any_of(weather.rows, [](const auto &row) {
+                    return row.surface_enabled.value_or(false);
+                });
+                const bool unverified = std::ranges::any_of(weather.rows, [](const auto &row) {
+                    return !row.surface_parameters_verified;
+                });
                 result["weather"] = {{"state",
-                                         unverified    ? "surface_parameters_unverified"
+                                         unverified     ? "surface_parameters_unverified"
                                              : !enabled ? "author_disabled"
                                              : wetness  ? "static_base_wetness"
                                                         : "requires_active_weather_state"},
@@ -1798,7 +1941,8 @@ namespace qcodex::cli {
                     for (const auto step : depth.cascade_steps) {
                         steps.push_back(step);
                     }
-                    result["weather"]["dynamic_depth"] = {{"authored_height_range",
+                    result["weather"]["dynamic_depth"] = {
+                        {"authored_height_range",
                             Json::array_t{depth.authored_height_range[0], depth.authored_height_range[1]}},
                         {"edge_texels", depth.edge_texels},
                         {"cascade_steps", std::move(steps)}};
@@ -1863,7 +2007,9 @@ namespace qcodex::cli {
                         const auto &image = texture.image;
                         Json::array_t mips;
                         for (const auto &mip : image.native_mips()) {
-                            mips.push_back({{"level", mip.level}, {"width", mip.width}, {"height", mip.height},
+                            mips.push_back({{"level", mip.level},
+                                {"width", mip.width},
+                                {"height", mip.height},
                                 {"bytes", mip.bytes.size()}});
                         }
                         textures.push_back({{"image_asset", texture.source.asset_id},
@@ -1897,8 +2043,8 @@ namespace qcodex::cli {
                 const auto describe = [reproject_boundary](const asset::SceneFallbackProbe &probe) {
                     const auto radiance = std::span(probe).first<27>();
                     Json entry{{"radiance_nonzero_half_lanes",
-                                    std::ranges::count_if(radiance,
-                                        [](std::uint16_t value) {
+                                   std::ranges::count_if(radiance,
+                                       [](std::uint16_t value) {
                         return (value & 0x7fffu) != 0;
                     })},
                         {"nonfinite_half_lanes", std::ranges::count_if(probe, [](std::uint16_t value) {
@@ -1999,7 +2145,7 @@ namespace qcodex::cli {
                 result["sky_svd"] = {{"state", "original_source_bound"},
                     {"source_layout",
                         source.source_layout == asset::SceneSkySvd::SourceLayout::direct_world ? "direct_world"
-                                                                                              : "environment_frame"},
+                                                                                               : "environment_frame"},
                     {"detail_mask", image_entry(source.detail_mask)},
                     {"height_map", image_entry(source.height_map)},
                     {"minimum_xy", components(source.minimum_xy)},
@@ -2026,7 +2172,8 @@ namespace qcodex::cli {
                     entry["basis"]["array_layers"] = source.basis.image.array_layers;
                     entry["coefficient_bias"] = components(source.coefficient_bias);
                     entry["coefficient_scale"] = components(source.coefficient_scale);
-                    entry["basis_bias"] = Json::array_t{components(source.basis_bias[0]), components(source.basis_bias[1])};
+                    entry["basis_bias"] =
+                        Json::array_t{components(source.basis_bias[0]), components(source.basis_bias[1])};
                 } else {
                     Json::array_t variants;
                     for (const auto &variant : source.variants) {
@@ -2038,10 +2185,12 @@ namespace qcodex::cli {
                             {"basis", std::move(basis)},
                             {"coefficient_bias", components(variant.coefficient_bias)},
                             {"coefficient_scale", components(variant.coefficient_scale)},
-                            {"basis_bias", Json::array_t{components(variant.basis_bias[0]), components(variant.basis_bias[1])}}};
+                            {"basis_bias",
+                                Json::array_t{components(variant.basis_bias[0]), components(variant.basis_bias[1])}}};
                         if (variant.boundary_coefficients) {
                             const auto &boundary = *variant.boundary_coefficients;
-                            row["boundary_coefficients"] = Json::array_t{components(boundary[0]), components(boundary[1])};
+                            row["boundary_coefficients"] =
+                                Json::array_t{components(boundary[0]), components(boundary[1])};
                         }
                         variants.push_back(std::move(row));
                     }
@@ -2049,7 +2198,8 @@ namespace qcodex::cli {
                 }
                 if (source.boundary_coefficients) {
                     const auto &coefficients = *source.boundary_coefficients;
-                    entry["boundary_coefficients"] = Json::array_t{components(coefficients[0]), components(coefficients[1])};
+                    entry["boundary_coefficients"] =
+                        Json::array_t{components(coefficients[0]), components(coefficients[1])};
                 }
                 if (source.blocks) {
                     const auto &blocks = *source.blocks;
@@ -2501,8 +2651,8 @@ namespace qcodex::cli {
             return report_failure(errors, checked_failure);
         }
         Json result_input_value;
-        if (diagnostics::Failure result_input_failure;
-            !report_snapshot(*snapshot, args.output, result_input_value, result_input_failure, stop, options.data_path)) {
+        if (diagnostics::Failure result_input_failure; !report_snapshot(
+                *snapshot, args.output, result_input_value, result_input_failure, stop, options.data_path)) {
             return report_failure(errors, result_input_failure);
         }
         diagnostics::Failure write_failure;
