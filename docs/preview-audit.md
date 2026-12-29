@@ -114,7 +114,7 @@ FF25 会先识别视角图集、场景投影和辅助请求。以下诊断保留
 - `native_slot_camo_omitted` 表示整枪材质启用了已识别的外部层路径，预览没有运行时迷彩选择。仅有武器上下文不会触发。该提示不能证明默认外观丢失了贴图。附件蓝图组装失败另见 `branch_statuses`。
 - `native_slot_instance_unknown` 和 `native_slot_layer_route_unknown` 分别表示无法核实实体绑定或外部层路径。未识别的参数表不推断为静态路径。
 
-参见[材质回查](ff-render-pipeline-panorama.md#04-材质的两轮回查)。
+材质支持与渲染边界见[渲染文档](rendering.md)。
 
 `material-scan --scope characters` 按真实角色与皮肤引用检查标准头身、已配置的前台组合，以及声明的第一人称手、腿模型。报告的 `context` / `character_context` 区分这些独立绘制场景；不把第一人称部件同时装进第三人称角色。缺少已声明部件、组合失败或槽未绑定均保留不完整状态，未声明的可选部件不产生虚假缺口。`skin_attempts` 仍按皮肤计数，分支覆盖另列；来源覆盖完成不表示原生算法、GPU 或视觉验收完成。
 

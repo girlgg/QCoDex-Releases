@@ -1,4 +1,4 @@
-# 统一渲染的职责与执行约定
+# 渲染职责与执行约定
 
 实现与产品入口见[统一渲染与离线输出](rendering.md)。本页维护架构约定，运行证据留在本地 `.local/tasks/`，不记录阶段日志。
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | Preview | 来源 / lease / 代次核验、文档和动画求值、几何及图像输入冻结 |
 | Materials | 程序、参数和绑定、表面能力声明、局部 preparation / accumulation / contribution / resolve 与实际 blend / depth / stencil / coverage |
-| [QCoDexPipeline](render-pipeline-phase-one.md) | 来源投影、全局帧资源与技术顺序、准备视图和逐帧算法 |
+| [QCoDexPipeline](render-pipeline-design.md) | 来源投影、全局帧资源与技术顺序、准备视图和逐帧算法 |
 | Render | RenderScene、RenderView、FrameSnapshot、pass 依赖检查、设备资源、GPU 执行和输出 |
 | Vulkan | 设备、对象、命令、队列外部同步、真实 fence、分配预算和驱动 pipeline cache |
 | Jobs | 真正异步的 CPU 准备、共享 shader 编译及完成依赖；不替代 GPU barrier |

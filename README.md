@@ -31,6 +31,7 @@ The Release build writes both executables to `out/build/windows-release/bin/`. U
 
 For a local source build to read Oodle-compressed assets, place a lawfully obtained Oodle 8 x64 `oo2core_8_win64.dll` next to the executables.
 
+<a id="代码导航"></a>
 ## Project layout
 
 | Path | Contents |

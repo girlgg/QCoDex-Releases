@@ -208,7 +208,7 @@ IO 的范围调用使用请求独立的偏移和完成状态，同步返回前�
 
 ## 主要依赖与下一阶段边界
 
-`app/desktop/src/native/session.cpp` 装配资产浏览器的左侧分类。`catalog_pane.*` 复用已有文件行、分页控件、原始资产查看和导出入口，`catalog_lua.cpp` 只负责 UI 分类的 FF24 LuaFile 目录读取、单列表导航和搜索。`lui_tab.*` 承载单个 UI 查看器文档及视图状态，`lui_animation.cpp` 管理文档内的动画预览、轨道选择与采样时钟，`lui_canvas.cpp` 使用 Render 的 PassRenderer 合成原生图片和文字、绘制线框并处理画布拾取，`lui_text.cpp` 负责语言选择和私有字体栅格化。脚本执行与控件预览的职责见 [LUI 阅读器设计](lui-preview-design.md#模块归属)。
+`app/desktop/src/native/session.cpp` 装配资产浏览器的左侧分类。`catalog_pane.*` 复用已有文件行、分页控件、原始资产查看和导出入口，`catalog_lua.cpp` 只负责 UI 分类的 FF24 LuaFile 目录读取、单列表导航和搜索。`lui_tab.*` 承载单个 UI 查看器文档及视图状态，`lui_animation.cpp` 管理文档内的动画预览、轨道选择与采样时钟，`lui_canvas.cpp` 使用 Render 的 PassRenderer 合成原生图片和文字、绘制线框并处理画布拾取，`lui_text.cpp` 负责语言选择和私有字体栅格化。脚本执行与控件预览的职责见 [LUI 阅读器设计](lui-preview-design.md)。
 
 `app` 显式创建具体实现并注入依赖；HTTP 使用由 runtime 初始化并关闭的进程内 `HttpModule::Get()`，业务只提交请求，不传递网络 Service 或 Executor；CLI 和桌面消费共享操作及业务服务。通用业务消费领域合同，格式读取器解释自己的私有数据；前端不解释原生布局。合同之间保留原有依赖：资产依赖来源、材质和名称，组装依赖资产，序列依赖资产和组装，预览依赖资产和序列。接口 target 不反向链接其实现。CatalogContracts 拥有目录查询、分页、刷新和 IReferences；Assets 的提供方签名仅前置声明该查询能力，不依赖 Catalog 实现。Database 的 `records.hpp` 保存普通记录，`repositories.hpp` 集中四组业务访问合同，`database.hpp` 保存 Database / ReadSession，`temporary_set.hpp` 保存 Export 使用的文件去重集合。`src/schema.cpp` 集中当前结构的创建与核验，`connections.cpp` 拥有独占租借和写入串行化，连接额度及空闲池规模由统一 CPU 策略导出；归还时释放可回收页并缩减预留，峰值连接及压力回收在池锁外关闭。业务、观察、发布、词库和临时连接都带原生寿命租约，SQLite 仅保留通用 keep_alive 能力。ReadSession 通过只读事务和共享不可变名称缓存固定目录与名称视图；名称发布在活跃快照存在时写时复制，分页与单条定位使用相同名称选择，读取器按需链接 CatalogContracts。DatabaseContracts 的 maintenance.hpp 拥有数据库压缩与 WAL/checkpoint 结果，Catalog 的维护入口直接转交这些事实。
 
@@ -254,7 +254,7 @@ IO 的范围调用使用请求独立的偏移和完成状态，同步返回前�
 - 几何与上传可持有不可变来源，通过 `BufferSource` 分块读取 ABI 字节；上传游标按实际复制推进，不为上传重复展开完整顶点数组。
 - 图标和环境图在构建时嵌入，产品语言包部署到 EXE 旁的 `languages/`。图标源为 `app/resources/qcodex.svg`，环境图来源见其 `NOTICE.txt`。生成文件写入 binary tree，第三方归档、清单和许可留在所属模块。
 
-文档总览只维护根 README；本页不记录逐函数索引、阶段进度或验收日志。变更模块归属时更新本页，操作变化更新对应 docs。
+文档总览只维护根 README；`docs/` 保留产品操作、当前行为和必要的开发合同。本页不记录逐函数索引、阶段进度或验收日志。游戏二进制静态逆向归 `research/`，操作记录、产品验收和性能采样归 `.local/tasks/`。变更模块归属时更新本页，操作变化更新对应 docs。
 
 `RenderContracts` 的 `lighting.hpp` 仅保存实际光源 ABI 与容量，`PreviewLighting` 在此之上拥有照明描述、校验和数学转换；Settings 消费该领域值并使用 Glaze 直接编码，不链接 Preview 实现。Desktop 的 ConfigurationSave 只编排真正后台保存，Repository::save 保持普通同步 IO，单文件锁与原子发布仍归 Settings / Io。
 
